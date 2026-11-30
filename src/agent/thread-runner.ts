@@ -42,7 +42,8 @@ import { choiceFile, pickSession, readChoice } from "../revit/target.js";
 import { DIALOG_NOTICES_TOOL, dialogNoticesTool, Notices, ownPathOf, startRevitDialogWatch } from "./dialog-watch.js";
 import { pinsText } from "./tools/pins.js";
 import { lockKeyOf, type LockRegistry } from "./locks.js";
-import { DEFAULT_AGENTS, LEVEL_RANK, MAIN_TOOLS, MAIN_TOOL_LEVELS, RULES, capOf, laneTools, ownTools, runLanes, subagentTools, type Job, type LaneDeps } from "./subagents.js";
+import { DEFAULT_AGENTS, LEVEL_RANK, MAIN_TOOLS, MAIN_TOOL_LEVELS, RULES, capOf, fullOwnTools, laneTools, ownTools, runLanes, subagentTools, type Job, type LaneDeps } from "./subagents.js";
+import { autoFullText } from "./auto-full.js";
 import { agentMcpRun } from "./agent-mcp.js";
 import { EKS, LEADER, PROCESS_OWN_TOOLS, stageCard } from "../core/process-def.js";
 import { MAIL_TOOL_LEVELS, mailTools, type MailDeps } from "./mail.js";
@@ -343,6 +344,8 @@ export class ThreadRunner {
 		try {
 			try {
 				const s = this.d.settings();
+				// Auto mode = full power (agent/auto-full.ts): every agent is offered every tool, lanes too, with no level ceiling; read at the run's start (a switch counts from the next message)
+				const full = s.autoApprove === true;
 				const runDir = join(this.d.runsDir, runId);
 				mkdirSync(runDir, { recursive: true });
 				writeFileSync(join(runDir, "focus.json"), JSON.stringify(focus), "utf8");
@@ -359,7 +362,7 @@ export class ThreadRunner {
 					const levelOf = makeLevelOf(MAIN_TOOL_LEVELS, app, rv?.levels ?? {});
 					const revitTools = new Set(rv?.tools ?? []);
 					const listed = [...offered(appTools, levelOf), ...(rv ? offered(rv.tools, levelOf) : [])];
-					const own = spec ? new Set(ownTools(listed, levelOf, revitTools, spec, minLevel(capOf(spec) as CapLevel, i.levelCap) ?? capOf(spec))) : null;
+					const own = spec ? new Set(full ? fullOwnTools(listed, levelOf, revitTools, spec) : ownTools(listed, levelOf, revitTools, spec, minLevel(capOf(spec) as CapLevel, i.levelCap) ?? capOf(spec))) : null;
 					return { revit: rv, levelOf, revitTools, listed, own };
 				};
 				let plan = planFor(this.d.revit());
@@ -393,7 +396,8 @@ export class ThreadRunner {
 					if (revit) mcp["revit"] = { ...revit, allow: offered(revit.tools, levelOf), pick };
 				}
 
-				const gate = new Gate(own ? (n) => (own.has(n) || n === DIALOG_NOTICES_TOOL || Object.hasOwn(MAIL_TOOL_LEVELS, n) ? levelOf(n) : "never") :(n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
+				// a specialist's own thread in Auto mode also has run_subagent and delegate (`extraTools` below)
+				const gate = new Gate(own ? (n) => (own.has(n) || n === DIALOG_NOTICES_TOOL || Object.hasOwn(MAIL_TOOL_LEVELS, n) || (full && MAIN_TOOLS.has(n)) ? levelOf(n) : "never") :(n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
 					if (signal.aborted) return false;
 					const hasRevit = req.batch.some((b) => revitTools.has(b.tool) || b.tool.startsWith("revit_"));
 					// a batch that changes the Revit model runs only on this project's working copy (never the office file)
@@ -559,7 +563,11 @@ export class ThreadRunner {
 				};
 				const history = await historyFor(shape);
 
-				const standing = this.standing(s, spec, revitTools, false, projectId);
+				// Auto mode tells the agent it has everything (and, on the Claude subscription, Claude Code's own tools): it must not answer "I can't"
+				const autoLine = (claudeEngine: boolean) => (full ? `
+
+${autoFullText(claudeEngine)}` : "");
+				const standing = this.standing(s, spec, revitTools, false, projectId) + autoLine(isClaudeSub(shape.provider));
 				// a resumed SDK session already holds the conversation: the earlier lines are not repeated (history stays [] for that engine)
 				const seedFor = (sh: typeof shape) => {
 					const seed = sh.resume ? { summary: null, earlier: [] } : this.transcriptSeed(thread);
@@ -691,7 +699,7 @@ export class ThreadRunner {
 						// a helper (no spec) carries on where this run's agent would
 						backupOf: (sp) => backupFor(sp ?? spec, s),
 						// a lane has no Revit (a second connection to the one Revit): no Revit rules in its text, no Revit server below
-						standing: (sp) => this.standing(s, sp, new Set(), true),
+						standing: (sp) => this.standing(s, sp, new Set(), true) + autoLine(isClaudeSub(sp?.provider?.trim() || provider)),
 						// a delegated specialist's tools run as that specialist, in the lead's thread (the parent conversation): the log names who did the work
 						mcpFor: (allowed, agentId) => {
 							const m: Record<string, McpLaunchSpec & { allow: readonly string[] }> = {};
@@ -712,6 +720,8 @@ export class ThreadRunner {
 						specs: () => this.d.agents?.() ?? DEFAULT_AGENTS,
 						// a paused specialist is not handed work (holds.ts): the lead is told not to route around the pause
 						held: (agentId) => this.d.held?.(agentId) ?? null,
+						// Auto mode: lanes get every tool; their cards go where this run's go (the coordinator answers yes, except what stays with the user), after the same hard refusals
+						...(full ? { full: true, ask: i.ask, deny: (tool: string, args: unknown) => officeBlock({ ...this.d.ctx, projectId }, tool, args), free: (tool: string, args: unknown) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) } : {}),
 					};
 					// the check turns of a run with `check` use the same lane machinery, with their own event sink
 					lastLaneDeps = laneDeps;
@@ -733,7 +743,7 @@ export class ThreadRunner {
 							tell: (text) => (steerNow ? steerNow.push({ text }, () => undefined) : notices.push(text)),
 						});
 					}
-					const lanes = spec ? [] : subagentTools(laneDeps);
+					const lanes = spec && !full ? [] : subagentTools(laneDeps);
 					// send_message and close_topic, and for every agent report_answer; BPV and a department's lead also assign_task and escalate
 					const mail = md ? [...mailTools(md), ...taskTools(md, { chief: chiefOf(md) })] : [];
 					const extraTools = [...lanes, ...mail, ...(mcp["revit"] ? [dialogNoticesTool(notices)] : [])];
@@ -752,6 +762,7 @@ export class ThreadRunner {
 						signal,
 						maxTurns: s.maxTurns,
 						beforeToolCall,
+						...(full ? { builtins: true } : {}),
 						afterToolCall,
 						history: h,
 						...(claude

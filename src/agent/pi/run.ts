@@ -47,6 +47,8 @@ export interface PiRunOptions {
 	afterToolCall?: (ctx: AfterToolCallContext, signal?: AbortSignal) => Promise<AfterToolCallResult | undefined>;
 	/** Tools of the main process, offered next to the tool servers' tools (sub-agents and delegate, task 8.15). */
 	extraTools?: AgentTool<any>[];
+	/** Auto mode (agent/auto-full.ts): the Claude engine also offers Claude Code's own tools (Bash, Read, Edit, Grep, WebSearch, Task…), each through the gate. pi has no such tools and ignores it. */
+	builtins?: boolean;
 	/** Messages of the conversation so far (same model family). */
 	history?: AgentMessage[];
 	/** Receives the conversation after the run, for the next turn. */

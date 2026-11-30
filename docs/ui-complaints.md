@@ -899,3 +899,23 @@ The user (2026-11-27), with a screenshot of the chat line «the Revit popup … 
 | The helper acts only while an agent's Revit call is waiting; in the 90 s after a call a popup is told to the user, never pressed. | `src/agent/dialog-watch.ts`, `thread-runner.ts` |
 
 **Checked:** `test/27.0-revit-dialogs.test.ts` (30 pass, with the exact popup of the screenshot, the double press, the Monitor window and the after-call rule), `npm run typecheck`. **Not checked live:** the new add-in inside Revit (it is installed only when Revit is closed), and the screen script on a real warnings window. **Still open:** a call that timed out still runs later in Revit (the queued ExternalEvent), so an agent's retry can create the same room twice; the plan's step "a queued ExternalEvent carries its request id and expires with the call" is not built.
+## 2026-11-30: Auto mode = full power (version 2.20.0)
+
+His words: "AGENT MUST BE AS POWERFUL AS YOU ARE, ALL COMMANDS AND TOOLS - It shouldnt say it cant do something, if auto mode is set its 100%= same as you have Auto mode".
+
+**Read first (why agents said "I can't" with Auto on).** Auto mode (2.19.0) only answered approval cards. What an agent was *offered* stayed narrow: a specialist's own thread had its spec's short list plus read tools, capped at `run` (so no `run_command`, `write_file`, Revit changes); a helper (`run_subagent`) had read tools only; a delegated specialist its short list; a specialist had no helpers at all; a message from the Chief lowered the ceiling further; and the Claude subscription ran with `tools: []`, none of Claude Code's own tools.
+
+**Built (Auto on; off = exactly as before).**
+
+| What | Where |
+|---|---|
+| Every agent's own thread is offered every tool the app has (the lead's set, Revit included), plus its own process tools; no level ceiling, the Chief's ceiling not applied. | `subagents.ts fullOwnTools`, `thread-runner.ts` |
+| A specialist's own thread also gets `run_subagent` and `delegate`. | `thread-runner.ts` |
+| Helpers and delegated specialists get every tool but Revit (one Revit, one connection: the parent holds it); their cards go to Auto mode like the parent's. | `subagents.ts` (`full`, `ask`, `deny`, `free`) |
+| Claude subscription: Claude Code's own tools (Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Task, TodoWrite…). Bash goes through the gate as `run_command`, Write/Edit as `write_file`/`edit_file`; reading tools run freely. The app's tools stay loaded up front (`ENABLE_TOOL_SEARCH=false`). `AskUserQuestion` and plan mode are off: the app has no window for them. | `claude/run.ts`, `auto-full.ts` |
+| The standing text says Auto mode is on, names the tools, and tells the agent never to answer "I can't": no tool → `run_command` / Bash, a script, or a helper; refuse only when the app refuses, quoting the reason. | `auto-full.ts autoFullText` |
+| `run_command` takes `timeoutSec` (default 120, at most 290: the tool server's call limit is 5 minutes). Claude Code's own Bash keeps its 10 minutes. | `tools/general.ts` |
+
+**Still refused in Auto mode (his earlier hard rules, not lifted by this message: asked).** A write into an office project folder; `send_code_to_revit`; Revit or the app itself driven from a shell or UI automation; folders are never deleted. Still asking: the guarded cards (agent changes, the delivery copy into 1.4_Nodevumi, "sent") — his ruling of 2026-11-27. The S5 freeze in process mode and a paused agent also still stop work.
+
+**Test:** `test/27.2-auto-full.test.ts` (4), with `27.1`, `22.2`, `24.0`, `14.3`, `0.5`, `18.0-chief`, `21.3`, `23.0`, `25.0`, `26.0`, `9.16`: 126 pass; `npm run typecheck`. **Not checked live** (his rule): no real Claude run with Claude Code's tools was made; the SDK options are from its `sdk.d.ts`.
