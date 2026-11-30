@@ -2,7 +2,9 @@
 // ("New Construction"), so the walls were missing on the "Existing" plans, and no tool could move an element to another phase. Now the create tools take `phase`,
 // `list_phases` shows the phases (and, per category, where the elements are), `set_element_phase` moves existing elements in one batch.
 // The same day the agent asked the user to duplicate wall type AS-01 into 300/400/500/750 mm and to load a concrete column family: no tool could make a type. Now duplicate_type,
-// get_type_info, set_type_layers, find_family_files, load_family and change_element_type do.
+// get_type_info, set_type_layers, find_family_files, load_family and change_element_type do. A third report: walls stayed at the type's thickness whatever was given, plans stuck
+// on phase Existing, no column family on the PC (Revit 2026 keeps its standard families online): walls now honour thickness and Location Line, a view's phase is set with
+// revit_set_view_settings (and revit_set_parameter takes id-type values by name), create_column_family builds a column from Revit's own template.
 // The levels, who gets the tools (new fleets and, once, a fleet already saved), the agent's rule, and the REAL Revit MCP server the app ships (resources/revit-mcp): its tool list
 // and argument schemas. No Revit is touched: the registry is an empty temp folder, so the server neither scans the PC's Revit processes nor connects.
 import assert from "node:assert/strict";
@@ -15,11 +17,20 @@ import { REVIT_RULES } from "../src/agent/tools/revit.ts";
 import { REVIT_LEVELS, REVIT_TOOLS } from "../src/agent/tools/revit-levels.ts";
 import { REVIT_INSTEAD } from "../src/agent/tools/levels.ts";
 import { FLEET_ADDITIONS, FLEET_DEFAULTS, REVIT_READ, withFleetAddition } from "../src/shared/fleet-defaults.ts";
+import { MODEL_SNIPPETS, revitModelTools } from "../src/agent/tools/revit-model.ts";
 import { tmp } from "./helpers.ts";
 
 const MODELLERS = ["ar", "bk", "uk", "avk", "ga", "el", "ess"];
-const READS = ["list_phases", "get_type_info", "find_family_files"];
-const CHANGES = ["set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type"];
+const READS = ["list_phases", "get_type_info", "find_family_files", "list_family_templates"];
+const CHANGES = ["set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type", "create_column_family", "create_family"];
+
+test("the app's own view and parameter tools: a view's Phase / Phase Filter, and element-id values by name", () => {
+	assert.match(MODEL_SNIPPETS.setViewSettings, /VIEW_PHASE/);
+	assert.match(MODEL_SNIPPETS.setViewSettings, /VIEW_PHASE_FILTER/);
+	assert.match(MODEL_SNIPPETS.setParameter, /StorageType\.ElementId/);
+	const set = revitModelTools.find((t) => t.name === "revit_set_view_settings")!;
+	assert.ok(/phase/.test(set.description));
+});
 
 test("levels: the phase and type reads are reads, the changes are changes (working copy only, like every create); all offered as Revit tools", () => {
 	for (const t of READS) assert.equal(REVIT_LEVELS[t], "read", t);
@@ -60,7 +71,9 @@ test("the agent's rule: list phases first, give phase on create, move built elem
 	for (const s of ["list_phases", "set_element_phase", "phase", "phaseDemolished", "dryRun", "create_room"]) assert.ok(REVIT_RULES.includes(s), s);
 	assert.match(REVIT_RULES, /12\. Stadijas/);
 	assert.match(REVIT_RULES, /13\. Tipus taisi pats/);
-	for (const s of ["duplicate_type", "thicknessMm", "set_type_layers", "find_family_files", "load_family", "change_element_type"]) assert.ok(REVIT_RULES.includes(s), s);
+	for (const s of ["duplicate_type", "thicknessMm", "set_type_layers", "find_family_files", "load_family", "change_element_type", "create_column_family", "create_family", "list_family_templates", "Load Autodesk Family", "wallLocationLine", "revit_set_view_settings phase"]) assert.ok(REVIT_RULES.includes(s), s);
+	const at = (w: string) => REVIT_RULES.indexOf(w);
+	assert.ok(at("find_family_files") < at("Load Autodesk Family") && at("Load Autodesk Family") < at("create_family"), "load first, Autodesk online next, build only last");
 	for (const s of ["set_element_phase", "duplicate_type", "load_family", "change_element_type"]) assert.ok(REVIT_INSTEAD.includes(s), s);
 });
 
@@ -92,6 +105,12 @@ test("the bundled Revit MCP server: the phase and type tools exist, and the crea
 		for (const k of ["typeId", "typeName", "category", "newName", "thicknessMm", "parameters"]) assert.ok(k in itemProps("duplicate_type", "items"), `duplicate_type: ${k}`);
 		assert.ok("path" in props("load_family") && "query" in props("find_family_files"));
 		assert.ok("layers" in props("set_type_layers") && "elementIds" in props("change_element_type"));
+		assert.ok("types" in props("create_column_family") && "structural" in props("create_column_family"));
+		for (const k of ["template", "parameters", "referencePlanes", "solids", "types"]) assert.ok(k in props("create_family"), `create_family: ${k}`);
+		assert.match(String(byName.get("create_family")?.description), /LAST RESORT/);
+		assert.match(String(byName.get("find_family_files")?.description), /office family library/);
+		assert.ok("wallLocationLine" in itemProps("create_line_based_element"), "walls: location line");
+		assert.match(String((itemProps("create_line_based_element").thickness as { description?: string }).description), /honoured/);
 		for (const name of Object.keys(REVIT_LEVELS)) assert.ok(byName.has(name), `the app's Revit tool ${name} is served`);
 	} finally {
 		await client.close();

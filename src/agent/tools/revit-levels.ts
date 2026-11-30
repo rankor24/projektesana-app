@@ -21,6 +21,7 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	// types (2.21.0): read a type's layers and parameters, find a family file in Revit's libraries
 	get_type_info: "read",
 	find_family_files: "read",
+	list_family_templates: "read",
 	say_hello: "never",
 	// the add-in's own popup and failure log (does not wait for Revit's thread)
 	get_dialog_state: "read",
@@ -46,6 +47,10 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	set_type_layers: "confirm",
 	load_family: "confirm",
 	change_element_type: "confirm",
+	// a rectangular column family built from Revit's own template (Revit 2026 has no local column library)
+	create_column_family: "confirm",
+	// any family from a Revit template: the last resort, after the model, the office library, Revit's library and Autodesk's online content (rule 13)
+	create_family: "confirm",
 	// the document tools of the merged Revit MCP (2026-11-25): they open, save and refresh model files, so a click is asked only for an open_document of a file that is not the working copy; like every
 	// batch that changes the model it runs only while the active document is the project's working copy (thread-runner.ts, the Revit gate)
 	open_document: "confirm",
