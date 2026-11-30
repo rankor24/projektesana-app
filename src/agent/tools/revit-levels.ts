@@ -16,9 +16,9 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	get_material_quantities: "read",
 	ai_element_filter: "read",
 	query_stored_data: "read",
-	// phases (2.21.0): the model's phases, and where a category's elements are by level and phase
+	// phases (2.22.0): the model's phases, and where a category's elements are by level and phase
 	list_phases: "read",
-	// types (2.21.0): read a type's layers and parameters, find a family file in Revit's libraries
+	// types (2.22.0): read a type's layers and parameters, find a family file in Revit's libraries
 	get_type_info: "read",
 	find_family_files: "read",
 	list_family_templates: "read",

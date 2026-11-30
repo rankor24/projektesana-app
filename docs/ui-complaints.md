@@ -940,7 +940,7 @@ What the user saw: the agent opened the working copy in Revit, then wrote that i
 
 **Test:** `test/25.3-revit-loading.test.ts` (5, against the real bundled server: a loading Revit is waited for, `waitSeconds` returns when it listens, only `off` mentions the switch, no Revit at all), with `25.1`, `25.0`, `27.1`, `27.2`, `3.1`, `21.2`, `26.0`, `6.3-6.5`: 52 pass; `npm run typecheck`. Live (read only): the new server lists the running Revit 2026 (old add-in, port 8080) and finds its process. **Not checked live:** the new add-in in a starting Revit (Revit was open with the old add-in; it is installed at the next app start with Revit closed).
 
-## 2026-11-30: walls in the wrong phase, no tool to change a phase, make a type or get a family (version 2.21.0)
+## 2026-11-30: walls in the wrong phase, no tool to change a phase, make a type or get a family (version 2.22.0)
 
 What the user sent (a report from the in-app agent): the Revit MCP's create tool always put new elements in phase "New Construction", and no tool could change an element's Phase Created or Phase Demolished, so the interior walls the agent modelled on floors 2–5 were hidden on the "Existing" plans. Asked for: a phase argument on the create tools, a batch tool that sets the phase of existing elements, and a way to list the phases; it must work with several Revits open.
 

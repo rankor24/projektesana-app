@@ -8,7 +8,7 @@ export const SHARED_MAX = 6_000; // characters of the shared rules
 /** 28 000 since the role-based tool set-up (2026-11-25): every agent's declarations of the app's read tools, the mail and self tools measure ~9 400 tokens before it has a tool of its own, the 16 BD roles
  *  come to ~5 500 of standing text, and a modelling role's own tools add ~7 000 (AR 72 tools, BK 66, the engineers 62: ~21 700 in all, BPV ~22 400). 16 000 refused every one of them. The cost is
  *  small: the whole prefix is cached between the calls of a run, and it is a tenth of the 262 000 window of the smallest model the agents run on. A guard against a runaway list or text, not a budget.
- *  30 000 since 2.21.0: the Revit rules grew (11: a loading Revit is waited for, 12: phases, 13: types), every Revit reader got 3 tools and every modeller 8 (phases, types), so AR with a role
+ *  30 000 since 2.22.0: the Revit rules grew (11: a loading Revit is waited for, 12: phases, 13: types), every Revit reader got 3 tools and every modeller 8 (phases, types), so AR with a role
  *  text of the longest allowed size measured ~29 300 (BPV was already 28 022 after 2.20.1). */
 export const SPECIALIST_FIXED_MAX = 30_000; // tokens
 /** The same for the lead (standing text with the roster and skills list + its declarations); the 0.6 guard holds it, and saving specialists is refused past it (R49).

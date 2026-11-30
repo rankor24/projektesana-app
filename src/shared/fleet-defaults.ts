@@ -129,7 +129,7 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	{ marker: ".fleet-setup-2", tools: Object.fromEntries(MODELLERS.map((id) => [id, ["delete_element"]])), needs: ["operate_element"], confirm: true },
 	// 2.14.7: every role that changes a model can make its own working copy (the user's ruling of 2026-11-25: agents never touch the original, they work on a copy in the app's own folder)
 	{ marker: ".fleet-setup-3", tools: Object.fromEntries([...MODELLERS, "bpv", "ud", "tam"].map((id) => [id, ["revit_save_copy"]])), needs: ["get_current_view_info"], confirm: false },
-	// 2.21.0: phases and types. Every role that reads Revit can list the phases (which phase an element is in decides whether an "Existing" plan shows it), read a type and find a family file;
+	// 2.22.0: phases and types. Every role that reads Revit can list the phases (which phase an element is in decides whether an "Existing" plan shows it), read a type and find a family file;
 	// the roles that model can move elements to another phase and make, change, load and switch types (the user's report of 2026-11-30: the agent asked him to make wall types and load a column family)
 	{ marker: ".fleet-setup-4", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, ["list_phases", "get_type_info", "find_family_files", "list_family_templates"]])), needs: ["get_current_view_info"], confirm: false },
 	{ marker: ".fleet-setup-5", tools: Object.fromEntries(MODELLERS.map((id) => [id, ["set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type", "create_column_family", "create_family"]])), needs: ["operate_element"], confirm: true },

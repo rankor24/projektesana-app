@@ -1,4 +1,4 @@
-// 28.0 Phases and types (2.21.0). Seen 2026-11-30: the agent modelled interior walls on floors 2–5 of a reconstruction model; the create tool put every wall in Revit's default phase
+// 28.0 Phases and types (2.22.0). Seen 2026-11-30: the agent modelled interior walls on floors 2–5 of a reconstruction model; the create tool put every wall in Revit's default phase
 // ("New Construction"), so the walls were missing on the "Existing" plans, and no tool could move an element to another phase. Now the create tools take `phase`,
 // `list_phases` shows the phases (and, per category, where the elements are), `set_element_phase` moves existing elements in one batch.
 // The same day the agent asked the user to duplicate wall type AS-01 into 300/400/500/750 mm and to load a concrete column family: no tool could make a type. Now duplicate_type,
@@ -49,7 +49,7 @@ test("new fleets: every role that reads Revit lists phases; only the roles that 
 	}
 });
 
-test("a fleet saved before 2.21.0 gets the phase tools once: readers list_phases, modellers with the confirm cap also set_element_phase, land improvement nothing", () => {
+test("a fleet saved before 2.22.0 gets the phase tools once: readers list_phases, modellers with the confirm cap also set_element_phase, land improvement nothing", () => {
 	const have = { tools: new Set(Object.keys(REVIT_LEVELS)) };
 	const steps = FLEET_ADDITIONS.filter((a) => Object.values(a.tools).some((l) => l.includes("list_phases") || l.includes("duplicate_type")));
 	assert.equal(steps.length, 2, "one step per tool, each with its own marker");
