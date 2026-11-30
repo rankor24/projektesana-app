@@ -919,3 +919,23 @@ His words: "AGENT MUST BE AS POWERFUL AS YOU ARE, ALL COMMANDS AND TOOLS - It sh
 **Still refused in Auto mode (his earlier hard rules, not lifted by this message: asked).** A write into an office project folder; `send_code_to_revit`; Revit or the app itself driven from a shell or UI automation; folders are never deleted. Still asking: the guarded cards (agent changes, the delivery copy into 1.4_Nodevumi, "sent") — his ruling of 2026-11-27. The S5 freeze in process mode and a paused agent also still stop work.
 
 **Test:** `test/27.2-auto-full.test.ts` (4), with `27.1`, `22.2`, `24.0`, `14.3`, `0.5`, `18.0-chief`, `21.3`, `23.0`, `25.0`, `26.0`, `9.16`: 126 pass; `npm run typecheck`. **Not checked live** (his rule): no real Claude run with Claude Code's tools was made; the SDK options are from its `sdk.d.ts`.
+
+## 2026-11-30: agent stopped at "click MCP ON in Revit" (version 2.20.1)
+
+What the user saw: the agent opened the working copy in Revit, then wrote that it could not connect until the user clicked **MCP ON** on Revit's ribbon. His order: agents must do this themselves, with no manual step; the add-in must listen by itself, also with several Revits open; the ribbon switch stays as an optional off switch.
+
+**What the logs showed (run log, Revit journal, add-in log, registry).** The add-in already started listening by itself (autostart since October): this time at 11:30:11, port 8080. But Revit was started at 11:24:30 and needed almost six minutes to load. The agent asked `list_revit_instances` three times within 15 seconds of opening the file, got "Revit may be closed, its MCP switch off" and gave up. The app then also tried to record a revision, because the file-open card counted as a confirmed batch.
+
+**Fixed.**
+
+| Change | Where |
+|---|---|
+| The add-in announces itself the moment Revit loads it: `instances/<pid>.json` says `starting`, then `listening` with its port, or `off` with the reason (switched off on the ribbon, autostart disabled, no free port). Each Revit has its own file and port (8080–8089). Revit's shutdown removes it. | revit-mcp `plugin/Core/Application.cs`, `InstanceRegistry.cs`, `SocketService.cs` |
+| Any Revit call with no Revit listening waits up to 90 s by itself while a Revit is loading (also a Revit.exe that has not loaded the add-in yet), then answers "still loading, nobody has to click anything, wait and retry". Only an `off` Revit sends the user to the switch. | revit-mcp `server/src/utils/ConnectionManager.ts`, `InstanceRegistry.ts` |
+| `list_revit_instances` takes `waitSeconds` (up to 240) and `model`: it returns as soon as Revit is ready (with that model open), and lists Revits still loading or switched off. | revit-mcp `server/src/tools/list_revit_instances.ts` |
+| Agent rule 11: never ask the user to switch MCP on; if Revit is not running, open the working copy (`files.open`), then wait with `list_revit_instances` `waitSeconds: 240`, again if it is still loading. | `src/agent/tools/revit.ts` |
+| A revision is recorded only after a batch that changes the Revit model, not after opening a file. | `src/agent/thread-runner.ts` |
+| Revit status: "Revit is still loading, the add-in connects by itself, nothing to click" / "MCP switched off in this Revit" / "no Revit running", instead of "turn on MCP ON". | `src/revit/commands.ts noSessionMessage`, `src/main/handlers/revit.ts` |
+| The add-in log said "Failed to create command instance" for every command it loaded successfully (upstream text); now "Registered command". | revit-mcp `plugin/Core/CommandManager.cs` |
+
+**Test:** `test/25.3-revit-loading.test.ts` (5, against the real bundled server: a loading Revit is waited for, `waitSeconds` returns when it listens, only `off` mentions the switch, no Revit at all), with `25.1`, `25.0`, `27.1`, `27.2`, `3.1`, `21.2`, `26.0`, `6.3-6.5`: 52 pass; `npm run typecheck`. Live (read only): the new server lists the running Revit 2026 (old add-in, port 8080) and finds its process. **Not checked live:** the new add-in in a starting Revit (Revit was open with the old add-in; it is installed at the next app start with Revit closed).
