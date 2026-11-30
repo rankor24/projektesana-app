@@ -16,6 +16,8 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	get_material_quantities: "read",
 	ai_element_filter: "read",
 	query_stored_data: "read",
+	// phases (2.21.0): the model's phases, and where a category's elements are by level and phase
+	list_phases: "read",
 	say_hello: "never",
 	// the add-in's own popup and failure log (does not wait for Revit's thread)
 	get_dialog_state: "read",
@@ -34,6 +36,8 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	color_elements: "confirm",
 	store_project_data: "confirm",
 	store_room_data: "confirm",
+	// moves existing elements to another phase (Phase Created / Demolished), one batch; working copy only like every change
+	set_element_phase: "confirm",
 	// the document tools of the merged Revit MCP (2026-11-25): they open, save and refresh model files, so a click is asked only for an open_document of a file that is not the working copy; like every
 	// batch that changes the model it runs only while the active document is the project's working copy (thread-runner.ts, the Revit gate)
 	open_document: "confirm",

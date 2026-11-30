@@ -37,7 +37,7 @@ export function rvtPathsOf(args: unknown): string[] {
 }
 
 /** The Revit tools an agent has instead of a shell: the names the refusal below gives the agent (kept next to the rule so they cannot drift apart). */
-export const REVIT_INSTEAD = "Revit MCP rīki (get_current_view_info, get_current_view_elements, operate_element, …) un lietotnes rīki revit_list_views, revit_open_view, revit_get_view_settings, revit_set_view_settings, revit_get_schedule, revit_set_schedule_filter, revit_list_models, revit_read_parameters, revit_set_parameter";
+export const REVIT_INSTEAD = "Revit MCP rīki (get_current_view_info, get_current_view_elements, operate_element, …) un lietotnes rīki revit_list_views, revit_open_view, revit_get_view_settings, revit_set_view_settings, revit_get_schedule, revit_set_schedule_filter, revit_list_models, revit_read_parameters, revit_set_parameter, list_phases, set_element_phase";
 
 // Driving a window from a script: UI Automation, synthetic keys and mouse, window messages, the shell's own window scripting.
 const UI_AUTOMATION = /UIAutomationClient|UIAutomationTypes|System\.Windows\.Automation|SendKeys|AppActivate|SetForegroundWindow|keybd_event|mouse_event|\bSendInput\b|\bPostMessage|\bSendMessage|WScript\.Shell|Microsoft\.VisualBasic\.Interaction|SetCursorPos/i;

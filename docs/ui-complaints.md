@@ -939,3 +939,24 @@ What the user saw: the agent opened the working copy in Revit, then wrote that i
 | The add-in log said "Failed to create command instance" for every command it loaded successfully (upstream text); now "Registered command". | revit-mcp `plugin/Core/CommandManager.cs` |
 
 **Test:** `test/25.3-revit-loading.test.ts` (5, against the real bundled server: a loading Revit is waited for, `waitSeconds` returns when it listens, only `off` mentions the switch, no Revit at all), with `25.1`, `25.0`, `27.1`, `27.2`, `3.1`, `21.2`, `26.0`, `6.3-6.5`: 52 pass; `npm run typecheck`. Live (read only): the new server lists the running Revit 2026 (old add-in, port 8080) and finds its process. **Not checked live:** the new add-in in a starting Revit (Revit was open with the old add-in; it is installed at the next app start with Revit closed).
+
+## 2026-11-30: walls in the wrong phase, and no tool to change a phase (version 2.21.0)
+
+What the user sent (a report from the in-app agent): the Revit MCP's create tool always put new elements in phase "New Construction", and no tool could change an element's Phase Created or Phase Demolished, so the interior walls the agent modelled on floors 2–5 were hidden on the "Existing" plans. Asked for: a phase argument on the create tools, a batch tool that sets the phase of existing elements, and a way to list the phases; it must work with several Revits open.
+
+**Cause.** Revit gives an element made through the API its default phase (the last one). The create commands never set it (`create_room` had a `phaseId` field that nothing read), and `set_parameter` writes text and numbers only, not the element-id value a phase is.
+
+**Fixed.**
+
+| Change | Where |
+|---|---|
+| `create_line_based_element`, `create_point_based_element`, `create_surface_based_element`: optional `phase` (Phase Created) and `phaseDemolished` per element, by name or id. An unknown phase skips that element and lists the model's phases, so nothing is made in the wrong phase. The result says the phase each element got. | revit-mcp `commandset/Utils/PhaseUtil.cs`, the three `Create*EventHandler.cs`, `server/src/utils/phaseSchema.ts` |
+| `create_room`: optional `phase`. A room's phase is fixed once placed, so the room is made in that phase and placed in that phase's enclosed area (the plan circuits of the level and phase, nearest first, each try undone when the point is not inside). Timeout 60 s. | revit-mcp `CreateRoomEventHandler.cs PlaceRoomInPhase` |
+| `list_phases` (read): phases in order, phase filters, the active view's phase; with `category` it counts the elements per level, Phase Created and Phase Demolished (to find what sits in the wrong phase and to check a fix). Any open or linked model. | revit-mcp `commandset/Services/ModelAccess/PhaseOps.cs`, `server/src/tools/phases.ts` |
+| `set_element_phase` (change): Phase Created and/or Demolished for many elements in one undo step, by `elementIds` or by `category` narrowed with `levels`, `currentPhase`, `typeNameContains`; `phaseDemolished: "none"` clears; `dryRun` counts and shows a sample; max 5000; rooms are skipped with the reason. Active model only. | same |
+| Several Revits: the new tools are Revit MCP tools like the others, so the app picks the session whose active document is the working copy before each call, and changes run only on the working copy. | `src/agent/tools/revit-levels.ts` (`list_phases` read, `set_element_phase` confirm) |
+| Who has them: every role that reads Revit gets `list_phases`, the roles that model (AR, BK, UK, AVK, GA, EL, ESS) also `set_element_phase`; a fleet saved before gets them once (markers `.fleet-setup-4`, `.fleet-setup-5`). | `src/shared/fleet-defaults.ts` |
+| Agent rule 12: list phases first in a reconstruction, give `phase` on create, move built elements with `set_element_phase` (dry run first), make a room again for another phase. The shell refusal names the phase tools. | `src/agent/tools/revit.ts`, `src/agent/tools/levels.ts` |
+| The specialist context guard went from 28 000 to 29 000 tokens: BPV with a role text of the longest allowed size measured 28 022 after 2.20.1's rule 11 and ~28 300 with this. | `src/shared/agent-types.ts` |
+
+**Test:** `test/28.0-revit-phases.test.ts` (5, the last one against the real bundled server: the tools and their `phase` arguments), with `23.0`, `25.0`, `21.2`, `0.5`, `24.0`, `25.3`; `npm run typecheck`. The commandset compiles for Revit 2024 and 2026; the server's handshake lists 43 tools. `25.3`'s "switched off" case fails the same way against the 2.20.1 bundle on this PC (a real Revit is running), so it is not from this change. **Not checked live** (agents may be using Revit): no element was created or moved in a real model.
