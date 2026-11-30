@@ -170,7 +170,7 @@ foreach (var rec in ((string)parameters[1]).Split('\\u001e')) {
       if (t == null) foreach (var cls in new[] { typeof(PhaseFilter), typeof(Material), typeof(Level) }) { t = new FilteredElementCollector(document).OfClass(cls).FirstOrDefault(x => string.Equals(x.Name, w, System.StringComparison.OrdinalIgnoreCase)); if (t != null) break; }
       if (t == null) t = new FilteredElementCollector(document).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => x.IsTemplate && string.Equals(x.Name, w, System.StringComparison.OrdinalIgnoreCase));
       if (t == null) t = new FilteredElementCollector(document).WhereElementIsElementType().FirstOrDefault(x => string.Equals(x.Name, w, System.StringComparison.OrdinalIgnoreCase));
-      if (t == null) { skipped.Add(new { id = kv[0], why = "nav stadijas, filtra, materiāla, līmeņa, veidnes vai tipa \"" + w + "\"" }); continue; }
+      if (t == null) { skipped.Add(new { id = kv[0], why = "nav stadijas, filtra, materiāla, līmeņa, veidnes vai tipa \\"" + w + "\\"" }); continue; }
       done = p.Set(t.Id);
     }
   }
@@ -229,7 +229,7 @@ foreach (var ph in new[] { new { at = 7, bip = BuiltInParameter.VIEW_PHASE, what
   Element target = null;
   if (ph.at == 7) { foreach (Phase x in document.Phases) if (string.Equals(x.Name, want, System.StringComparison.OrdinalIgnoreCase) || x.Id.ToString() == want) target = x; }
   else target = new FilteredElementCollector(document).OfClass(typeof(PhaseFilter)).FirstOrDefault(x => string.Equals(x.Name, want, System.StringComparison.OrdinalIgnoreCase) || x.Id.ToString() == want);
-  if (target == null) { skipped.Add(ph.what + " \"" + want + "\" modelī nav (list_phases)"); continue; }
+  if (target == null) { skipped.Add(ph.what + " \\"" + want + "\\" modelī nav (list_phases)"); continue; }
   var pp = v.get_Parameter(ph.bip);
   if (pp == null || pp.IsReadOnly) { skipped.Add(ph.what + ": šim skatam to nosaka skata veidne vai tādas nav (revit_get_view_settings)"); continue; }
   pp.Set(target.Id); done.Add(ph.what + "=" + target.Name);
