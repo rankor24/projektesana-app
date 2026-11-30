@@ -245,8 +245,8 @@ export const generalTools: ToolDef[] = [
 		name: "run_command",
 		level: "confirm",
 		description:
-			"Run a PowerShell command on the PC and get its output (2 minutes at most): convert files, call a program, check something the app's tools do not. Never delete folders. NEVER for Revit: no clicking in its windows (UI automation), no starting, stopping or inspecting its process — such a command is refused. Revit work goes through the Revit MCP tools and the revit_* tools. Waits for the user's click, who sees the command. cwd: a folder (default: your work folder in the app, where a file a command writes belongs). A command that writes into an office project folder is refused.",
-		input: { command: z.string().min(1), cwd: z.string().optional() },
+			"Run a PowerShell command on the PC and get its output (2 minutes unless you give timeoutSec, at most 290): convert files, call a program, check something the app's tools do not. Never delete folders. NEVER for Revit: no clicking in its windows (UI automation), no starting, stopping or inspecting its process — such a command is refused. Revit work goes through the Revit MCP tools and the revit_* tools. Waits for the user's click, who sees the command. cwd: a folder (default: your work folder in the app, where a file a command writes belongs). A command that writes into an office project folder is refused.",
+		input: { command: z.string().min(1), cwd: z.string().optional(), timeoutSec: z.number().int().min(1).max(290).optional() },
 		run: (ctx, a) =>
 			new Promise((ok, fail) => {
 				// the gate refuses these before the user is asked (levels.ts neverByArgs); this is the same rule where the command would run
@@ -256,8 +256,8 @@ export const generalTools: ToolDef[] = [
 				if (office) return fail(new Error(office));
 				const cwd = a.cwd ? abs(ctx, a.cwd) : workFolder(ctx);
 				if (!a.cwd) mkdirSync(cwd, { recursive: true });
-				execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", a.command], { cwd, timeout: 120_000, maxBuffer: 8_000_000, windowsHide: true }, (err, stdout, stderr) => {
-					ok({ exitCode: err ? ((err as { code?: number }).code ?? 1) : 0, stdout: cut(String(stdout), 30_000), ...(stderr ? { stderr: cut(String(stderr), 10_000) } : {}), ...(err && (err as { killed?: boolean }).killed ? { note: "apturēts pēc 2 minūtēm" } : {}) });
+				execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", a.command], { cwd, timeout: (a.timeoutSec ?? 120) * 1000, maxBuffer: 8_000_000, windowsHide: true }, (err, stdout, stderr) => {
+					ok({ exitCode: err ? ((err as { code?: number }).code ?? 1) : 0, stdout: cut(String(stdout), 30_000), ...(stderr ? { stderr: cut(String(stderr), 10_000) } : {}), ...(err && (err as { killed?: boolean }).killed ? { note: `apturēts pēc ${a.timeoutSec ?? 120} s` } : {}) });
 				});
 			}),
 	}),

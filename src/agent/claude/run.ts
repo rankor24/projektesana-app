@@ -4,7 +4,9 @@
 // What stays the app's: the tool servers (connected through pi-mcp, as pi does), the approval gate and the write locks
 // (beforeToolCall / afterToolCall, called from the SDK's canUseTool and from the tool results), the system prompt, the
 // skills (in the standing prompt and read_skill). What is Claude Code's: the loop, retries, and compaction of a long conversation.
-// Claude Code's own tools, settings files, CLAUDE.md and auto mode are all switched off: the run sees only the app's tools.
+// Claude Code's settings files, CLAUDE.md and its own auto mode are switched off. Claude Code's own tools are off too, except in the app's Auto mode
+// (`builtins`, agent/auto-full.ts): then Bash, Read, Write, Edit, Glob, Grep, WebSearch, Task… are offered, and every one that would ask goes through the
+// app's gate as the app tool with the same reach (Bash = run_command, Write = write_file, Edit = edit_file).
 //
 // SDK surface from @anthropic-ai/claude-agent-sdk 0.3.322 sdk.d.ts: query, Options (tools, mcpServers, canUseTool, permissionMode,
 // settingSources, includePartialMessages, resume, env, pathToClaudeCodeExecutable), CanUseTool (toolUseID), SDKUserMessage.
@@ -14,6 +16,7 @@ import type { RunEvent } from "../../shared/types.js";
 import { connectMcpServers } from "../pi/mcp.js";
 import { effortFor, lookupPiModel } from "../pi/models.js";
 import { DEFAULT_MAX_TURNS, DEFAULT_SYSTEM_PROMPT, type PiRunOptions } from "../pi/run.js";
+import { builtinAsApp, CLAUDE_BUILTIN_DISALLOWED } from "../auto-full.js";
 import { claudeEvents, newClaudeState, toolNameOf, TOOL_SERVER } from "./events.js";
 import { claudeBaseEnv } from "./login.js";
 import { catalogProvider, claudeEffort, CLAUDE_SUB, NOT_CONNECTED } from "./provider.js";
@@ -129,15 +132,26 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 			const bridge = toolServer(TOOL_SERVER, [...mcp.tools, ...(o.extraTools ?? [])], nextId, abort.signal);
 			const offered = new Set(bridge.names);
 			const batches = new Batches();
+			const builtins = o.builtins === true;
+			// a Claude Code tool call as the gate sees it: the app tool with the same reach (Bash = run_command…); the batch and the card show that name
+			const blockOf = (sdkName: string, id: string, input: Record<string, unknown>): Block => {
+				const name = toolNameOf(sdkName);
+				const as = builtins && !offered.has(name) ? builtinAsApp(name, input) : null;
+				return { type: "toolCall", id, name: as ? as.tool : name, arguments: as ? as.args : input };
+			};
 
 			const canUseTool: CanUseTool = async (sdkName, input, opt) => {
 				const name = toolNameOf(sdkName);
-				if (!offered.has(name)) return { behavior: "deny", message: `Rīks ${sdkName} šajā lietotnē nav pieejams.` };
-				const call: Block = { type: "toolCall", id: opt.toolUseID, name, arguments: input };
-				const ctx = { assistantMessage: batches.messageFor(opt.toolUseID, call), toolCall: call, args: input, context: undefined } as unknown as BeforeToolCallContext;
+				const own = offered.has(name);
+				if (!own && !builtins) return { behavior: "deny", message: `Rīks ${sdkName} šajā lietotnē nav pieejams.` };
+				// Auto mode: a Claude Code tool that only reads runs as freely as the app's read tools
+				if (!own && !builtinAsApp(name, input)) return { behavior: "allow", updatedInput: input };
+				const call = blockOf(sdkName, opt.toolUseID, input);
+				const ctx = { assistantMessage: batches.messageFor(opt.toolUseID, call), toolCall: call, args: call.arguments, context: undefined } as unknown as BeforeToolCallContext;
 				const r = o.beforeToolCall ? await o.beforeToolCall(ctx, opt.signal) : undefined;
 				if (r?.block) return { behavior: "deny", message: r.reason ?? "Bloķēts." };
-				ids.set(name, [...(ids.get(name) ?? []), opt.toolUseID]);
+				// only the app's own tools run in the bridge, which takes the id from here; a Claude Code tool runs inside Claude Code
+				if (own) ids.set(name, [...(ids.get(name) ?? []), opt.toolUseID]);
 				return { behavior: "allow", updatedInput: input };
 			};
 
@@ -172,8 +186,10 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 						model: model.id,
 						...(effort ? { effort } : {}),
 						systemPrompt: o.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
-						// no built-in tools (Bash, Edit, Task…), no settings files or CLAUDE.md, no other MCP servers: the app's tools only
-						tools: [],
+						// no settings files or CLAUDE.md, no other MCP servers. Claude Code's own tools (Bash, Edit, Task…) only in Auto mode; the app's tools then stay loaded
+						// up front (no ToolSearch in front of them, ENABLE_TOOL_SEARCH in the env below), as without them
+						tools: builtins ? { type: "preset", preset: "claude_code" } : [],
+						...(builtins ? { disallowedTools: [...CLAUDE_BUILTIN_DISALLOWED] } : {}),
 						settingSources: [],
 						strictMcpConfig: true,
 						mcpServers: { [TOOL_SERVER]: { type: "sdk", name: TOOL_SERVER, instance: bridge.server } },
@@ -184,7 +200,7 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 						maxTurns,
 						...(resume ? { resume } : {}),
 						...(cfg.executable ? { pathToClaudeCodeExecutable: cfg.executable } : {}),
-						env: claudeEnv(token, cfg),
+						env: builtins ? { ...claudeEnv(token, cfg), ENABLE_TOOL_SEARCH: "false" } : claudeEnv(token, cfg),
 						stderr: (d) => cfg.log?.(d),
 					},
 				});
@@ -203,7 +219,7 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 								if (c.type === "tool_use") {
 									going.add(c.id);
 									watch.tool(1);
-									batches.add(m.message.id, { type: "toolCall", id: c.id, name: toolNameOf(c.name), arguments: (c.input ?? {}) as Record<string, unknown> });
+									batches.add(m.message.id, blockOf(c.name, c.id, (c.input ?? {}) as Record<string, unknown>));
 								}
 						}
 						// a tool's result frees the lock its call took in the gate
