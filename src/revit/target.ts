@@ -35,7 +35,7 @@ const named = (list: readonly RevitInstance[]) => list.map((i) => `pid ${i.pid} 
 export function pickSession(rules: () => SessionRules): SessionPicker {
 	return async (r) => {
 		const { instances } = await revitRead.instances(r);
-		// no registry entry (Revit closed, MCP switch off, an old plugin): the server's own answer to the call counts
+		// no session takes calls (Revit closed, still loading, MCP switched off, an old plugin): the server's own answer to the call counts; it waits for a Revit that is loading
 		if (!instances.length) return;
 		const { choice, isWork } = rules();
 		if (instances.length > 1 && choice) {

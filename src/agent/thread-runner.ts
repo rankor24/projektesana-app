@@ -437,8 +437,9 @@ export class ThreadRunner {
 								return `Revit izmaiņa nav izpildīta (lietotājs partiju NENORAIDĪJA): ${(e as Error).message} Mēģini vēlāk vai pasaki lietotājam.`;
 							}
 						}
-						// counted only once the batch can run: afterBatch records a revision for it
-						confirmedBatches++;
+						// counted only once the batch can run: afterBatch records a revision for it. Only a batch that changes the model: opening a file (files.open, open_document) or
+						// any other confirmed call has nothing to record, and a revision then ran against a Revit that was still loading (2026-11-30)
+						if (hasRevit && !onlyOpens) confirmedBatches++;
 					}
 					return ok;
 				}, (tool, args) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args), (tool, args) => officeBlock({ ...this.d.ctx, projectId }, tool, args));

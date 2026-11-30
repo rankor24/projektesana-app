@@ -1,7 +1,7 @@
 // Revit read state for the panels: connection status and the open model's rooms.
 import { bundledRevitDir, defaultServerJs, localAppDataDir, type RevitCaller, type RevitClient } from "../../revit/client.js";
 import { addinStatus, installAddins } from "../../revit/addin-install.js";
-import { revitRead, revitSelect, writeInvArea } from "../../revit/commands.js";
+import { noSessionMessage, revitRead, revitSelect, writeInvArea } from "../../revit/commands.js";
 import type { Registry } from "../../core/registry.js";
 import { compareRooms, normNo } from "../../checks/checks/rooms.js";
 import { inventoryTables } from "../../sources/room-table.js";
@@ -113,7 +113,7 @@ export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcr
 			try {
 				const r = await revitRead.instances(d.revit);
 				const i = r.instances.find((x) => x.pid === r.selectedPid) ?? r.instances[0];
-				if (!i) return { state: "nav savienojuma", document: null, activeView: null, version: null, server, message: "Serveris atrasts, bet neviena Revit sesija ar ieslēgtu MCP (lentē: MCP ON)." };
+				if (!i) return { state: "nav savienojuma", document: null, activeView: null, version: null, server, message: noSessionMessage(r.pending) };
 				return { state: "savienots", document: i.document, activeView: i.activeView, version: i.version, server };
 			} catch (e) {
 				return { state: "nav savienojuma", document: null, activeView: null, version: null, server, message: (e as Error).message };

@@ -44,12 +44,42 @@ const fail = (j: Record<string, unknown>, what: string) => {
 	if (j.success === false) throw new Error(`${what}: ${String(j.message ?? "Revit kļūda")}`);
 };
 
-export function parseInstances(text: string): { selectedPid: number | null; instances: RevitInstance[] } {
-	const j = json(text) as { selectedPid?: number | null; instances?: { pid: number; revitVersion?: string; activeDocument?: { title?: string; path?: string } | null; activeView?: string | null }[] };
+/** A Revit that cannot take calls yet (still loading: the add-in starts listening by itself when Revit has loaded) or at all (MCP switched off in it). */
+export interface PendingRevit {
+	pid: number;
+	state: "loading" | "off";
+	version: string | null;
+	/** the server's own one-line account of it */
+	note: string;
+}
+
+export function parseInstances(text: string): { selectedPid: number | null; instances: RevitInstance[]; pending: PendingRevit[]; note: string | null } {
+	const j = json(text) as {
+		selectedPid?: number | null;
+		instances?: { pid: number; revitVersion?: string; activeDocument?: { title?: string; path?: string } | null; activeView?: string | null }[];
+		// servers since 2026-11-30: Revits still loading, and those with MCP switched off
+		loading?: { pid: number; revitVersion?: string | null; note?: string }[];
+		off?: { pid: number; revitVersion?: string | null; reason?: string | null }[];
+		note?: string;
+	};
 	return {
 		selectedPid: j.selectedPid ?? null,
 		instances: (j.instances ?? []).map((x) => ({ pid: x.pid, version: x.revitVersion ?? "", document: x.activeDocument?.title ?? null, documentPath: x.activeDocument?.path ?? null, activeView: x.activeView ?? null })),
+		pending: [
+			...(j.loading ?? []).map((x) => ({ pid: x.pid, state: "loading" as const, version: x.revitVersion ?? null, note: x.note ?? `pid ${x.pid}: ielādējas` })),
+			...(j.off ?? []).map((x) => ({ pid: x.pid, state: "off" as const, version: x.revitVersion ?? null, note: `pid ${x.pid}: MCP izslēgts (${x.reason ?? "lentē"})` })),
+		],
+		note: typeof j.note === "string" ? j.note : null,
 	};
+}
+
+/** No Revit takes calls: say whether one is loading (the add-in then connects by itself, nothing to click), switched off by the user, or not running. */
+export function noSessionMessage(pending: readonly PendingRevit[]): string {
+	const loading = pending.filter((p) => p.state === "loading");
+	if (loading.length) return `Revit vēl ielādējas (pid ${loading.map((p) => p.pid).join(", ")}). Spraudnis pieslēgsies pats, kad ielāde beigsies; nekas nav jāspiež.`;
+	const off = pending.filter((p) => p.state === "off");
+	if (off.length) return `Revit ir atvērts, bet tajā MCP ir izslēgts (${off.map((p) => p.note).join("; ")}). Ieslēdz to ar «Revit MCP Switch» cilnē Add-ins.`;
+	return "Neviens Revit nav palaists. Atver modeli (Versijas → Revit vai Faili); spraudnis pieslēdzas pats, kad Revit ir ielādējies.";
 }
 
 export function parseRooms(text: string): RevitRoom[] {
