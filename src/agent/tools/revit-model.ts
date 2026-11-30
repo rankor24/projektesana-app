@@ -1,5 +1,5 @@
 // The Revit work the agent used to do with a shell (2026-11-24): open a view, read and change a schedule's filters, read parameters (also from the other open model), write one
-// parameter on many elements. The Revit MCP server has no tool for these (and send_code_to_revit is never the agent's, levels.ts), so the agent fell back on run_command
+// parameter on many elements. The Revit MCP server has no tool for these (and send_code_to_revit was not the agent's until 2.23.0), so the agent fell back on run_command
 // with Windows UI automation to click through Revit's project browser — which is now refused outright (levels.ts revitShellBlock). These are the named commands instead: each is
 // one short snippet through the app's own Revit client (like revit-commands.ts), with a nonce on every reply (exports.ts).
 //

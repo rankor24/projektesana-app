@@ -23,12 +23,13 @@ test("27.1 autoMayApprove: run_command, files, Revit and an agent's own MCP tool
 	assert.equal(autoMayApprove([{ tool: "app_confirm", args: null }]), false, "an app_confirm that cannot be read is not judged by Auto mode");
 });
 
-test("27.1 the gate refuses before it asks: send_code_to_revit, Revit by shell and an office-folder write are blocked and never reach Auto mode", async () => {
+test("27.1 the gate refuses before it asks: send_code_to_revit that switches or saves-as a document, Revit by shell and an office-folder write are blocked and never reach Auto mode", async () => {
 	let asked = 0;
 	const levelOf = makeLevelOf({ run_command: "confirm", write_file: "confirm", send_code_to_revit: "confirm" });
 	const gate = new Gate(levelOf, async () => (asked++, true), () => false, (tool) => (tool === "write_file" ? "Projekta (biroja) mapē app neraksta nekad" : null));
 	const ctx = (name: string, args: unknown) => ({ toolCall: { name, id: "t", arguments: args }, args, assistantMessage: { content: [{ type: "toolCall", id: "t", name, arguments: args }] } }) as never;
-	assert.equal(((await gate.before(ctx("send_code_to_revit", {}))) as { block: boolean }).block, true);
+	assert.equal(((await gate.before(ctx("send_code_to_revit", { code: "document.SaveAs(@\"B:\\x.rvt\"); return 1;" }))) as { block: boolean }).block, true);
+	assert.equal(((await gate.before(ctx("send_code_to_revit", { code: "var d = document.Application.OpenDocumentFile(p); return 1;" }))) as { block: boolean }).block, true);
 	assert.equal(((await gate.before(ctx("run_command", { command: "Get-Process Revit | Stop-Process" }))) as { block: boolean }).block, true);
 	assert.equal(((await gate.before(ctx("write_file", { path: "B:\\x.md" }))) as { block: boolean }).block, true);
 	assert.equal(asked, 0, "no card was even asked");

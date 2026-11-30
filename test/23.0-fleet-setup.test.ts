@@ -43,7 +43,7 @@ test("default tools exist, are none of the always-never or the process / main to
 		}
 		assert.equal(hasConfirm, d.confirm, `${id}: the confirm flag says whether a confirm tool is listed`);
 		assert.equal(new Set(d.tools).size, d.tools.length, `${id}: no repeats`);
-		assert.ok(!d.tools.includes("send_code_to_revit"), id);
+		assert.equal(d.tools.includes("send_code_to_revit"), ["ar", "bk", "uk", "avk", "ga", "el", "ess"].includes(id), `${id}: code only for the roles that model (2.23.0)`);
 		assert.equal(d.tools.includes("delete_element"), ["ar", "bk", "uk", "avk", "ga", "el", "ess"].includes(id), `${id}: delete_element only for the roles that model`);
 	}
 });
@@ -66,11 +66,11 @@ test("who models and who only reads: AR / BK / the engineers write the model, th
 	assert.ok(!FLEET_DEFAULTS.bpv!.tools.includes("save_document"), "BPV coordinates: it opens and refreshes models, it does not save the disciplines' models");
 });
 
-test("Revit: the three document tools and delete are confirm, send_code stays never, the reading tools of the page are the Revit MCP's reads", () => {
+test("Revit: the three document tools, delete and send_code (2.23.0) are confirm, the reading tools of the page are the Revit MCP's reads", () => {
 	for (const t of ["open_document", "save_document", "reload_links"]) assert.equal(REVIT_LEVELS[t], "confirm", t);
 	assert.ok(REVIT_TOOLS.includes("open_document"));
 	assert.equal(levelOf("delete_element"), "confirm", "deleting waits for the user's click (2.14.4)");
-	assert.equal(levelOf("send_code_to_revit"), "never");
+	assert.equal(levelOf("send_code_to_revit"), "confirm");
 	for (const t of REVIT_READ) assert.ok(known.includes(t), t);
 });
 
@@ -112,7 +112,7 @@ test("a run: AR with the defaults has Revit reading and modelling in its own thr
 	const ar = withFleetDefaults(spec("ar"), have);
 	const mine = ownTools(listed, levelOf, revitTools, ar, "confirm");
 	assert.ok(mine.includes("get_current_view_elements") && mine.includes("create_room") && mine.includes("open_document"));
-	assert.ok(mine.includes("delete_element") && !mine.includes("send_code_to_revit"));
+	assert.ok(mine.includes("delete_element") && mine.includes("send_code_to_revit"));
 	const bare = ownTools(listed, levelOf, revitTools, spec("ar"), "confirm");
 	assert.ok(!bare.some((n) => revitTools.has(n)), "no Revit by itself: reading Revit has to be given");
 	// at the run cap the confirm tools wait for the user's cap

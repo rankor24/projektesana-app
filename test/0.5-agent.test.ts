@@ -17,18 +17,18 @@ import { mailDeclarations } from "../src/agent/mail.ts";
 import { subagentDeclarations } from "../src/agent/subagents.ts";
 import { tmp } from "./helpers.ts";
 
-const levelOf = makeLevelOf({ get_focus: "read", set_fact: "propose", create_level: "confirm", create_grid: "confirm", delete_element: "confirm", send_code_to_revit: "confirm" });
+const levelOf = makeLevelOf({ get_focus: "read", set_fact: "propose", create_level: "confirm", create_grid: "confirm", delete_element: "confirm", send_code_to_revit: "confirm", say_hello: "never" });
 
 const msg = (...tools: string[]) => ({ role: "assistant", content: tools.map((name, i) => ({ type: "toolCall", id: `t${i}`, name, arguments: { i } })) }) as never;
 const call = (m: unknown, name: string) => ({ assistantMessage: m, toolCall: { type: "toolCall", id: "x", name, arguments: {} }, args: {}, context: {} }) as never;
 
-test("levels: never and unknown tools are not offered; send_code_to_revit is never whatever a table says; delete_element waits for the user like any change (2.14.4)", () => {
-	assert.deepEqual(offered(["get_focus", "create_level", "delete_element", "send_code_to_revit", "made_up"], levelOf), ["get_focus", "create_level", "delete_element"]);
+test("levels: never and unknown tools are not offered; send_code_to_revit is offered like any change since 2.23.0; delete_element waits for the user like any change (2.14.4)", () => {
+	assert.deepEqual(offered(["get_focus", "create_level", "delete_element", "send_code_to_revit", "say_hello", "made_up"], levelOf), ["get_focus", "create_level", "delete_element", "send_code_to_revit"]);
 });
 
 test("gate: a never tool is blocked even if a model names it", async () => {
 	const g = new Gate(levelOf, async () => true);
-	assert.equal((await g.before(call(msg("send_code_to_revit"), "send_code_to_revit")))?.block, true);
+	assert.equal((await g.before(call(msg("say_hello"), "say_hello")))?.block, true);
 	assert.equal(await g.before(call(msg("get_focus"), "get_focus")), undefined);
 });
 

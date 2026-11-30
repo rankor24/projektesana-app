@@ -6,7 +6,7 @@
 // the self tools (memory_write, edit_own_role, draft_skill, routines) and, for bpv and eks, their process tools. What IS listed: the tools beyond
 // reading, and the Revit MCP's own reading tools. Those are never given by themselves (agent/subagents.ts specialistTools), so an agent
 // that is not named here has no Revit at all, and an agent that has any Revit tool holds the Revit seat for its run (one Revit, one connection).
-// `send_code_to_revit` is in no list: it is `never` for every agent (tools/levels.ts ALWAYS_NEVER). `delete_element` (confirm, one click per batch, working copy only) is in the lists of the roles that model
+// `send_code_to_revit` (2.23.0, the user's ruling of 2026-11-30) is in the modellers' list: code in the working copy when no tool covers the need, never a document switch (tools/levels.ts revitCodeBlock). `delete_element` (confirm, one click per batch, working copy only) is in the lists of the roles that model
 // (AR, BK, UK, AVK, GA, EL, ESS): the user's ruling of 2026-11-25, "obviously how else it can fix mistakes".
 
 /** The tools of a coding agent beyond reading, for files on the PC (2026-11-25: "it should have all tools you have as an agent"): write, edit, copy, move, run a command. Each batch waits
@@ -51,7 +51,7 @@ const REVIT_WORK = [
 	"revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_set_view_scale", "revit_create_plans", "revit_create_sheet",
 	"open_document", "save_document", "reload_links", "revit_save_copy", "revit_export_pdf", "revit_export_ifc",
 	"delete_element", "set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type", "create_column_family", "create_family",
-	...EDIT_WORK,
+	...EDIT_WORK, "send_code_to_revit",
 ];
 
 export interface FleetDefault {
@@ -146,7 +146,7 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	// 2.23.0: free modelling. Every role that reads Revit lists grids, levels, materials and worksets; the modellers edit (move, copy, align, join, openings, tags, views, groups…);
 	// AR and BK also make and renumber grids and levels and draw stairs; BPV makes views, places them on sheets and links models
 	{ marker: ".fleet-setup-6", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, EDIT_READ])), needs: ["get_current_view_info"], confirm: false },
-	{ marker: ".fleet-setup-7", tools: { ...Object.fromEntries(MODELLERS.map((id) => [id, EDIT_WORK])), ar: [...EDIT_WORK, ...FRAME_AR], bk: [...EDIT_WORK, ...FRAME_BK] }, needs: ["operate_element"], confirm: true },
+	{ marker: ".fleet-setup-7", tools: { ...Object.fromEntries(MODELLERS.map((id) => [id, [...EDIT_WORK, "send_code_to_revit"]])), ar: [...EDIT_WORK, ...FRAME_AR, "send_code_to_revit"], bk: [...EDIT_WORK, ...FRAME_BK, "send_code_to_revit"] }, needs: ["operate_element"], confirm: true },
 	{ marker: ".fleet-setup-8", tools: { bpv: BPV_EDIT }, needs: ["get_current_view_info"], confirm: true },
 ];
 

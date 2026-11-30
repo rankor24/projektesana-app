@@ -1,5 +1,5 @@
 // The agent and Revit (task 6.3). The Revit tools themselves come from the Revit MCP server, gated by REVIT_LEVELS
-// (revit-levels.ts): read tools at once, every create / modify / delete tool runs without a click but only on the project's working copy (2.15.0), code never.
+// (revit-levels.ts): read tools at once, every create / modify / delete tool runs without a click but only on the project's working copy (2.15.0); code (send_code_to_revit) too since 2.23.0, when no tool covers the need.
 // Here: the user's modelling rules as standing text, the skill tools, and the rule that a batch only runs on the project's
 // working copy.
 import { z } from "zod";
@@ -8,7 +8,7 @@ import { tool, type ToolDef } from "./tool.js";
 
 /** The user's rules for modelling through the agent (design doc, work plan 6.3). */
 export const REVIT_RULES = `Revit noteikumi:
-1. Viena darbība — viens īss izsaukums (tas ir izsaukuma lielums: izsauc tos cits pēc cita, līdz uzdevums ir gatavs, un negaidi lietotāja «go»). Nekad garu kodu; send_code_to_revit tev nav pieejams. Dzēst elementus (delete_element, operate_element ar Delete) drīksti tikai savu kļūdu labošanai (darba kopijā); nekad nedzēs to, ko lietotājs ir uztaisījis vai izlabojis, un nedzēs citu disciplīnu elementus.
+1. Viena darbība — viens īss izsaukums (tas ir izsaukuma lielums: izsauc tos cits pēc cita, līdz uzdevums ir gatavs, un negaidi lietotāja «go»). Vispirms lieto rīkus (Revit MCP rīki, revit_* rīki); send_code_to_revit (C# ar Revit API aktīvajā darba kopijā) tikai tad, ja neviens rīks to nedara, un tad īsu kodu vienai darbībai: parameters[] dod vērtības, atgriez rezultātu (return new { ... }), mērvienības iekšēji ir pēdas (mm / 304.8). Kods nedrīkst pārslēgt, saglabāt kā vai aizvērt dokumentu (lietotne to atsaka). Ja kods neizdodas, izlabo kļūdu pēc ziņas un neatkārto to pašu. Dzēst elementus (delete_element, operate_element ar Delete) drīksti tikai savu kļūdu labošanai (darba kopijā); nekad nedzēs to, ko lietotājs ir uztaisījis vai izlabojis, un nedzēs citu disciplīnu elementus.
 2. Vispirms asis un līmeņi, tad sienas. Katra siena ir viena siena (viens elements no stūra līdz stūrim).
 3. Sienas sadala tikai ārējās un iekšējās sienas savienojumā. Izvirzījumiem (pilastri, nišas) lieto plānas sienas, nevis sienas sadalīšanu.
 4. Nekad nepārbūvē to, ko lietotājs ir izlabojis: pirms izmaiņām nolasi esošo (get_current_view_elements, get_selected_elements); ja elements ir, maini to tikai tad, ja lietotājs to lūdz.

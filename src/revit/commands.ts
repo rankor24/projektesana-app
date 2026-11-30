@@ -124,7 +124,7 @@ export async function revitSelect(r: RevitCaller, elementIds: number[]): Promise
 	await r.call("operate_element", { data: { elementIds, action: "Select" } });
 }
 
-// ---- named code commands the app runs itself (not the agent: send_code_to_revit is `never` for the agent) ----
+// ---- named code commands the app runs itself (their own snippets; agents may send their own code too since 2.23.0, working copy only) ----
 
 /** Reply of send_code_to_revit, recorded from the live add-in on 2026-11-06:
  *  "Code execution successful!\nResult: {\"success\":true,\"result\":\"\\\"…\\\"\",\"errorMessage\":\"\"}" — the result is

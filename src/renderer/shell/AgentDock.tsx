@@ -783,7 +783,7 @@ function AutoMode() {
 	return (
 		<button
 			className={`auto-btn${value ? " on" : ""}`}
-			title={err ?? (value ? tr("Auto režīms ir ieslēgts: aģenta jautājumi tiek atļauti bez klikšķa. Nospied, lai izslēgtu.") : tr("Auto režīms: atļaut visu, ko aģents jautā, bez klikšķa. Nemainās: biroja mapes, send_code_to_revit, darba kopijas pārbaude."))}
+			title={err ?? (value ? tr("Auto režīms ir ieslēgts: aģenta jautājumi tiek atļauti bez klikšķa. Nospied, lai izslēgtu.") : tr("Auto režīms: atļaut visu, ko aģents jautā, bez klikšķa. Nemainās: biroja mapes, darba kopijas pārbaude."))}
 			aria-pressed={value}
 			onClick={flip}
 		>
