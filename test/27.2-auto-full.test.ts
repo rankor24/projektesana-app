@@ -12,7 +12,7 @@ import { WriteLocks } from "../src/agent/locks.ts";
 import { tmp } from "./helpers.ts";
 
 const LEVELS: Record<string, Level> = { read_file: "read", write_file: "confirm", edit_file: "confirm", run_command: "confirm", write_note: "propose", run_check: "run", agent_configure: "confirm", create_level: "confirm" };
-const levelOf = makeLevelOf(LEVELS, { send_code_to_revit: "confirm" });
+const levelOf = makeLevelOf(LEVELS, { say_hello: "never" });
 const listed = Object.keys(LEVELS);
 const revit = new Set(["create_level"]);
 const spec = { id: "parbaude", name: "Pārbaudītājs", description: "", prompt: "p", tools: ["run_check"] } as never;
@@ -22,7 +22,7 @@ test("27.2 a specialist's own thread: outside Auto mode its short list; in Auto 
 	assert.equal(narrow.includes("run_command"), false);
 	const full = fullOwnTools(listed, levelOf, revit, spec);
 	for (const n of ["run_command", "write_file", "edit_file", "run_check", "create_level", "read_file"]) assert.ok(full.includes(n), n);
-	assert.equal(full.includes("send_code_to_revit"), false, "never stays never");
+	assert.equal(fullOwnTools([...listed, "say_hello"], levelOf, revit, spec).includes("say_hello"), false, "never stays never");
 });
 
 test("27.2 Claude Code tools map onto the app tool with the same reach; reading tools are free", () => {

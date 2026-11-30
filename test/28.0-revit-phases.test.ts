@@ -36,7 +36,7 @@ test("levels: the phase and type reads are reads, the changes are changes (worki
 	for (const t of READS) assert.equal(REVIT_LEVELS[t], "read", t);
 	for (const t of CHANGES) assert.equal(REVIT_LEVELS[t], "confirm", t);
 	for (const t of [...READS, ...CHANGES]) assert.ok(REVIT_TOOLS.includes(t), t);
-	assert.equal(REVIT_LEVELS.send_code_to_revit, "never", "code stays never");
+	assert.equal(REVIT_LEVELS.send_code_to_revit, "confirm", "code is a change like the others since 2.23.0");
 	for (const t of READS) assert.ok(REVIT_READ.includes(t), t);
 });
 

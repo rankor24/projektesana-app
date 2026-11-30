@@ -14,8 +14,10 @@ export const LEVEL_LABEL: Record<Level, string> = {
 	never: "nekad",
 };
 
-/** Tools whose level is fixed at `never` whatever any table says. */
-export const ALWAYS_NEVER = new Set(["send_code_to_revit"]);
+/** Tools whose level is fixed at `never` whatever any table says. Empty since 2.23.0: send_code_to_revit was here until the user unblocked it on 2026-11-30 ("allow full use of
+ *  mcp", confirmed "OK" in the thread); it is now a change like every other Revit change (confirm, no click, the project's working copy only), and revitCodeBlock keeps it from
+ *  switching, saving-as or closing documents. */
+export const ALWAYS_NEVER = new Set<string>();
 
 export type LevelOf = (tool: string) => Level;
 
@@ -37,7 +39,7 @@ export function rvtPathsOf(args: unknown): string[] {
 }
 
 /** The Revit tools an agent has instead of a shell: the names the refusal below gives the agent (kept next to the rule so they cannot drift apart). */
-export const REVIT_INSTEAD = "Revit MCP rīki (get_current_view_info, get_current_view_elements, operate_element, …) un lietotnes rīki revit_list_views, revit_open_view, revit_get_view_settings, revit_set_view_settings, revit_get_schedule, revit_set_schedule_filter, revit_list_models, revit_read_parameters, revit_set_parameter, list_phases, set_element_phase, duplicate_type, find_family_files, load_family, change_element_type";
+export const REVIT_INSTEAD = "Revit MCP rīki (get_current_view_info, get_current_view_elements, operate_element, …) un lietotnes rīki revit_list_views, revit_open_view, revit_get_view_settings, revit_set_view_settings, revit_get_schedule, revit_set_schedule_filter, revit_list_models, revit_read_parameters, revit_set_parameter, list_phases, set_element_phase, duplicate_type, find_family_files, load_family, change_element_type, revit_list_grids_levels, revit_create_grids, revit_rename_elements, revit_renumber_grids, revit_edit_levels, revit_transform_elements, revit_align_elements, revit_join_geometry, revit_create_opening, revit_create_stairs, revit_create_railing, revit_tag_elements, revit_create_view, revit_place_views, revit_draw_boundaries, revit_edit_material, revit_set_workset, revit_link_model, revit_groups; ja neviens rīks to nedara: send_code_to_revit (C# aktīvajā darba kopijā)";
 
 // Driving a window from a script: UI Automation, synthetic keys and mouse, window messages, the shell's own window scripting.
 const UI_AUTOMATION = /UIAutomationClient|UIAutomationTypes|System\.Windows\.Automation|SendKeys|AppActivate|SetForegroundWindow|keybd_event|mouse_event|\bSendInput\b|\bPostMessage|\bSendMessage|WScript\.Shell|Microsoft\.VisualBasic\.Interaction|SetCursorPos/i;
@@ -48,7 +50,19 @@ const REVIT_PROCESS = /revit\.exe|RevitMCP|\.jrn\b|(?=[\s\S]*\brevit\b)(?=[\s\S]
  *  Revit MCP. Returns the refusal, or null. UI automation of any window is refused too: the agent has no use for it, and a script that does not name Revit can still click in it. */
 export function revitShellBlock(command: string): string | null {
 	if (!UI_AUTOMATION.test(command) && !REVIT_PROCESS.test(command)) return null;
-	return `run_command nedrīkst vadīt Revit (ne UI automatizācija, ne Revit procesa vadība, ne apiešana ap Revit MCP) — lietotājs to neatļauj nekad. Lieto: ${REVIT_INSTEAD}. Ja vajadzīgā Revit darbībai rīka nav, pasaki lietotājam, kas trūkst, un neizmēģini apeju ar komandrindu.`;
+	return `run_command nedrīkst vadīt Revit (ne UI automatizācija, ne Revit procesa vadība, ne apiešana ap Revit MCP) — lietotājs to neatļauj nekad. Lieto: ${REVIT_INSTEAD}. Ja vajadzīgajai Revit darbībai rīka nav, lieto send_code_to_revit; komandrindu Revit vadīšanai nelieto nekad.`;
+}
+
+// What code sent to Revit may not do: switch, save as, close or create a document. The working-copy check is made before a batch runs, on the document that is active then; code that
+// opens or saves-as another file would carry the rest of the batch (and later ones) into a document nobody checked, or write a model file the app does not own (an office file on B:).
+// open_document, save_document and revit_save_copy do these, under their own checks.
+const REVIT_DOC_SWITCH = /\bSaveAs\s*\(|\bSaveCloudModel\s*\(|\.Close\s*\(|\bOpenAndActivateDocument\w*\s*\(|\bOpenDocumentFile\s*\(|\bOpenCloudDocument\s*\(|\bNewProjectDocument\s*\(|\bNewFamilyDocument\s*\(|\bEnableWorksharing\s*\(|\bPostCommand\s*\(|\.Save\s*\(\s*(?:new\s+SaveOptions|\w+\s*\))/;
+
+/** send_code_to_revit (unblocked 2026-11-30): the code may change the active working copy like any tool, but never switch, save as, close or create a document. Returns the refusal, or null. */
+export function revitCodeBlock(args: unknown): string | null {
+	const code = String((args as { code?: unknown } | null)?.code ?? "");
+	if (!REVIT_DOC_SWITCH.test(code)) return null;
+	return "send_code_to_revit nedrīkst pārslēgt, saglabāt kā, aizvērt vai izveidot dokumentu (SaveAs, Close, OpenAndActivateDocument, OpenDocumentFile, NewProjectDocument, PostCommand): tad izmaiņas nonāktu modelī, ko lietotne nepārbaudīja. Lieto open_document, save_document vai revit_save_copy; kods maina tikai aktīvo darba kopiju.";
 }
 
 // The app's own program: starting it (a second copy that stays in the background: seen 2026-11-25, nine processes) or stopping it (the user's own app window).
@@ -63,6 +77,7 @@ export function appShellBlock(command: string): string | null {
 /** Tools whose level depends on what they are asked to do. (Deleting model elements, delete_element and operate_element with "Delete", was never until 2.14.4, then a click per batch;
  *  since 2.15.0 no click either: a change of the model runs on the project's working copy only, and the gate checks that, never the user. The user's ruling of 2026-11-26.) */
 export function neverByArgs(tool: string, args: unknown): string | null {
+	if (tool === "send_code_to_revit") return revitCodeBlock(args);
 	if (tool === "run_command") {
 		const command = String((args as { command?: unknown } | null)?.command ?? "");
 		return revitShellBlock(command) ?? appShellBlock(command);

@@ -6,7 +6,7 @@
 // the self tools (memory_write, edit_own_role, draft_skill, routines) and, for bpv and eks, their process tools. What IS listed: the tools beyond
 // reading, and the Revit MCP's own reading tools. Those are never given by themselves (agent/subagents.ts specialistTools), so an agent
 // that is not named here has no Revit at all, and an agent that has any Revit tool holds the Revit seat for its run (one Revit, one connection).
-// `send_code_to_revit` is in no list: it is `never` for every agent (tools/levels.ts ALWAYS_NEVER). `delete_element` (confirm, one click per batch, working copy only) is in the lists of the roles that model
+// `send_code_to_revit` (2.23.0, the user's ruling of 2026-11-30) is in the modellers' list: code in the working copy when no tool covers the need, never a document switch (tools/levels.ts revitCodeBlock). `delete_element` (confirm, one click per batch, working copy only) is in the lists of the roles that model
 // (AR, BK, UK, AVK, GA, EL, ESS): the user's ruling of 2026-11-25, "obviously how else it can fix mistakes".
 
 /** The tools of a coding agent beyond reading, for files on the PC (2026-11-25: "it should have all tools you have as an agent"): write, edit, copy, move, run a command. Each batch waits
@@ -34,7 +34,16 @@ export const REVIT_READ = [
 	"list_revit_instances", "select_revit_instance", "get_current_view_info", "get_current_view_elements", "get_selected_elements", "get_available_family_types",
 	"export_room_data", "analyze_model_statistics", "get_material_quantities", "ai_element_filter", "query_stored_data",
 	"revit_list_views", "revit_list_models", "revit_get_view_settings", "revit_get_schedule", "revit_read_parameters", "revit_view_geometry", "revit_open_view", "export_room_table", "list_phases", "get_type_info", "find_family_files", "list_family_templates",
+	"revit_list_grids_levels", "revit_list_materials", "revit_list_worksets",
 ];
+
+/** 2.23.0 (the user's request of 2026-11-30: agents model freely): editing tools every modelling role gets (agent/tools/revit-edit.ts), and the grid, level, stair and boundary tools of
+ *  the roles that own the building's frame (AR, BK). */
+const EDIT_WORK = ["revit_rename_elements", "revit_transform_elements", "revit_align_elements", "revit_join_geometry", "revit_create_opening", "revit_tag_elements", "revit_create_view", "revit_place_views", "revit_edit_material", "revit_set_workset", "revit_link_model", "revit_groups"];
+const FRAME_AR = ["revit_create_grids", "revit_renumber_grids", "revit_edit_levels", "revit_create_stairs", "revit_create_railing", "revit_draw_boundaries"];
+const FRAME_BK = ["revit_create_grids", "revit_renumber_grids", "revit_edit_levels", "revit_create_stairs"];
+const EDIT_READ = ["revit_list_grids_levels", "revit_list_materials", "revit_list_worksets"];
+const BPV_EDIT = ["revit_create_view", "revit_place_views", "revit_link_model"];
 
 /** Models of the user's own discipline: elements, dimensions, tags, parameters, view settings, sheets, saving and opening documents, exports. Each batch of `confirm` tools waits for the user. */
 const REVIT_WORK = [
@@ -42,6 +51,7 @@ const REVIT_WORK = [
 	"revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_set_view_scale", "revit_create_plans", "revit_create_sheet",
 	"open_document", "save_document", "reload_links", "revit_save_copy", "revit_export_pdf", "revit_export_ifc",
 	"delete_element", "set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type", "create_column_family", "create_family",
+	...EDIT_WORK, "send_code_to_revit",
 ];
 
 export interface FleetDefault {
@@ -62,19 +72,19 @@ export const FLEET_DEFAULTS: Readonly<Record<string, FleetDefault>> = {
 	bpv: {
 		tools: uniq(COMMON, REVIT_READ, ["app_change", "app_confirm", "app_settings", "plan_delivery", "set_stage_dates", "set_clock", "set_source_role", "set_inventory_rooms", "edit_inventory_room",
 			"stage_revit_sheets", "stage_ifc", "rename_staged", "start_delivery", "unstage_file",
-			"open_document", "reload_links", "revit_save_copy", "revit_export_pdf", "revit_export_ifc", "revit_create_sheet"]),
+			"open_document", "reload_links", "revit_save_copy", "revit_export_pdf", "revit_export_ifc", "revit_create_sheet", ...BPV_EDIT]),
 		confirm: true,
 		skills: uniq(["revit-shared-coordinates-z"], SYNCED_IFC),
 	},
 	// architecture: the full model of the building (levels, grids, walls, rooms, tags, sheets, views) and the room inventory
 	ar: {
-		tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["create_level", "create_grid", "create_room", "tag_all_rooms", "tag_all_walls", "revit_create_elevations", "set_inventory_rooms", "edit_inventory_room", "stage_revit_sheets", "stage_ifc", "rename_staged"]),
+		tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["create_level", "create_grid", "create_room", "tag_all_rooms", "tag_all_walls", "revit_create_elevations", ...FRAME_AR, "set_inventory_rooms", "edit_inventory_room", "stage_revit_sheets", "stage_ifc", "rename_staged"]),
 		confirm: true,
 		skills: uniq(["revit-room-dimension-chains", "revit-shared-coordinates-z"], SYNCED_IFC),
 	},
 	// structures: levels and grids of the structure, framing, the structural model
 	bk: {
-		tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["create_level", "create_grid", "create_structural_framing_system", "tag_all_walls", "stage_ifc"]),
+		tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["create_level", "create_grid", "create_structural_framing_system", "tag_all_walls", ...FRAME_BK, "stage_ifc"]),
 		confirm: true,
 		skills: SYNCED_IFC,
 	},
@@ -133,6 +143,11 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	// the roles that model can move elements to another phase and make, change, load and switch types (the user's report of 2026-11-30: the agent asked him to make wall types and load a column family)
 	{ marker: ".fleet-setup-4", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, ["list_phases", "get_type_info", "find_family_files", "list_family_templates"]])), needs: ["get_current_view_info"], confirm: false },
 	{ marker: ".fleet-setup-5", tools: Object.fromEntries(MODELLERS.map((id) => [id, ["set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type", "create_column_family", "create_family"]])), needs: ["operate_element"], confirm: true },
+	// 2.23.0: free modelling. Every role that reads Revit lists grids, levels, materials and worksets; the modellers edit (move, copy, align, join, openings, tags, views, groups…);
+	// AR and BK also make and renumber grids and levels and draw stairs; BPV makes views, places them on sheets and links models
+	{ marker: ".fleet-setup-6", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, EDIT_READ])), needs: ["get_current_view_info"], confirm: false },
+	{ marker: ".fleet-setup-7", tools: { ...Object.fromEntries(MODELLERS.map((id) => [id, [...EDIT_WORK, "send_code_to_revit"]])), ar: [...EDIT_WORK, ...FRAME_AR, "send_code_to_revit"], bk: [...EDIT_WORK, ...FRAME_BK, "send_code_to_revit"] }, needs: ["operate_element"], confirm: true },
+	{ marker: ".fleet-setup-8", tools: { bpv: BPV_EDIT }, needs: ["get_current_view_info"], confirm: true },
 ];
 
 /** The spec with the tools of one addition: only an agent that holds one of `needs` (and the level cap `confirm` when the addition says so), only tools that exist, no repeats. */

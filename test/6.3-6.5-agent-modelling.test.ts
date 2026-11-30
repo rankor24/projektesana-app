@@ -7,7 +7,7 @@ import { buildPrompt } from "../src/agent/prompt.ts";
 import { listSkills, readSkill, skillsText } from "../src/agent/skills.ts";
 import { TASKS } from "../src/agent/tasks.ts";
 import { appLevels } from "../src/agent/tools/defs.ts";
-import { makeLevelOf, offered } from "../src/agent/tools/levels.ts";
+import { makeLevelOf, neverByArgs, offered } from "../src/agent/tools/levels.ts";
 import { REVIT_LEVELS, REVIT_TOOLS } from "../src/agent/tools/revit-levels.ts";
 import { REVIT_RULES } from "../src/agent/tools/revit.ts";
 import { addPin, closePin, resolvePin } from "../src/core/pins.ts";
@@ -15,7 +15,7 @@ import type { Pin } from "../src/core/model.ts";
 import { ProjectStore } from "../src/core/store.ts";
 import { tmp } from "./helpers.ts";
 
-test("6.3 Revit allow-list: create, modify and delete wait for the user; send_code_to_revit is never offered", () => {
+test("6.3 Revit allow-list: create, modify and delete wait for the user; send_code_to_revit is offered as a change (2.23.0), not for a document switch", () => {
 	const levelOf = makeLevelOf(appLevels(), REVIT_LEVELS);
 	const off = offered(REVIT_TOOLS, levelOf);
 	for (const t of ["create_level", "create_grid", "create_line_based_element", "create_room", "operate_element", "tag_all_rooms"]) {
@@ -23,7 +23,9 @@ test("6.3 Revit allow-list: create, modify and delete wait for the user; send_co
 		assert.equal(levelOf(t), "confirm", t);
 	}
 	assert.ok(off.includes("delete_element") && levelOf("delete_element") === "confirm");
-	assert.ok(!off.includes("send_code_to_revit") && levelOf("send_code_to_revit") === "never");
+	assert.ok(off.includes("send_code_to_revit") && levelOf("send_code_to_revit") === "confirm");
+	assert.equal(neverByArgs("send_code_to_revit", { code: "var w = document.GetElement(new ElementId(1L)); return w.Name;" }), null, "plain model code runs");
+	for (const code of ["document.SaveAs(p);", "document.Close(false);", "app.OpenAndActivateDocument(p);", "document.Application.NewProjectDocument(t);", "ui.PostCommand(id);"]) assert.ok(neverByArgs("send_code_to_revit", { code }), code);
 	for (const t of ["export_room_data", "get_current_view_info", "list_revit_instances"]) assert.equal(levelOf(t), "read", t);
 	assert.equal(levelOf("a_new_tool_nobody_rated"), "never");
 });

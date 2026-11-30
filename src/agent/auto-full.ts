@@ -7,8 +7,8 @@
 //   - helpers (run_subagent) and delegated specialists (delegate) get the same tools, and their approval cards go to Auto mode;
 //   - a specialist's own thread gets run_subagent and delegate too;
 //   - on the Claude subscription the run also gets Claude Code's own tools (Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Task…).
-// What still refuses (the user's hard rules, checked by the gate before any card): a write into an office project folder, send_code_to_revit,
-// Revit or the app itself driven from a shell; and the guarded cards (agent changes, the delivery copy, "sent"), which still ask.
+// What still refuses (the user's hard rules, checked by the gate before any card): a write into an office project folder, send_code_to_revit
+// outside the working copy or switching documents (2.23.0: allowed otherwise), Revit or the app itself driven from a shell; and the guarded cards (agent changes, the delivery copy, "sent"), which still ask.
 
 /** Claude Code tools that need a window the app does not have (a question form, plan mode): the agent asks in its answer instead. */
 export const CLAUDE_BUILTIN_DISALLOWED: readonly string[] = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"];
@@ -40,7 +40,7 @@ export function autoFullText(builtins: boolean): string {
 		"AUTO REŽĪMS IR IESLĒGTS (to ieslēdza lietotājs). Tev ir VISI lietotnes rīki — arī run_command (PowerShell šajā datorā: jebkura programma, skripts, konvertēšana, pārbaude), write_file, edit_file, copy_file, move_file, web_search, web_fetch, run_subagent, delegate un Revit rīki —, un apstiprinājuma kartītes atbild lietotne pati.",
 		builtins ? "Tev ir arī Claude Code paša rīki: Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Task (palīgaģenti), TodoWrite. Lieto tos tāpat kā Claude Code." : "",
 		`Nesaki, ka nevari vai ka tev nav rīka. Ja tiešā rīka nav, izdari to ar run_command${builtins ? " (vai Bash)" : ""}, ar skriptu vai ar palīgu. Atsakies tikai tad, ja lietotne izsaukumu tiešām noraida, un tad pasaki tās iemeslu vārds vārdā.`,
-		"Lietotāja cietie noteikumi paliek spēkā (lietotne tos noraida pati): biroja projekta mapēs neraksti; Revit tikai ar Revit MCP un revit_* rīkiem (ne no komandrindas, ne send_code_to_revit); pašu lietotni nestartē un neaptur; mapes nedzēš.",
+		"Lietotāja cietie noteikumi paliek spēkā (lietotne tos noraida pati): biroja projekta mapēs neraksti; Revit tikai ar Revit MCP un revit_* rīkiem (ne no komandrindas; send_code_to_revit tikai darba kopijā un bez dokumenta pārslēgšanas); pašu lietotni nestartē un neaptur; mapes nedzēš.",
 	]
 		.filter(Boolean)
 		.join("\n");

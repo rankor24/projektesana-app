@@ -90,7 +90,7 @@ export interface Settings {
 	automaticRecovery?: boolean;
 	/** a Revit popup that stays open while an agent waits for Revit may be answered by the computer-use helper on the screen (default yes); off = only the user is told */
 	revitDialogsOnScreen?: boolean;
-	/** Auto mode (the button in the agent chat): the app answers every approval card with yes, except what stays with the user (tools/levels.ts `autoStillAsks`). The hard refusals never lift: office folders, send_code_to_revit, Revit by shell, the working-copy check. Off by default; only the user sets it (settings.set is never the agent's). */
+	/** Auto mode (the button in the agent chat): the app answers every approval card with yes, except what stays with the user (tools/levels.ts `autoStillAsks`). The hard refusals never lift: office folders, Revit by shell, the working-copy check (send_code_to_revit too: working copy only, no document switch). Off by default; only the user sets it (settings.set is never the agent's). */
 	autoApprove?: boolean;
 	/** The folder the team was last imported from (Aģenti → «Importēt BD komandu…»); the picker offers it again. null / absent = never imported. */
 	teamFolder?: string | null;

@@ -1,6 +1,7 @@
 // Approval levels of the Revit MCP tools for the agent (work plan "Agent tools"; design doc 4.2).
 // Read tools run at once; every tool that creates, changes or deletes in the model is `confirm` in this table, but since 2.15.0 the gate asks no click for it: it checks that the active document is the project's working copy (thread-runner.ts) and refuses otherwise;
-// send_code_to_revit is never offered (levels.ts ALWAYS_NEVER enforces that too). delete_element is a change like any other (2.14.4, no click since 2.15.0).
+// send_code_to_revit is a change like the others since 2.23.0 (the user's ruling of 2026-11-30, "allow full use of mcp"): working copy only, never a document switch (levels.ts revitCodeBlock).
+// delete_element is a change like any other (2.14.4, no click since 2.15.0). Every tool the Revit MCP serves is listed: nothing of it is hidden from an agent that holds Revit.
 import type { Level } from "./levels.js";
 
 export const REVIT_LEVELS: Record<string, Level> = {
@@ -22,7 +23,17 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	get_type_info: "read",
 	find_family_files: "read",
 	list_family_templates: "read",
-	say_hello: "never",
+	say_hello: "read",
+	// the Revit MCP's own model-access tools (the app's revit_* tools do the same through its own client; both are offered, the rule names the app's first)
+	list_views: "read",
+	open_view: "read",
+	list_models: "read",
+	read_parameters: "read",
+	get_view_settings: "read",
+	get_schedule: "read",
+	set_parameter: "confirm",
+	set_view_settings: "confirm",
+	set_schedule_filter: "confirm",
 	// the add-in's own popup and failure log (does not wait for Revit's thread)
 	get_dialog_state: "read",
 	// create, modify, delete: no click, working copy only
@@ -57,8 +68,8 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	save_document: "confirm",
 	reload_links: "confirm",
 	delete_element: "confirm",
-	// never
-	send_code_to_revit: "never",
+	// C# in the active working copy, when no tool covers the need (rule 1); a document switch, save-as or close is refused by its arguments (levels.ts revitCodeBlock)
+	send_code_to_revit: "confirm",
 };
 
 export const REVIT_TOOLS = Object.keys(REVIT_LEVELS);

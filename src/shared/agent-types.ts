@@ -9,8 +9,9 @@ export const SHARED_MAX = 6_000; // characters of the shared rules
  *  come to ~5 500 of standing text, and a modelling role's own tools add ~7 000 (AR 72 tools, BK 66, the engineers 62: ~21 700 in all, BPV ~22 400). 16 000 refused every one of them. The cost is
  *  small: the whole prefix is cached between the calls of a run, and it is a tenth of the 262 000 window of the smallest model the agents run on. A guard against a runaway list or text, not a budget.
  *  30 000 since 2.22.0: the Revit rules grew (11: a loading Revit is waited for, 12: phases, 13: types), every Revit reader got 3 tools and every modeller 8 (phases, types), so AR with a role
- *  text of the longest allowed size measured ~29 300 (BPV was already 28 022 after 2.20.1). */
-export const SPECIALIST_FIXED_MAX = 30_000; // tokens
+ *  text of the longest allowed size measured ~29 300 (BPV was already 28 022 after 2.20.1).
+ *  36 000 since 2.23.0: free modelling (revit-edit.ts) gave every modeller 12 more tools and AR 18, plus rules 14 and 15; AR with the longest role text measured 30 543. */
+export const SPECIALIST_FIXED_MAX = 36_000; // tokens
 /** The same for the lead (standing text with the roster and skills list + its declarations); the 0.6 guard holds it, and saving specialists is refused past it (R49).
  *  16 000 since the team import: the lead's declarations alone (the app's tools and the app_calls catalog) measure ~12 100 tokens and its standing text ~1 400, so the old
  *  10 000 refused every added agent ("a save that makes the lead heavier is refused while it is over") and the 16 BD roles could not be saved. A roster line costs ~12 tokens, so
