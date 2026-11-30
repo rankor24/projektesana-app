@@ -33,7 +33,7 @@ const EXPERT = [
 export const REVIT_READ = [
 	"list_revit_instances", "select_revit_instance", "get_current_view_info", "get_current_view_elements", "get_selected_elements", "get_available_family_types",
 	"export_room_data", "analyze_model_statistics", "get_material_quantities", "ai_element_filter", "query_stored_data",
-	"revit_list_views", "revit_list_models", "revit_get_view_settings", "revit_get_schedule", "revit_read_parameters", "revit_view_geometry", "revit_open_view", "export_room_table",
+	"revit_list_views", "revit_list_models", "revit_get_view_settings", "revit_get_schedule", "revit_read_parameters", "revit_view_geometry", "revit_open_view", "export_room_table", "list_phases", "get_type_info", "find_family_files", "list_family_templates",
 ];
 
 /** Models of the user's own discipline: elements, dimensions, tags, parameters, view settings, sheets, saving and opening documents, exports. Each batch of `confirm` tools waits for the user. */
@@ -41,7 +41,7 @@ const REVIT_WORK = [
 	"create_line_based_element", "create_point_based_element", "create_surface_based_element", "create_dimensions", "operate_element", "color_elements", "store_project_data", "store_room_data",
 	"revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_set_view_scale", "revit_create_plans", "revit_create_sheet",
 	"open_document", "save_document", "reload_links", "revit_save_copy", "revit_export_pdf", "revit_export_ifc",
-	"delete_element",
+	"delete_element", "set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type", "create_column_family", "create_family",
 ];
 
 export interface FleetDefault {
@@ -129,6 +129,10 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	{ marker: ".fleet-setup-2", tools: Object.fromEntries(MODELLERS.map((id) => [id, ["delete_element"]])), needs: ["operate_element"], confirm: true },
 	// 2.14.7: every role that changes a model can make its own working copy (the user's ruling of 2026-11-25: agents never touch the original, they work on a copy in the app's own folder)
 	{ marker: ".fleet-setup-3", tools: Object.fromEntries([...MODELLERS, "bpv", "ud", "tam"].map((id) => [id, ["revit_save_copy"]])), needs: ["get_current_view_info"], confirm: false },
+	// 2.21.0: phases and types. Every role that reads Revit can list the phases (which phase an element is in decides whether an "Existing" plan shows it), read a type and find a family file;
+	// the roles that model can move elements to another phase and make, change, load and switch types (the user's report of 2026-11-30: the agent asked him to make wall types and load a column family)
+	{ marker: ".fleet-setup-4", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, ["list_phases", "get_type_info", "find_family_files", "list_family_templates"]])), needs: ["get_current_view_info"], confirm: false },
+	{ marker: ".fleet-setup-5", tools: Object.fromEntries(MODELLERS.map((id) => [id, ["set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type", "create_column_family", "create_family"]])), needs: ["operate_element"], confirm: true },
 ];
 
 /** The spec with the tools of one addition: only an agent that holds one of `needs` (and the level cap `confirm` when the addition says so), only tools that exist, no repeats. */

@@ -16,6 +16,12 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	get_material_quantities: "read",
 	ai_element_filter: "read",
 	query_stored_data: "read",
+	// phases (2.21.0): the model's phases, and where a category's elements are by level and phase
+	list_phases: "read",
+	// types (2.21.0): read a type's layers and parameters, find a family file in Revit's libraries
+	get_type_info: "read",
+	find_family_files: "read",
+	list_family_templates: "read",
 	say_hello: "never",
 	// the add-in's own popup and failure log (does not wait for Revit's thread)
 	get_dialog_state: "read",
@@ -34,6 +40,17 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	color_elements: "confirm",
 	store_project_data: "confirm",
 	store_room_data: "confirm",
+	// moves existing elements to another phase (Phase Created / Demolished), one batch; working copy only like every change
+	set_element_phase: "confirm",
+	// make and use types: duplicate with thickness / sizes, change layers, load a family (.rfa, read from the library; the model is the one changed), switch elements to another type
+	duplicate_type: "confirm",
+	set_type_layers: "confirm",
+	load_family: "confirm",
+	change_element_type: "confirm",
+	// a rectangular column family built from Revit's own template (Revit 2026 has no local column library)
+	create_column_family: "confirm",
+	// any family from a Revit template: the last resort, after the model, the office library, Revit's library and Autodesk's online content (rule 13)
+	create_family: "confirm",
 	// the document tools of the merged Revit MCP (2026-11-25): they open, save and refresh model files, so a click is asked only for an open_document of a file that is not the working copy; like every
 	// batch that changes the model it runs only while the active document is the project's working copy (thread-runner.ts, the Revit gate)
 	open_document: "confirm",

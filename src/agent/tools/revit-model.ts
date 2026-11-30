@@ -160,6 +160,20 @@ foreach (var rec in ((string)parameters[1]).Split('\\u001e')) {
   if (p.StorageType == StorageType.String) done = p.Set(kv[1]);
   else if (p.StorageType == StorageType.Integer) { int n; done = int.TryParse(kv[1], out n) ? p.Set(n) : p.SetValueString(kv[1]); }
   else if (p.StorageType == StorageType.Double) done = p.SetValueString(kv[1]);
+  else if (p.StorageType == StorageType.ElementId) {
+    // Phase, Phase Filter, View Template, Material, Level, a type: by id or by name; "none" clears it
+    var w = kv[1].Trim(); long nid; Element t = null;
+    if (w.ToLowerInvariant() == "none") done = p.Set(ElementId.InvalidElementId);
+    else {
+      if (long.TryParse(w, out nid)) t = document.GetElement(new ElementId(nid));
+      if (t == null) foreach (Phase x in document.Phases) if (string.Equals(x.Name, w, System.StringComparison.OrdinalIgnoreCase)) t = x;
+      if (t == null) foreach (var cls in new[] { typeof(PhaseFilter), typeof(Material), typeof(Level) }) { t = new FilteredElementCollector(document).OfClass(cls).FirstOrDefault(x => string.Equals(x.Name, w, System.StringComparison.OrdinalIgnoreCase)); if (t != null) break; }
+      if (t == null) t = new FilteredElementCollector(document).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => x.IsTemplate && string.Equals(x.Name, w, System.StringComparison.OrdinalIgnoreCase));
+      if (t == null) t = new FilteredElementCollector(document).WhereElementIsElementType().FirstOrDefault(x => string.Equals(x.Name, w, System.StringComparison.OrdinalIgnoreCase));
+      if (t == null) { skipped.Add(new { id = kv[0], why = "nav stadijas, filtra, materiāla, līmeņa, veidnes vai tipa \"" + w + "\"" }); continue; }
+      done = p.Set(t.Id);
+    }
+  }
   if (done) written++; else skipped.Add(new { id = kv[0], why = "vērtību \\"" + kv[1] + "\\" parametrs nepieņem" });
 }
 return new { parameter = pname, written = written, skippedCount = skipped.Count, skipped = skipped.Take(50).ToList() };`,
@@ -209,6 +223,17 @@ else if (nm.Length > 0) {
 if (v == null) throw new System.Exception("Skats nav atrasts (revit_list_views).");
 var done = new List<string>(); var skipped = new List<string>();
 if ((string)parameters[5] == "true") { v.ViewTemplateId = ElementId.InvalidElementId; done.Add("skata veidne noņemta"); }
+foreach (var ph in new[] { new { at = 7, bip = BuiltInParameter.VIEW_PHASE, what = "stadija" }, new { at = 8, bip = BuiltInParameter.VIEW_PHASE_FILTER, what = "stadiju filtrs" } }) {
+  var want = parameters.Length > ph.at ? (string)parameters[ph.at] : "";
+  if (want.Length == 0) continue;
+  Element target = null;
+  if (ph.at == 7) { foreach (Phase x in document.Phases) if (string.Equals(x.Name, want, System.StringComparison.OrdinalIgnoreCase) || x.Id.ToString() == want) target = x; }
+  else target = new FilteredElementCollector(document).OfClass(typeof(PhaseFilter)).FirstOrDefault(x => string.Equals(x.Name, want, System.StringComparison.OrdinalIgnoreCase) || x.Id.ToString() == want);
+  if (target == null) { skipped.Add(ph.what + " \"" + want + "\" modelī nav (list_phases)"); continue; }
+  var pp = v.get_Parameter(ph.bip);
+  if (pp == null || pp.IsReadOnly) { skipped.Add(ph.what + ": šim skatam to nosaka skata veidne vai tādas nav (revit_get_view_settings)"); continue; }
+  pp.Set(target.Id); done.Add(ph.what + "=" + target.Name);
+}
 if (((string)parameters[2]).Length > 0) { v.CropBoxActive = (string)parameters[2] == "true"; done.Add("cropActive=" + v.CropBoxActive); }
 if (((string)parameters[3]).Length > 0) { v.CropBoxVisible = (string)parameters[3] == "true"; done.Add("cropVisible=" + v.CropBoxVisible); }
 foreach (var pair in ((string)parameters[4]).Split(new[] { '|' }, System.StringSplitOptions.RemoveEmptyEntries)) {
@@ -332,7 +357,7 @@ export const revitModelTools: ToolDef[] = [
 		name: "revit_set_view_settings",
 		level: "confirm",
 		description:
-			"Change a view's settings: `categories` [{ category: \"Rooms\", visible: true }], `cropActive`, `cropVisible`, `viewRange` { topMm, cutMm, bottomMm, viewDepthMm } (offsets from each plane's own level), `removeTemplate` (true detaches the view template: do that only when revit_get_view_settings shows the template controls what you need, and say so). A category that the view template controls is refused — read the template first. Runs without a click; only on the working copy.",
+			"Change a view's settings: `categories` [{ category: \"Rooms\", visible: true }], `cropActive`, `cropVisible`, `viewRange` { topMm, cutMm, bottomMm, viewDepthMm } (offsets from each plane's own level), `removeTemplate` (true detaches the view template: do that only when revit_get_view_settings shows the template controls what you need, and say so), `phase` and `phaseFilter` (by name or id, list_phases: e.g. a plan stuck on \"Existing\" that must show the new model). A category that the view template controls is refused — read the template first. Runs without a click; only on the working copy.",
 		input: {
 			viewId: z.string().optional(),
 			name: z.string().optional(),
@@ -341,20 +366,22 @@ export const revitModelTools: ToolDef[] = [
 			cropVisible: z.boolean().optional(),
 			viewRange: z.object({ topMm: z.number().optional(), cutMm: z.number().optional(), bottomMm: z.number().optional(), viewDepthMm: z.number().optional() }).optional(),
 			removeTemplate: z.boolean().optional(),
+			phase: z.string().optional(),
+			phaseFilter: z.string().optional(),
 		},
 		run: async (_ctx, a) => {
 			pickOne(a, "skatu");
 			const vr = a.viewRange;
 			const range = vr ? [["top", vr.topMm], ["cut", vr.cutMm], ["bottom", vr.bottomMm], ["depth", vr.viewDepthMm]].filter(([, v]) => typeof v === "number").map(([k, v]) => `${k}=${v}`).join(";") : "";
 			const flag = (b: boolean | undefined) => (b === undefined ? "" : String(b));
-			return runSnippet(revit(), MODEL_SNIPPETS.setViewSettings, [a.viewId ?? "", a.viewId ? "" : (a.name ?? ""), flag(a.cropActive), flag(a.cropVisible), (a.categories ?? []).map((c) => `${c.category}=${c.visible}`).join("|"), a.removeTemplate ? "true" : "", range], "auto");
+			return runSnippet(revit(), MODEL_SNIPPETS.setViewSettings, [a.viewId ?? "", a.viewId ? "" : (a.name ?? ""), flag(a.cropActive), flag(a.cropVisible), (a.categories ?? []).map((c) => `${c.category}=${c.visible}`).join("|"), a.removeTemplate ? "true" : "", range, a.phase ?? "", a.phaseFilter ?? ""], "auto");
 		},
 	}),
 	tool({
 		name: "revit_set_parameter",
 		level: "confirm",
 		description:
-			"Set one parameter on many elements of the working model: `parameter` (name as Revit shows it) and `items` [{ elementId, value }]. Text and whole numbers are set as given; a number with units as you would type it in Revit (project units, e.g. \"12,5\"). Skips what has no such parameter, is read-only or is refused, and says which. Max 500 items per call. Runs without a click; only on the working copy. To copy values from another open model, read them there with revit_read_parameters (model) first.",
+			"Set one parameter on many elements of the working model: `parameter` (name as Revit shows it) and `items` [{ elementId, value }]. Text and whole numbers are set as given; a number with units as you would type it in Revit (project units, e.g. \"12,5\"); an element-id parameter (a view's Phase or Phase Filter, View Template, Material, Level, a type) by the name or id of that element, \"none\" clears it. Skips what has no such parameter, is read-only or is refused, and says which. Max 500 items per call. Runs without a click; only on the working copy. To copy values from another open model, read them there with revit_read_parameters (model) first.",
 		input: { parameter: z.string().min(1), items: z.array(z.object({ elementId: z.string().regex(/^\d+$/), value: z.string() })).min(1).max(500) },
 		run: async (_ctx, a) => runSnippet(revit(), MODEL_SNIPPETS.setParameter, [a.parameter, a.items.map((i) => `${i.elementId}${US}${i.value}`).join(RS)], "auto"),
 	}),
