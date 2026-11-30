@@ -56,4 +56,56 @@ export interface AppIssue {
 	where: string;
 	status: AppIssueStatus;
 	statusAt?: string;
+	/** when the report reached the office folder (agent/app-issues-office.ts); absent = still waiting for the network */
+	sentAt?: string;
+	/** what the app's author decided or did about it, read from the office folder's status.json */
+	office?: OfficeIssueStatus;
+}
+
+/** Where a report stands for the whole office, set by the author's daily triage (scripts/app-issues.ts):
+ *  waiting = needs the author's decision; approved / rejected = the decision; fixed = in a version; duplicate = the same as another report;
+ *  elsewhere = a fault of another program (the Revit MCP add-in), passed on. */
+export type OfficeIssueState = "waiting" | "approved" | "rejected" | "fixed" | "duplicate" | "elsewhere";
+export const OFFICE_ISSUE_STATES: readonly OfficeIssueState[] = ["waiting", "approved", "rejected", "fixed", "duplicate", "elsewhere"];
+/** the states after which nothing more happens: the report no longer counts as open on anyone's PC */
+export const OFFICE_CLOSED: readonly OfficeIssueState[] = ["fixed", "duplicate", "rejected"];
+
+export interface OfficeIssueStatus {
+	state: OfficeIssueState;
+	at: string;
+	/** a line for the person who reported it, e.g. what was changed */
+	note?: string;
+	/** the app version the fix is in */
+	version?: string;
+	/** the report this one repeats */
+	dupOf?: string;
+}
+
+/** The author's click on Apstiprināt / Noraidīt; the triage reads it on its next run. */
+export interface OfficeDecision {
+	decision: "approve" | "reject";
+	by: string;
+	at: string;
+	note?: string;
+}
+
+/** A report as it lies in the office folder: the agent's report plus whose PC it came from. */
+export interface OfficeIssue extends Omit<AppIssue, "sentAt" | "office" | "statusAt"> {
+	pc: string;
+	user: string;
+	version: string;
+	office?: OfficeIssueStatus;
+	decision?: OfficeDecision;
+}
+
+/** The office side of the problem list: where reports go, whether it was reachable, how many still wait, and for the author every PC's reports. */
+export interface AppIssuesOffice {
+	folder: string;
+	reachable: boolean;
+	/** this PC's reports not yet in the office folder */
+	pending: number;
+	/** this PC is the app author's (Settings.appAuthor): it sees every report and decides */
+	author: boolean;
+	/** every report in the office folder, newest first; empty unless author */
+	reports: OfficeIssue[];
 }

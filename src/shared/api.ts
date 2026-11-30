@@ -28,7 +28,7 @@ import type { RelayMsg } from "./popout.js";
 import type { PlanDoc } from "../core/model.js";
 import type { ProcessState } from "../core/process.js";
 import type { Depth, DocType, Stage } from "../core/process-def.js";
-import type { AppIssue, AppIssueStatus, MemoryFileInfo, MemoryFileText, MemoryKind, SelfChange } from "./memory-types.js";
+import type { AppIssue, AppIssueStatus, AppIssuesOffice, MemoryFileInfo, OfficeDecision, MemoryFileText, MemoryKind, SelfChange } from "./memory-types.js";
 import type { RoutineInput, RoutineOccurrence, RoutinePreview, RoutineRow } from "./routine-types.js";
 
 
@@ -775,9 +775,13 @@ export interface ApiSpec {
 	"selfChanges.list": () => SelfChange[];
 	/** puts the text from before a change back; → what it did */
 	"selfChanges.undo": (changeId: string) => string;
-	/** problems with the app itself that agents reported (report_app_issue), newest first */
+	/** problems with the app itself that agents reported (report_app_issue), newest first, each with what the app's author did about it (office status) */
 	"appIssues.list": () => AppIssue[];
 	"appIssues.setStatus": (issueId: string, status: AppIssueStatus) => AppIssue;
+	/** sends this PC's unsent reports to the office folder on the file server and says whether it answered; on the author's PC also every PC's reports */
+	"appIssues.office": () => AppIssuesOffice;
+	/** the app author's Apstiprināt / Noraidīt on a report from any PC (author's PC only); the daily triage acts on it */
+	"appIssues.decide": (issueId: string, decision: "approve" | "reject", note?: string) => OfficeDecision;
 	"files.roots": (id: string) => FileRoot[];
 	"files.list": (id: string, root: FileRoot["key"], rel: string) => FileList;
 	"files.search": (id: string, root: FileRoot["key"], q: string) => FileList;
@@ -1028,6 +1032,8 @@ export const API_NAMES = [
 	"selfChanges.undo",
 	"appIssues.list",
 	"appIssues.setStatus",
+	"appIssues.office",
+	"appIssues.decide",
 	"files.roots",
 	"files.list",
 	"files.search",

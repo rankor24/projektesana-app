@@ -3,10 +3,12 @@
 //   1. every memory file: who keeps it (the only agent that writes it), how much of it a run starts with, and an editor — the user may
 //      edit any file; a save that would cover a write an agent made meanwhile is refused (the page sends the hash it read);
 //   2. the journal of agents' own changes (memory, role text, skill drafts) with the text before and after, and Atsaukt;
-//   3. the app problem log (report_app_issue): open / fixed, copy to clipboard for pasting into a fix request.
+//   3. the app problem log (report_app_issue): open / fixed, copy to clipboard, and what the app's author did about each report (the reports go to
+//      the office folder on the file server by themselves, agent/app-issues-office.ts); on the author's PC also every PC's reports with
+//      Apstiprināt / Noraidīt.
 // The files themselves are plain Markdown in <app data>\memory, so they open in any editor too (agent/memory-md.ts).
 import { useState } from "react";
-import type { AppIssue, MemoryFileInfo, MemoryFileText, MemoryKind, SelfChange } from "../../shared/memory-types";
+import { OFFICE_CLOSED, type AppIssue, type AppIssuesOffice, type MemoryFileInfo, type MemoryFileText, type MemoryKind, type OfficeIssue, type OfficeIssueState, type OfficeIssueStatus, type SelfChange } from "../../shared/memory-types";
 import { call, errText } from "../bridge";
 import { Badge, Empty, Err, useLoad } from "../ui";
 import { locale, tr } from "../i18n";
@@ -153,22 +155,53 @@ function Changes() {
 
 const issueText = (i: AppIssue) => `Lietotnes problēma: ${i.title}\nKur: ${i.where || "—"}\nAģents: ${i.agent || "—"} · ${when(i.at)}\n\n${i.details}`;
 
+const OFFICE_WORDS: Record<OfficeIssueState, { text: string; tone: "ok" | "warn" | "bad" | "dim" | "info" }> = {
+	waiting: { text: tr("gaida autora lēmumu"), tone: "warn" },
+	approved: { text: tr("apstiprināta, tiks izdarīta"), tone: "info" },
+	rejected: { text: tr("noraidīta"), tone: "dim" },
+	fixed: { text: tr("izlabota"), tone: "ok" },
+	duplicate: { text: tr("dublikāts"), tone: "dim" },
+	elsewhere: { text: tr("nodota citai programmai"), tone: "dim" },
+};
+
+/** Open on this PC: not marked fixed here, and the office has not closed it (fixed, duplicate, rejected). */
+const isOpen = (i: AppIssue) => i.status === "open" && !(i.office && OFFICE_CLOSED.includes(i.office.state));
+
+/** What the app's author did about a report: the state, the version it is fixed in, the author's note. */
+function OfficeLine({ s }: { s?: OfficeIssueStatus }) {
+	if (!s) return null;
+	const w = OFFICE_WORDS[s.state];
+	return (
+		<div className="row small">
+			<Badge tone={w.tone}>{w.text}</Badge>
+			{s.version && <span className="dim">{tr("versijā {version}", { version: s.version })}</span>}
+			{s.note && <span className="grow">{s.note}</span>}
+		</div>
+	);
+}
+
 function Issues() {
 	const list = useLoad<AppIssue[]>(() => call("appIssues.list"), []);
+	const office = useLoad<AppIssuesOffice>(() => call("appIssues.office"), []);
 	const [all, setAll] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
 	const [copied, setCopied] = useState<string | null>(null);
-	const rows = (list.data ?? []).filter((i) => all || i.status === "open");
-	const open = (list.data ?? []).filter((i) => i.status === "open");
+	const rows = (list.data ?? []).filter((i) => all || isOpen(i));
+	const open = (list.data ?? []).filter(isOpen);
 	const flag = (i: AppIssue) =>
 		call("appIssues.setStatus", i.id, i.status === "open" ? "fixed" : "open")
 			.then(() => (setErr(null), list.reload()))
 			.catch((e) => setErr(errText(e)));
 	const doCopy = (id: string, text: string) => void copy(text).then(() => (setCopied(id), setTimeout(() => setCopied(null), 1500)));
+	const o = office.data;
 	return (
 		<section className="amd-section">
 			<h3>{tr("Lietotnes problēmas")}</h3>
 			<div className="dim small">{tr("Ko aģenti ziņojuši par pašu lietotni (trūkst rīka, nepareizs nolasījums, avārija) ar report_app_issue; projekta piezīmēs tas neiekļūst.")}</div>
+			<div className="dim small">
+				{tr("Ziņojumi paši aiziet lietotnes autoram caur biroja serveri; te redzams, ko autors ar tiem izdarījis.")}{" "}
+				{office.loading ? tr("Pārbauda biroja mapi…") : o?.reachable ? (o.pending > 0 ? tr("{n} vēl gaida nosūtīšanu.", { n: o.pending }) : tr("Visi nosūtīti.")) : tr("Biroja mape nav sasniedzama; ziņojumi aizies, kad dators būs biroja tīklā.")}
+			</div>
 			<div className="row">
 				<button className={!all ? "primary" : ""} onClick={() => setAll(false)}>{tr("Atvērtās")} ({open.length})</button>
 				<button className={all ? "primary" : ""} onClick={() => setAll(true)}>{tr("Visas")} ({(list.data ?? []).length})</button>
@@ -181,19 +214,72 @@ function Issues() {
 			{rows.map((i) => (
 				<div key={i.id} className="text-page amd-issue">
 					<div className="row">
-						<Badge tone={i.status === "open" ? "warn" : "ok"}>{i.status === "open" ? tr("atvērta") : tr("izlabota")}</Badge>
+						<Badge tone={isOpen(i) ? "warn" : "ok"}>{isOpen(i) ? tr("atvērta") : tr("slēgta")}</Badge>
 						<b className="grow">{i.title}</b>
 						<span className="dim small">{i.agent} · {when(i.at)}</span>
 					</div>
 					{i.where && <div className="small dim">{tr("Kur:")} {i.where}</div>}
 					{i.details}
+					<OfficeLine s={i.office} />
 					<div className="row" style={{ marginTop: 6 }}>
+						<span className="dim small">{i.sentAt ? tr("nosūtīta autoram") : tr("gaida nosūtīšanu")}</span>
 						<span className="grow" />
 						<button className="small" onClick={() => doCopy(i.id, issueText(i))}>{copied === i.id ? tr("Nokopēts") : tr("Kopēt")}</button>
 						<button className="small" onClick={() => flag(i)}>{i.status === "open" ? tr("Atzīmēt kā izlabotu") : tr("Atvērt no jauna")}</button>
 					</div>
 				</div>
 			))}
+			{o?.author && <OfficeReports data={o} reload={office.reload} />}
 		</section>
+	);
+}
+
+/** The author's PC only: every PC's reports, and Apstiprināt / Noraidīt on the ones that wait for a decision. The daily triage acts on the decision. */
+function OfficeReports({ data, reload }: { data: AppIssuesOffice; reload: () => void }) {
+	const [all, setAll] = useState(false);
+	const [err, setErr] = useState<string | null>(null);
+	const [busy, setBusy] = useState<string | null>(null);
+	const needs = (r: OfficeIssue) => !r.decision && (!r.office || r.office.state === "waiting");
+	const rows = data.reports.filter((r) => all || needs(r));
+	const decide = (r: OfficeIssue, decision: "approve" | "reject") => {
+		setBusy(r.id);
+		call("appIssues.decide", r.id, decision)
+			.then(() => (setErr(null), reload()))
+			.catch((e) => setErr(errText(e)))
+			.finally(() => setBusy(null));
+	};
+	return (
+		<>
+			<h3>{tr("Visa biroja ziņojumi (autors)")}</h3>
+			<div className="dim small mono">{data.folder}</div>
+			<div className="row">
+				<button className={!all ? "primary" : ""} onClick={() => setAll(false)}>{tr("Gaida lēmumu")} ({data.reports.filter(needs).length})</button>
+				<button className={all ? "primary" : ""} onClick={() => setAll(true)}>{tr("Visas")} ({data.reports.length})</button>
+			</div>
+			{err && <div className="err">{err}</div>}
+			{!data.reachable && <div className="err">{tr("Biroja mape nav sasniedzama.")}</div>}
+			{data.reachable && rows.length === 0 && <Empty title={tr("no data")}>{all ? tr("Birojā vēl nav neviena ziņojuma.") : tr("Nekas negaida tavu lēmumu.")}</Empty>}
+			{rows.map((r) => (
+				<div key={r.id} className="text-page amd-issue">
+					<div className="row">
+						<b className="grow">{r.title}</b>
+						<span className="dim small">{r.user || r.pc} · {r.agent} · {when(r.at)}{r.version ? ` · ${r.version}` : ""}</span>
+					</div>
+					{r.where && <div className="small dim">{tr("Kur:")} {r.where}</div>}
+					{r.details}
+					<OfficeLine s={r.office} />
+					<div className="row" style={{ marginTop: 6 }}>
+						{r.decision ? <Badge tone={r.decision.decision === "approve" ? "info" : "dim"}>{r.decision.decision === "approve" ? tr("tu apstiprināji") : tr("tu noraidīji")}</Badge> : null}
+						<span className="grow" />
+						{!r.decision && (
+							<>
+								<button className="small primary" disabled={busy === r.id} onClick={() => decide(r, "approve")}>{tr("Apstiprināt")}</button>
+								<button className="small" disabled={busy === r.id} onClick={() => decide(r, "reject")}>{tr("Noraidīt")}</button>
+							</>
+						)}
+					</div>
+				</div>
+			))}
+		</>
 	);
 }

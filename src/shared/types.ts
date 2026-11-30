@@ -94,6 +94,10 @@ export interface Settings {
 	autoApprove?: boolean;
 	/** The folder the team was last imported from (Aģenti → «Importēt BD komandu…»); the picker offers it again. null / absent = never imported. */
 	teamFolder?: string | null;
+	/** Where every PC sends its app problem reports (agent/app-issues-office.ts). Absent = the office default on the file server. Set by hand in settings.json. */
+	appIssuesFolder?: string | null;
+	/** This PC is the app author's: Atmiņa shows every PC's problem reports with Apstiprināt / Noraidīt. Set by hand in settings.json; settings.set never writes it. */
+	appAuthor?: boolean;
 }
 
 /** Run length limits (model responses per run): effectively unlimited, like Claude Code, so an agent works until its task is done. The settings keep them inside 1 – MAX_TURNS_LIMIT. */

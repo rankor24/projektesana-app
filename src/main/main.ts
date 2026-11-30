@@ -44,6 +44,8 @@ import { ocrHook } from "./ocr-hook.js";
 import { startAgentBridge } from "./agent-bridge.js";
 import { createAppSettingsHost } from "./app-settings/handlers.js";
 import { setupFleet } from "./handlers/agents.js";
+import { sendIssues } from "./handlers/routines.js";
+import { officeFolder } from "../agent/app-issues-office.js";
 import { PageRenderer } from "./offscreen.js";
 import { RoutineService } from "./routines-scheduler.js";
 import { SearchIndexer } from "../search/manager.js";
@@ -397,6 +399,7 @@ const handlers = createHandlers({
 	registry,
 	hooks: () => ({ ocr: ocrHook(pageRenderer, ocr), officeText: (abs, ext) => officeText(join(resourcesDir, "office-text.ps1"), abs, ext, undefined, appDir) }),
 	version: app.getVersion(),
+	issuesFolder: () => officeFolder(settings.get().appIssuesFolder),
 	settings,
 	dataDir,
 	session,
@@ -428,6 +431,16 @@ const handlers = createHandlers({
 registerIpc(handlers, log);
 routines.start();
 app.on("will-quit", () => routines.stop());
+// the app problem reports go to the office folder on the file server (agent/app-issues-office.ts): a minute after start, then every 15 minutes,
+// so a laptop that was away sends when it is back; nothing waits for it and a server that does not answer is only a line in the log
+const issueDeps = { settings, version: app.getVersion(), issuesFolder: () => officeFolder(settings.get().appIssuesFolder) };
+const sendIssuesNow = () =>
+	void sendIssues(issueDeps)
+		.then((r) => r.sent > 0 && log(`app problems: ${r.sent} sent to the office folder`))
+		.catch((e: Error) => log(`app problems: not sent: ${e.message}`));
+const issueStart = setTimeout(sendIssuesNow, 60_000);
+const issueTimer = setInterval(sendIssuesNow, 15 * 60_000);
+app.on("will-quit", () => (clearTimeout(issueStart), clearInterval(issueTimer)));
 // the agent's way into every call of the app and to page images (main/agent-bridge.ts); each agent run's tools server gets its
 // address and token (agent/tools/context.ts ctxEnv)
 void startAgentBridge({ handlers, registry, renderer: pageRenderer, appSettings: appSettingsHost, native: nativeImage })

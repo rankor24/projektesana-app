@@ -31,7 +31,7 @@ import type { RevitClient } from "../revit/client.js";
 import type { PopoutManager } from "./windows.js";
 import { appSettingsHandlers, createAppSettingsHost, type AppSettingsHost } from "./app-settings/handlers.js";
 
-export type AppDeps = CoreDeps & AgentLogDeps & Omit<ProjectDeps, "emit" | "openPath" | "afterChange"> & { engine: ProjectEngine; revit: RevitClient; bimcraftApp: string; popouts?: PopoutManager; /** the synced skills folder, for the settings page's measure of an agent's standing text */ skillsDir?: string; /** the agent settings tool's host, shared with the agent bridge (main.ts); made here when absent (tests) */ appSettings?: AppSettingsHost; /** the routine scheduler main also starts as the timer */ routines?: RoutineService } & Pick<LibraryDeps, "fetchPage"> & SearchDeps;
+export type AppDeps = CoreDeps & AgentLogDeps & Omit<ProjectDeps, "emit" | "openPath" | "afterChange"> & { engine: ProjectEngine; revit: RevitClient; bimcraftApp: string; popouts?: PopoutManager; /** the synced skills folder, for the settings page's measure of an agent's standing text */ skillsDir?: string; /** the agent settings tool's host, shared with the agent bridge (main.ts); made here when absent (tests) */ appSettings?: AppSettingsHost; /** the routine scheduler main also starts as the timer */ routines?: RoutineService; /** the office folder for app problem reports; only main names it (handlers/routines.ts) */ issuesFolder?: () => string } & Pick<LibraryDeps, "fetchPage"> & SearchDeps;
 
 export function createHandlers(d: AppDeps): Handlers {
 	const afterChange = (store: Parameters<ProjectEngine["afterChange"]>[0], what: string) => d.engine.afterChange(store, what).then(() => undefined);

@@ -1522,7 +1522,7 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 	"appIssues.list": {
 		"sig": "() => AppIssue[]",
 		"params": [],
-		"doc": "problems with the app itself that agents reported (report_app_issue), newest first"
+		"doc": "problems with the app itself that agents reported (report_app_issue), newest first, each with what the app's author did about it (office status)"
 	},
 	"appIssues.setStatus": {
 		"sig": "(issueId: string, status: AppIssueStatus) => AppIssue",
@@ -1530,6 +1530,20 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 			"issueId",
 			"status"
 		]
+	},
+	"appIssues.office": {
+		"sig": "() => AppIssuesOffice",
+		"params": [],
+		"doc": "sends this PC's unsent reports to the office folder on the file server and says whether it answered; on the author's PC also every PC's reports"
+	},
+	"appIssues.decide": {
+		"sig": "(issueId: string, decision: \"approve\" | \"reject\", note?: string) => OfficeDecision",
+		"params": [
+			"issueId",
+			"decision",
+			"note"
+		],
+		"doc": "the app author's Apstiprināt / Noraidīt on a report from any PC (author's PC only); the daily triage acts on it"
 	},
 	"files.roots": {
 		"sig": "(id: string) => FileRoot[]",

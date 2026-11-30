@@ -246,6 +246,9 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"selfChanges.undo": "confirm",
 	"appIssues.list": "read",
 	"appIssues.setStatus": "confirm",
+	"appIssues.office": "read",
+	// what gets built in the app is the author's decision alone, never an agent's (not even with the user's click)
+	"appIssues.decide": "never",
 	"files.roots": "read",
 	"files.list": "read",
 	"files.search": "read",
