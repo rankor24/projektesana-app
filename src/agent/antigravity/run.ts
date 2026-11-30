@@ -7,7 +7,7 @@
 // The server also has tools of its own (a shell, file edits, a browser). This app's agents work through the app's tools only, so: the session is opened on
 // `mode: default` (the server asks before it acts), every permission request that is not for one of the bridge's tools is refused, and the folder it works
 // in is an empty one of the app's. Whether a tool of the server's own asks first is the server's rule, not this app's: see docs/ui-complaints.md.
-import { connectMcpServers } from "../pi/mcp.js";
+import { connectMcpServers, DUPLICATE_NOTE, uniqueTools } from "../pi/mcp.js";
 import type { RunEvent } from "../../shared/types.js";
 import type { PiRunOptions } from "../pi/run.js";
 import { BRIDGE_SERVER, startToolBridge } from "./bridge.js";
@@ -92,11 +92,11 @@ export function createAntigravityRun(cfg: AntigravityEngineConfig) {
 			if (!(await cfg.host.installed()) || !(await cfg.host.signedIn())) throw new Error(ANTIGRAVITY_NOT_CONNECTED);
 			const mcp = await connectMcpServers(o.mcp, { maxResultChars: 200_000 });
 			closeTools = mcp.close;
-			const missingOwn = mcp.missing.filter((m) => m.startsWith("projektesana-tools:"));
+			const missingOwn = mcp.missing.filter((m) => m.startsWith("projektesana-tools:") && !m.endsWith(DUPLICATE_NOTE));
 			if (missingOwn.length) throw new Error(`The tool servers did not offer: ${missingOwn.join(", ")}`);
 
 			const bridge = await startToolBridge({
-				tools: [...mcp.tools, ...(o.extraTools ?? [])],
+				tools: uniqueTools([...mcp.tools, ...(o.extraTools ?? [])], (t) => t.name),
 				beforeToolCall: o.beforeToolCall,
 				afterToolCall: o.afterToolCall,
 				signal: o.signal,

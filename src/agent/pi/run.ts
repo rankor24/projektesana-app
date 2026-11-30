@@ -9,7 +9,7 @@ import { Agent, type AfterToolCallContext, type AfterToolCallResult, type AgentM
 import type { Api, AssistantMessage, ImageContent, Model, RetryPolicy, TextContent } from "@earendil-works/pi-ai";
 import { DEFAULT_MAX_TURNS as DEFAULT_TURNS, type RunEvent } from "../../shared/types.js";
 import { newPiState, piEvents } from "./events.js";
-import { connectMcpServers, type McpLaunchSpec } from "./mcp.js";
+import { connectMcpServers, DUPLICATE_NOTE, uniqueTools, type McpLaunchSpec } from "./mcp.js";
 import { effortFor, lookupPiModel, streamFn, type PiEffort, type PiRuntime } from "./models.js";
 import { RUN_RETRY, dropFailedTail, dropStoppedTail, retryDelay, sleep, willRetry } from "./retry.js";
 import { STALL_MS, STALL_NOTE, StallWatch, stallError } from "../stall.js";
@@ -85,7 +85,7 @@ export async function runPi(o: PiRunOptions): Promise<void> {
 		const mcp = await connectMcpServers(o.mcp, { maxResultChars: 200_000 });
 		closeTools = mcp.close;
 		// the app's own tools must all be there; an external server (Revit) of another version may lack some: they are just not offered
-		const missingOwn = mcp.missing.filter((m) => m.startsWith("projektesana-tools:"));
+		const missingOwn = mcp.missing.filter((m) => m.startsWith("projektesana-tools:") && !m.endsWith(DUPLICATE_NOTE));
 		if (missingOwn.length) throw new Error(`The tool servers did not offer: ${missingOwn.join(", ")}`);
 
 		const maxTurns = o.maxTurns ?? DEFAULT_MAX_TURNS;
@@ -95,7 +95,7 @@ export async function runPi(o: PiRunOptions): Promise<void> {
 				systemPrompt: o.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
 				model,
 				thinkingLevel: effortFor(model, o.effort),
-				tools: [...mcp.tools, ...(o.extraTools ?? [])],
+				tools: uniqueTools([...mcp.tools, ...(o.extraTools ?? [])], (t) => t.name),
 				messages: o.history ?? [],
 			},
 			streamFn: o.streamFn ?? streamFn(o.runtime.models),

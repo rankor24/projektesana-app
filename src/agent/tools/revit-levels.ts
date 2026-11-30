@@ -30,7 +30,8 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	list_models: "read",
 	read_parameters: "read",
 	get_view_settings: "read",
-	get_schedule: "read",
+	// get_schedule is NOT here: the app has its own tool of that name (planning.ts, the project's Grafiks); listing the server's one put two tools of one name in every run and 2.23.0 refused to start
+	// (2026-11-30). revit_get_schedule reads a Revit schedule. test/29.0 fails on any name a Revit table shares with the app's tools.
 	set_parameter: "confirm",
 	set_view_settings: "confirm",
 	set_schedule_filter: "confirm",

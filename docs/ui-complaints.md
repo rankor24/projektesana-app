@@ -994,3 +994,19 @@ What the user sent (a report from the in-app agent, 2.22.0): `revit_set_view_set
 | The specialist context guard went from 30 000 to 36 000 tokens: AR with a role text of the longest allowed size measured 30 543 with these tools and rules. | `src/shared/agent-types.ts` |
 
 **Test:** `test/29.0-revit-edit.test.ts` (5, with the compile check of all 42 snippets), with `23.0`, `28.0`, `6.3-6.5`, `21.2`, `18.0`, `9.16`, `0.5`: all pass; `npm run typecheck`. Live on the open working copy, read only: the grid/level, material and workset lists. **Not checked live:** no element was moved, copied, joined, cut, tagged; no grid, stair, opening, view, material, workset, link or group was made in a real model (each snippet compiles against Revit 2026's API).
+
+## 2026-11-30: every agent run stopped with "Two tool servers offer the same tool: get_schedule" (version 2.23.1)
+
+What the user sent: a screenshot of a run that failed at once in 2.23.0, then "check all similar bugs".
+
+**Cause.** 2.23.0 offered agents every tool the Revit MCP serves, including its `get_schedule`. The app's own tools server already has a `get_schedule` (the project's Grafiks). Two tools of one name reached the run, and the run refused to start.
+
+**Fixed.**
+
+| Change | Where |
+|---|---|
+| `get_schedule` of the Revit MCP is not offered (`revit_get_schedule` reads a Revit schedule). | `src/agent/tools/revit-levels.ts` |
+| A repeated name never stops a run again: the first server's tool is kept (the app's own server comes first), the later one is left out, named in the run's missing list and in the log. The same for the engines' extra tools (pi, Claude, Antigravity). | `src/agent/pi/mcp.ts` (`uniqueTools`, `DUPLICATE_NOTE`), `src/agent/pi/run.ts`, `src/agent/claude/run.ts`, `src/agent/antigravity/run.ts` |
+| Checked for the same kind of bug: no name is shared between the app's tools, the offered Revit tools and the main process's own tools; every tool a role list or a one-time addition names exists; every app tool's input converts to a JSON schema; every name the bundled Revit MCP serves that the app also has stays out of the Revit table. No other clash was found. | `test/29.1-tool-names.test.ts` |
+
+**Test:** `test/29.1-tool-names.test.ts` (4, one against the real bundled server), with `29.0`, `28.0`, `17.2`, `23.0`, `6.3-6.5`, `0.5`, `27.2`: all pass; `npm run typecheck`.

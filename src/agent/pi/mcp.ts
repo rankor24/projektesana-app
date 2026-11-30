@@ -56,9 +56,27 @@ function parametersOf(inputSchema: Record<string, unknown>): TSchema {
 }
 
 /**
- * Several servers in one run (this app: Revit MCP + projektesana-tools). Each keeps its own allow-list;
- * a tool name offered by two servers is refused rather than silently shadowed.
+ * Several servers in one run (this app: Revit MCP + projektesana-tools). Each keeps its own allow-list.
+ * A tool name offered by two servers: the first server's tool is kept (the app's own server comes first) and the later one is left out and named in `missing`.
+ * Until 2.23.0 a clash refused the whole run, so one table entry stopped every agent ("Two tool servers offer the same tool: get_schedule", 2026-11-30).
  */
+/** The mark on a `missing` entry that was left out as a repeated name (not a tool the server lacks): the runs never stop on it. */
+export const DUPLICATE_NOTE = " (cits serveris jau dod šo rīku)";
+
+/** The list with each name once: the first wins, every later one is passed to `drop`. A run never stops on a repeated name (tool servers, extra tools). */
+export function uniqueTools<T>(list: readonly T[], nameOf: (x: T) => string, drop: (x: T) => void = () => undefined): T[] {
+	const seen = new Set<string>();
+	return list.filter((x) => {
+		const n = nameOf(x);
+		if (seen.has(n)) {
+			drop(x);
+			return false;
+		}
+		seen.add(n);
+		return true;
+	});
+}
+
 export async function connectMcpServers(servers: Record<string, McpLaunchSpec & { allow: readonly string[] }>, opts: Omit<McpToolsOptions, "allow"> = {}): Promise<McpTools> {
 	const opened: McpTools[] = [];
 	const closeAll = async () => void (await Promise.all(opened.map((o) => o.close().catch(() => undefined))));
@@ -72,10 +90,11 @@ export async function connectMcpServers(servers: Record<string, McpLaunchSpec & 
 				opened.push({ tools: [], missing: [`${name}:${(e as Error).message}`], close: async () => undefined });
 			}
 		}
-		const tools = opened.flatMap((o) => o.tools);
-		const dup = tools.map((t) => t.name).filter((n, i, a) => a.indexOf(n) !== i);
-		if (dup.length) throw new Error(`Two tool servers offer the same tool: ${[...new Set(dup)].join(", ")}`);
-		return { tools, missing: opened.flatMap((o) => o.missing), close: closeAll };
+		const names = Object.keys(servers);
+		const dropped: string[] = [];
+		const tools = uniqueTools(opened.flatMap((o, i) => o.tools.map((t) => ({ t, server: names[i] ?? "?" }))), (x) => x.t.name, (x) => dropped.push(`${x.server}:${x.t.name}${DUPLICATE_NOTE}`)).map((x) => x.t);
+		if (dropped.length) console.warn(`[mcp] tool name offered twice, later one left out: ${dropped.join(", ")}`);
+		return { tools, missing: [...opened.flatMap((o) => o.missing), ...dropped], close: closeAll };
 	} catch (e) {
 		await closeAll();
 		throw e;

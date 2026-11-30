@@ -13,7 +13,7 @@
 import type { BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import { query, type CanUseTool, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { RunEvent } from "../../shared/types.js";
-import { connectMcpServers } from "../pi/mcp.js";
+import { connectMcpServers, DUPLICATE_NOTE, uniqueTools } from "../pi/mcp.js";
 import { effortFor, lookupPiModel } from "../pi/models.js";
 import { DEFAULT_MAX_TURNS, DEFAULT_SYSTEM_PROMPT, type PiRunOptions } from "../pi/run.js";
 import { builtinAsApp, CLAUDE_BUILTIN_DISALLOWED } from "../auto-full.js";
@@ -122,14 +122,14 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 
 			const mcp = await connectMcpServers(o.mcp, { maxResultChars: 200_000 });
 			closeTools = mcp.close;
-			const missingOwn = mcp.missing.filter((m) => m.startsWith("projektesana-tools:"));
+			const missingOwn = mcp.missing.filter((m) => m.startsWith("projektesana-tools:") && !m.endsWith(DUPLICATE_NOTE));
 			if (missingOwn.length) throw new Error(`The tool servers did not offer: ${missingOwn.join(", ")}`);
 
 			// the tool_use id the permission check saw, per tool and in order: the tool runs with that id (tools run one at a time)
 			const ids = new Map<string, string[]>();
 			let anon = 0;
 			const nextId = (tool: string) => ids.get(tool)?.shift() ?? `call-${++anon}`;
-			const bridge = toolServer(TOOL_SERVER, [...mcp.tools, ...(o.extraTools ?? [])], nextId, abort.signal);
+			const bridge = toolServer(TOOL_SERVER, uniqueTools([...mcp.tools, ...(o.extraTools ?? [])], (t) => t.name), nextId, abort.signal);
 			const offered = new Set(bridge.names);
 			const batches = new Batches();
 			const builtins = o.builtins === true;
