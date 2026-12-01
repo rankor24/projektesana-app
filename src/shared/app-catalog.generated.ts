@@ -349,6 +349,13 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		],
 		"doc": "The user has the thread open: its unread messages count as read. Answers the thread with `unread` gone, and pushes it to the windows."
 	},
+	"mailbox.list": {
+		"sig": "(projectId: string | null) => { topics: Topic[]; messages: Message[] }",
+		"params": [
+			"projectId"
+		],
+		"doc": "Read-only snapshot of agent-to-agent topics and messages in a project's mailbox."
+	},
 	"pause.set": {
 		"sig": "(target: PauseTarget, paused: boolean) => { stopped: number }",
 		"params": [
