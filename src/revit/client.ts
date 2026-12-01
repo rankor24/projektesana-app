@@ -90,6 +90,8 @@ export class RevitClient implements RevitCaller {
 		private launch: () => RevitLaunch | null,
 		private electronNode: string,
 		private timeoutMs = 120_000,
+		/** more environment for the server process (2.27.0: the project's REVIT_MCP_WORK_DIR / REVIT_MCP_FAMILIES_DIR, revision.ts revitWorkEnv) */
+		private extraEnv: () => Record<string, string> = () => ({}),
 	) {}
 
 	configured(): boolean {
@@ -106,7 +108,7 @@ export class RevitClient implements RevitCaller {
 		if (!l) return Promise.reject(new Error("nav konfigurēts: Revit MCP serveris nav atrasts"));
 		return (this.client ??= (async () => {
 			const spec = launchSpec(l, this.electronNode);
-			const transport = new StdioClientTransport({ command: spec.command, args: spec.args, env: { ...(process.env as Record<string, string>), ...spec.env }, stderr: "pipe" });
+			const transport = new StdioClientTransport({ command: spec.command, args: spec.args, env: { ...(process.env as Record<string, string>), ...spec.env, ...this.extraEnv() }, stderr: "pipe" });
 			const c = new Client({ name: "projektesana", version: "2.0.0" });
 			transport.onclose = () => (this.client = null);
 			await c.connect(transport);

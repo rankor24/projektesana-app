@@ -18,6 +18,7 @@ import { coordinationTools } from "./coordination.js";
 import { revitCommandTools } from "./revit-commands.js";
 import { revitModelTools } from "./revit-model.js";
 import { revitEditTools } from "./revit-edit.js";
+import { revitFamilyTools } from "./revit-families.js";
 import { requirementTools } from "./requirements.js";
 import { checkTools } from "./checks.js";
 import { viewerTools } from "./viewer.js";
@@ -45,7 +46,7 @@ export const focusTools: ToolDef[] = [
 ];
 
 export function allTools(): ToolDef[] {
-	return [...focusTools, ...sourceTools, ...projectTools, ...requirementTools, ...checkTools, ...deliveryTools, ...documentTools, ...expertTools, ...processTools, ...viewerTools, ...pinTools, ...todoTools, ...planningTools, ...appTools, ...appSettingsTools, ...generalTools, ...planTools, ...coordinationTools, ...skillTools, ...revitCommandTools, ...revitModelTools, ...revitEditTools, ...conversationTools, ...memoryTools, ...selfTools, ...routineTools, ...searchTools, ...fleetTools, ...mediaTools];
+	return [...focusTools, ...sourceTools, ...projectTools, ...requirementTools, ...checkTools, ...deliveryTools, ...documentTools, ...expertTools, ...processTools, ...viewerTools, ...pinTools, ...todoTools, ...planningTools, ...appTools, ...appSettingsTools, ...generalTools, ...planTools, ...coordinationTools, ...skillTools, ...revitCommandTools, ...revitModelTools, ...revitEditTools, ...revitFamilyTools, ...conversationTools, ...memoryTools, ...selfTools, ...routineTools, ...searchTools, ...fleetTools, ...mediaTools];
 }
 
 /** Level table of the app's own tools, for the gate. */

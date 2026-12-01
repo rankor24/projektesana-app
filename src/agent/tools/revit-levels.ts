@@ -75,6 +75,10 @@ export const REVIT_LEVELS: Record<string, Level> = {
 
 export const REVIT_TOOLS = Object.keys(REVIT_LEVELS);
 
+/** The Revit MCP server's family tool (2.27.0) is deliberately NOT in REVIT_LEVELS: it saves into any outputDir it is given, so it is never offered to an agent
+ *  (levels.ts ALWAYS_NEVER). Agents use the app's revit_family_inspect / revit_family_edit (revit-families.ts), which call it with the project's work\families. */
+export const FAMILY_SERVER_TOOLS = ["family_code_sandboxed", "run_family_code"] as const;
+
 /** The Revit MCP server's own tool file that shows it sends an agent's code to the add-in's sandboxed command (`send_code_sandboxed`): built from revit-mcp
  *  after the 2026-11-30 review, together with run_app_snippet. */
 export const SANDBOXED_SERVER_MARK = ["tools", "run_app_snippet.js"] as const;
@@ -88,5 +92,8 @@ export const SANDBOXED_SERVER_MARK = ["tools", "run_app_snippet.js"] as const;
 export function revitLevelsFor(serverJs: string | null, exists: (path: string) => boolean): Record<string, Level> {
 	const dir = serverJs ? serverJs.replace(/[\\/][^\\/]+$/, "") : "";
 	const sandboxed = !!dir && exists([dir, ...SANDBOXED_SERVER_MARK].join("/"));
-	return sandboxed ? REVIT_LEVELS : { ...REVIT_LEVELS, send_code_to_revit: "never" };
+	// never the family tool, whichever server: an older one has none (the app's family tools then say so), a newer one keeps it for the app's own calls
+	const levels: Record<string, Level> = sandboxed ? { ...REVIT_LEVELS } : { ...REVIT_LEVELS, send_code_to_revit: "never" };
+	for (const t of FAMILY_SERVER_TOOLS) delete levels[t];
+	return levels;
 }

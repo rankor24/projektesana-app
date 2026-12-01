@@ -35,6 +35,8 @@ export const REVIT_READ = [
 	"export_room_data", "analyze_model_statistics", "get_material_quantities", "ai_element_filter", "query_stored_data",
 	"revit_list_views", "revit_list_models", "revit_get_view_settings", "revit_get_schedule", "revit_read_parameters", "revit_view_geometry", "revit_open_view", "export_room_table", "list_phases", "get_type_info", "find_family_files", "list_family_templates",
 	"revit_list_grids_levels", "revit_list_materials", "revit_list_worksets", "revit_list_view_filters",
+	// 2.27.0: read any family (in the model, the office library on B:, an open .rfa, a template) with C# on its family document; nothing is kept
+	"revit_family_inspect",
 ];
 
 /** 2.23.0 (the user's request of 2026-11-30: agents model freely): editing tools every modelling role gets (agent/tools/revit-edit.ts), and the grid, level, stair and boundary tools of
@@ -53,6 +55,8 @@ const REVIT_WORK = [
 	"revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_set_view_scale", "revit_create_plans", "revit_create_sheet",
 	"open_document", "save_document", "reload_links", "revit_save_copy", "revit_export_pdf", "revit_export_ifc",
 	"delete_element", "set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type", "create_column_family", "create_family",
+	// 2.27.0: change or create any family, saved only in <project>\work\families (B: never written), and load it into the working copy
+	"revit_family_edit",
 	...EDIT_WORK, "send_code_to_revit",
 ];
 
@@ -153,6 +157,10 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	// 2.23.2 (the 2026-11-30 review): every role that reads Revit lists view filters; the modellers and BPV write text notes, draw detail lines and make view filters
 	{ marker: ".fleet-setup-9", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, ["revit_list_view_filters"]])), needs: ["get_current_view_info"], confirm: false },
 	{ marker: ".fleet-setup-10", tools: Object.fromEntries([...MODELLERS, "bpv"].map((id) => [id, ANNOTATE])), needs: ["get_current_view_info"], confirm: true },
+	// 2.27.0 (Option A, the sandboxed family workspace): every role that reads Revit can inspect any family; the modellers edit and create families (copies in the
+	// project's work\families, loaded into the working copy). family_code_sandboxed itself is never an agent's (tools/levels.ts ALWAYS_NEVER).
+	{ marker: ".fleet-setup-11", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, ["revit_family_inspect"]])), needs: ["get_current_view_info"], confirm: false },
+	{ marker: ".fleet-setup-12", tools: Object.fromEntries(MODELLERS.map((id) => [id, ["revit_family_edit"]])), needs: ["operate_element"], confirm: true },
 ];
 
 /** The spec with the tools of one addition: only an agent that holds one of `needs` (and the level cap `confirm` when the addition says so), only tools that exist, no repeats. */

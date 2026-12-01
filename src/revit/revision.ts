@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Revision } from "../core/model.js";
+import { checkWrite } from "../core/guard.js";
 import type { ProjectStore } from "../core/store.js";
 import { diffIfc } from "../sources/ifc-diff.js";
 import type { RevitCaller } from "./client.js";
@@ -14,6 +15,33 @@ import { revitExport, workName } from "./exports.js";
 import { pickSession, type SessionPicker } from "./target.js";
 
 export const workDir = (store: ProjectStore) => join(store.dir, "work");
+/** The project's own families (2.27.0): copies of library families an agent inspected or changed, new families from a template. Never B:. */
+export const familiesDir = (store: ProjectStore) => join(workDir(store), "families");
+
+/** What the Revit MCP server is started with for a project (2.27.0): its create_family, create_column_family, find_family_files, open_document and
+ *  family_code_sandboxed then put and find work files in the project's own folder, not in %TEMP% or Documents. Only folders the guard lets the app write. */
+export function revitWorkEnv(store: ProjectStore): Record<string, string> {
+	const work = workDir(store);
+	const fam = familiesDir(store);
+	if (!checkWrite(store.guard, work).ok || !checkWrite(store.guard, fam).ok) return {};
+	return { REVIT_MCP_WORK_DIR: work, REVIT_MCP_FAMILIES_DIR: fam };
+}
+
+/** The same, from a tools server's or run's project ids; {} without a project (or one that cannot be loaded). */
+export function revitWorkEnvFor(projectsDir: string | undefined | null, projectId: string | undefined | null, load: (dir: string, id: string) => ProjectStore): Record<string, string> {
+	if (!projectsDir || !projectId) return {};
+	try {
+		return revitWorkEnv(load(projectsDir, projectId));
+	} catch {
+		return {};
+	}
+}
+
+/** "Durvis 900.rfa" → "Durvis 900.rfa", any character a file name cannot hold replaced; for the family copy of revit_save_copy. */
+export function familyCopyName(title: string): string {
+	const base = title.replace(/\.rfa$/i, "").replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "_").trim() || "family";
+	return `${base}.rfa`;
+}
 export const revisionDir = (store: ProjectStore, id: string) => join(store.dir, "revisions", id);
 
 export function nextRevisionId(existing: Revision[]): string {
@@ -42,15 +70,30 @@ export async function onWorkCopy<T>(store: ProjectStore, revit: RevitCaller, fn:
 	return fn(revit);
 }
 
-/** Saves the open document as the working copy in the data folder (the user's click). The office file stays as it was. */
+/** Saves the open document as the working copy in the data folder (the user's click). The office file stays as it was. A family document (.rfa, 2.27.0)
+ *  is saved as <project>\work\families\<name>.rfa instead (its tab then shows that copy; the library file on B: is not written). */
 export async function makeWorkCopy(store: ProjectStore, revit: RevitCaller): Promise<string> {
 	const doc = await revitExport.docInfo(revit);
+	if (doc.isFamily || /\.rfa$/i.test(doc.path || doc.title)) return makeFamilyCopy(store, revit, doc);
 	if (isWorkCopy(store, doc.path)) return doc.path;
 	mkdirSync(workDir(store), { recursive: true });
 	const target = join(workDir(store), workName(doc.title));
 	if (existsSync(target)) throw new Error(`Darba kopija jau ir: ${target}. Atver to Revit un turpini tajā.`);
 	const path = await revitExport.saveAsWork(revit, target);
 	store.log({ kind: "revit.workCopy", by: "user", data: { from: doc.title, to: target } });
+	return path;
+}
+
+async function makeFamilyCopy(store: ProjectStore, revit: RevitCaller, doc: { title: string; path: string }): Promise<string> {
+	const dir = familiesDir(store);
+	if (doc.path && norm(doc.path).startsWith(norm(dir) + "\\")) return doc.path;
+	const g = checkWrite(store.guard, dir);
+	if (!g.ok) throw new Error(g.reason);
+	mkdirSync(dir, { recursive: true });
+	const target = join(dir, familyCopyName(doc.title));
+	if (existsSync(target)) throw new Error(`Saimes kopija jau ir: ${target}. Strādā tajā (revit_family_edit ar source: file un šo ceļu), vai atver to Revit.`);
+	const path = await revitExport.saveAsWork(revit, target);
+	store.log({ kind: "revit.familyCopy", by: "user", data: { from: doc.title, to: target } });
 	return path;
 }
 

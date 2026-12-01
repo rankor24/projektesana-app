@@ -17,8 +17,13 @@ export const LEVEL_LABEL: Record<Level, string> = {
 /** Tools whose level is fixed at `never` whatever any table says. Empty since 2.23.0: send_code_to_revit was here until the user unblocked it on 2026-11-30 ("allow full use of
  *  mcp", confirmed "OK" in the thread); it is now a change like every other Revit change (confirm, no click, the project's working copy only), and revitCodeBlock keeps it from
  *  switching, saving-as or closing documents. run_app_snippet (the 2026-11-30 review) is the Revit MCP server's path for the app's own fixed snippets, outside the
- *  add-in's code sandbox (revit/exports.ts runSnippet): never a model's. */
-export const ALWAYS_NEVER = new Set<string>(["run_app_snippet"]);
+ *  add-in's code sandbox (revit/exports.ts runSnippet): never a model's. family_code_sandboxed (2.27.0; run_family_code is the name an earlier plan gave it) is the server's
+ *  family tool: it saves into whatever outputDir it is given, so a model could name B:. Agents reach it only through revit_family_inspect / revit_family_edit
+ *  (revit-families.ts), which fix the folder to the project's work\families. */
+export const ALWAYS_NEVER = new Set<string>(["run_app_snippet", "family_code_sandboxed", "run_family_code"]);
+
+/** The app's family tools whose `code` is C# for the add-in's sandbox (revit-families.ts): pre-checked like send_code_to_revit. */
+export const FAMILY_CODE_TOOLS: ReadonlySet<string> = new Set(["revit_family_inspect", "revit_family_edit"]);
 
 export type LevelOf = (tool: string) => Level;
 
@@ -40,7 +45,7 @@ export function rvtPathsOf(args: unknown): string[] {
 }
 
 /** The Revit tools an agent has instead of a shell: the names the refusal below gives the agent (kept next to the rule so they cannot drift apart). */
-export const REVIT_INSTEAD = "Revit MCP rīki (get_current_view_info, get_current_view_elements, operate_element, …) un lietotnes rīki revit_list_views, revit_open_view, revit_get_view_settings, revit_set_view_settings, revit_get_schedule, revit_set_schedule_filter, revit_list_models, revit_read_parameters, revit_set_parameter, list_phases, set_element_phase, duplicate_type, find_family_files, load_family, change_element_type, revit_list_grids_levels, revit_create_grids, revit_rename_elements, revit_renumber_grids, revit_edit_levels, revit_transform_elements, revit_align_elements, revit_join_geometry, revit_create_opening, revit_create_stairs, revit_create_railing, revit_tag_elements, revit_create_view, revit_place_views, revit_draw_boundaries, revit_edit_material, revit_set_workset, revit_link_model, revit_groups, revit_text_notes, revit_detail_lines, revit_list_view_filters, revit_view_filters; ja neviens rīks to nedara: send_code_to_revit (C# aktīvajā darba kopijā)";
+export const REVIT_INSTEAD = "Revit MCP rīki (get_current_view_info, get_current_view_elements, operate_element, …) un lietotnes rīki revit_list_views, revit_open_view, revit_get_view_settings, revit_set_view_settings, revit_get_schedule, revit_set_schedule_filter, revit_list_models, revit_read_parameters, revit_set_parameter, list_phases, set_element_phase, duplicate_type, find_family_files, load_family, change_element_type, revit_list_grids_levels, revit_create_grids, revit_rename_elements, revit_renumber_grids, revit_edit_levels, revit_transform_elements, revit_align_elements, revit_join_geometry, revit_create_opening, revit_create_stairs, revit_create_railing, revit_tag_elements, revit_create_view, revit_place_views, revit_draw_boundaries, revit_edit_material, revit_set_workset, revit_link_model, revit_groups, revit_text_notes, revit_detail_lines, revit_list_view_filters, revit_view_filters, revit_family_inspect, revit_family_edit (jebkura saime: modelī, B: bibliotēkā, atvērta .rfa, no šablona); ja neviens rīks to nedara: send_code_to_revit (C# aktīvajā darba kopijā)";
 
 // Driving a window from a script: UI Automation, synthetic keys and mouse, window messages, the shell's own window scripting.
 const UI_AUTOMATION = /UIAutomationClient|UIAutomationTypes|System\.Windows\.Automation|SendKeys|AppActivate|SetForegroundWindow|keybd_event|mouse_event|\bSendInput\b|\bPostMessage|\bSendMessage|WScript\.Shell|Microsoft\.VisualBasic\.Interaction|SetCursorPos/i;
@@ -113,7 +118,14 @@ export function closesWrapper(code: string): boolean {
  *  on symbols, not text) and refuses saves, syncs, opens, exports and changes of any other document while the code runs (CodeCallGuard.cs). This check
  *  answers the agent before the call, on the code with its strings and comments left out (codeOnly). Since the third review the app offers the tool only through a
  *  server that sends it to the add-in's sandboxed command (revit-levels.ts revitLevelsFor), and an add-in from before the sandbox refuses that command. */
-export function revitCodeBlock(args: unknown): string | null {
+export function revitCodeBlock(args: unknown, tool = "send_code_to_revit"): string | null {
+	const why = codeBlockOf(args);
+	if (!why || tool === "send_code_to_revit") return why;
+	// the family tools (revit-families.ts): the same rules, named after the tool; `document` there is the family, and the tool itself saves it into work\families
+	return `${tool}${why.slice("send_code_to_revit".length)} (${tool}: \`document\` ir saimes dokuments; saimi atver, saglabā projekta work\\families mapē un ielādē pats rīks.)`;
+}
+
+function codeBlockOf(args: unknown): string | null {
 	const code = String((args as { code?: unknown } | null)?.code ?? "");
 	const c = codeOnly(code);
 	if (REVIT_DOC_SWITCH.test(c))
@@ -138,6 +150,7 @@ export function appShellBlock(command: string): string | null {
  *  since 2.15.0 no click either: a change of the model runs on the project's working copy only, and the gate checks that, never the user. The user's ruling of 2026-11-26.) */
 export function neverByArgs(tool: string, args: unknown): string | null {
 	if (tool === "send_code_to_revit") return revitCodeBlock(args);
+	if (FAMILY_CODE_TOOLS.has(tool)) return revitCodeBlock(args, tool);
 	if (tool === "run_command") {
 		const command = String((args as { command?: unknown } | null)?.command ?? "");
 		return revitShellBlock(command) ?? appShellBlock(command);

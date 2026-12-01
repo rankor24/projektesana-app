@@ -154,6 +154,8 @@ export const TOOLS: Record<string, { words: string; kind: ActKind }> = {
 	revit_detail_lines: { words: "Zīmē detaļu līnijas", kind: "revit" },
 	revit_list_view_filters: { words: "Skatās skatu filtrus", kind: "revit" },
 	revit_view_filters: { words: "Veido skata filtru", kind: "revit" },
+	revit_family_inspect: { words: "Skatās saimi", kind: "revit" },
+	revit_family_edit: { words: "Maina saimi", kind: "revit" },
 	start_delivery: { words: "Sāk nodevumu", kind: "write" },
 	delivery_checklist: { words: "Skatās nodevuma sastāvu", kind: "read" },
 	stage_revit_sheets: { words: "Eksportē lapas nodevumam", kind: "revit" },

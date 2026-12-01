@@ -38,6 +38,7 @@ import { allTools, appLevels } from "./tools/defs.js";
 import { PLANNING_TOOL_DATA } from "./tools/planning.js";
 import { Gate, OWN_DATA_TOOLS, makeLevelOf, offered, rvtPathsOf, type ConfirmRequest } from "./tools/levels.js";
 import { freeWrite, officeBlock } from "./tools/project-write.js";
+import { revitWorkEnvFor } from "../revit/revision.js";
 import { choiceFile, pickSession, readChoice } from "../revit/target.js";
 import { agentPopupTools, DIALOG_NOTICES_TOOL, dialogNoticesTool, Notices, ownPathOf, popupKit, startRevitDialogWatch, type PopupKit } from "./dialog-watch.js";
 import { POPUP_TOOLS } from "./dialog-agent.js";
@@ -415,11 +416,14 @@ export class ThreadRunner {
 				// the agent's own Revit server is put on its session before each of its tools, by the same rules as the app's check, so both mean one session
 				const isWork = this.d.isWorkCopyPath;
 				const pick = isWork ? pickSession(() => ({ choice: revitChoice, isWork: (p) => isWork(projectId, p) }), (pid) => (revitPid = pid)) : undefined;
+				// the run's Revit MCP server works in the project's own folders (2.27.0): new and edited families in <project>\work\families, local copies in <project>\work
+				const revitEnv = revitWorkEnvFor(this.d.ctx.projectsDir, projectId, (dir, id) => ProjectStore.load(dir, id));
+				const withWorkEnv = (rv: ToolServer): ToolServer => ({ ...rv, env: { ...(rv.env ?? {}), ...revitEnv } });
 				if (own) {
 					const mine = [...own].filter((n) => appSet.has(n));
 					if (mine.length) mcp["projektesana-tools"] = { ...this.d.toolsServer(env), allow: mine };
 					const theirs = [...own].filter((n) => revitTools.has(n));
-					if (revit && theirs.length) mcp["revit"] = { ...revit, allow: theirs, pick };
+					if (revit && theirs.length) mcp["revit"] = { ...withWorkEnv(revit), allow: theirs, pick };
 					// the agent's own MCP servers (agent-mcp.ts), this agent's thread only: never a lane (`delegate`), never another agent. Their tools are `confirm` (or `read`
 					// where the user marked them); `app` (this run's own table of the app's levels) and `own` take the names, so the level lookup and the gate below know them.
 					if (spec?.mcp?.length) {
@@ -430,7 +434,7 @@ export class ThreadRunner {
 					}
 				} else {
 					mcp["projektesana-tools"] = { ...this.d.toolsServer(env), allow: offered(appTools, levelOf).filter((n) => !PROCESS_OWN_TOOLS.has(n)) };
-					if (revit) mcp["revit"] = { ...revit, allow: offered(revit.tools, levelOf), pick };
+					if (revit) mcp["revit"] = { ...withWorkEnv(revit), allow: offered(revit.tools, levelOf), pick };
 				}
 
 				// a specialist's own thread in Auto mode also has run_subagent and delegate (`extraTools` below)

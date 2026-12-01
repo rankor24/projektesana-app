@@ -45,7 +45,7 @@ export async function runSnippet(r: RevitCaller, code: string, parameters: strin
 
 export const EXPORT_SNIPPETS = {
 	docInfo: `var v = document.ActiveView;
-return new { title = document.Title, path = document.PathName, version = document.Application.VersionNumber, view = v.Name, viewId = v.Id.ToString() };`,
+return new { title = document.Title, path = document.PathName, version = document.Application.VersionNumber, view = v.Name, viewId = v.Id.ToString(), isFamily = document.IsFamilyDocument };`,
 	listViews: `return new FilteredElementCollector(document).OfClass(typeof(View)).Cast<View>()
   .Where(v => !v.IsTemplate && (v.ViewType == ViewType.FloorPlan || v.ViewType == ViewType.DrawingSheet || v.ViewType == ViewType.ThreeD || v.ViewType == ViewType.Section || v.ViewType == ViewType.Elevation))
   .Select(v => new { id = v.Id.ToString(), name = v.Name, type = v.ViewType.ToString() }).ToList();`,
@@ -101,7 +101,7 @@ export interface ViewGeometry {
 }
 
 export const revitExport = {
-	docInfo: async (r: RevitCaller) => (await runSnippet(r, EXPORT_SNIPPETS.docInfo)) as { title: string; path: string; version: string; view: string; viewId: string },
+	docInfo: async (r: RevitCaller) => (await runSnippet(r, EXPORT_SNIPPETS.docInfo)) as { title: string; path: string; version: string; view: string; viewId: string; isFamily?: boolean },
 	listViews: async (r: RevitCaller) => (await runSnippet(r, EXPORT_SNIPPETS.listViews)) as ViewRow[],
 	listSheets: async (r: RevitCaller) => {
 		const v = await runSnippet(r, EXPORT_SNIPPETS.listSheets);

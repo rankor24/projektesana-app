@@ -8,7 +8,7 @@ import { checkWrite } from "../../core/guard.js";
 import { ProjectStore } from "../../core/store.js";
 import { RevitClient, resolveRevitLaunch, setBundledRevitDir } from "../../revit/client.js";
 import { revitExport, runSnippet } from "../../revit/exports.js";
-import { isWorkCopy, makeWorkCopy } from "../../revit/revision.js";
+import { isWorkCopy, makeWorkCopy, revitWorkEnvFor } from "../../revit/revision.js";
 import { choiceFile, pickSession, readChoice, type SessionRules } from "../../revit/target.js";
 import { inventoryTables } from "../../sources/room-table.js";
 import { writeXlsx } from "../../sources/export/xlsx.js";
@@ -30,13 +30,19 @@ export function toolsSessionRules(env: NodeJS.ProcessEnv): SessionRules {
 	};
 }
 
+/** The Revit MCP server's work folders for the tools server's project (PROJEKTESANA_PROJECTS / PROJEKTESANA_PROJECT); {} without a project. */
+export function toolsRevitEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+	return revitWorkEnvFor(env.PROJEKTESANA_PROJECTS, env.PROJEKTESANA_PROJECT, (dir, id) => ProjectStore.load(dir, id));
+}
+
 let client: RevitClient | null = null;
 /** The tools server's own Revit client (one per process), shared by the Revit command and delivery tools. Every call of it selects its session first (revit/target.ts). */
 export function revit(): RevitClient {
 	const serverJs = process.env.PROJEKTESANA_REVIT_JS || null;
 	const node = process.env.PROJEKTESANA_REVIT_NODE || null;
 	setBundledRevitDir(process.env.PROJEKTESANA_REVIT_BUNDLED || null);
-	client ??= new RevitClient(() => resolveRevitLaunch({ revitServerJs: serverJs, revitNode: node }), process.execPath);
+	// the project's work folders go to the server it starts (revision.ts revitWorkEnv): families and local copies land in <project>\work, not %TEMP% or Documents
+	client ??= new RevitClient(() => resolveRevitLaunch({ revitServerJs: serverJs, revitNode: node }), process.execPath, undefined, () => toolsRevitEnv(process.env));
 	client.pick ??= pickSession(() => toolsSessionRules(process.env));
 	if (!client.configured()) throw new Error("nav konfigurēts: Revit MCP serveris nav atrasts.");
 	return client;
@@ -130,7 +136,7 @@ export const revitCommandTools: ToolDef[] = [
 	tool({
 		name: "revit_save_copy",
 		level: "run",
-		description: "Save the open model as this project's working copy (<name>_WORK.rvt in the data folder) and continue in it. The office file is not written.",
+		description: "Save the open model as this project's working copy (<name>_WORK.rvt in the data folder) and continue in it. When the active document is a family (.rfa), it is saved as <project>\\work\\families\\<name>.rfa and continued there. The office file (B:) is not written.",
 		input: {},
 		run: async (ctx) => ({ ok: true, workCopy: await makeWorkCopy(storeOf(ctx), revit()) }),
 	}),
