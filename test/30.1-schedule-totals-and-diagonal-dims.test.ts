@@ -102,3 +102,13 @@ test("2.28.0 review: GetFields( is refused even on a stored Type; the Revit API'
 	assert.ok(code.includes("diagonal-parallel: no valid face pair") && code.includes("diagonal-aligned: no vertical corner edge"), "a diagonal that got nothing is reported");
 	assert.ok(code.includes("nextSkip") && code.includes("skipped = skippedRooms"));
 });
+
+test("2026-12-01 review F1: a re-run skips a wall pair already dimensioned inside the room; created dims are remembered by their real origin", () => {
+	const code = EDIT_SNIPPETS.dimensionRooms;
+	assert.ok(code.includes("pairAt.Any(x => x.Item1 == pairKey") && code.includes("room.IsPointInRoom(new XYZ(x.Item2.X, x.Item2.Y"), "existing pair counts only when its dimension lies in this room");
+	assert.ok(code.includes("d.Segments.get_Item(i).Origin"), "multi-segment chains register each segment's pair at that segment");
+	assert.ok(code.includes("pairAt.Add(Tuple.Create(pairKey, dim.Origin))") && code.includes("existingDims.Add(Tuple.Create(dim.Origin ?? linePt"));
+	const tool = revitEditTools.find((t) => t.name === "revit_dimension_rooms")!;
+	assert.match(tool.description, /nextSkip/);
+	assert.match(tool.description, /skipped/);
+});

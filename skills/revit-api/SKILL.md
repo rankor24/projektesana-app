@@ -19,13 +19,13 @@ Terse, exact, element IDs in every result.
 
 Tools are deferred: in Claude Code load them with `ToolSearch` (`select:<name>`) before the first call; in Codex filter `ALL_TOOLS` and call the selected `tools` function. The add-in starts by itself when Revit opens; the ribbon shows **MCP ON :8080** (8081… for a second Revit). A plain "Revit MCP Switch" label means startup is off or failed: diagnose (below) before asking Boris to click. Install/update on a PC: `revit-mcp-setup` skill.
 
-**Several Revits open:** every call refuses until a session is chosen, and the agent chooses it. `list_revit_instances` (pid, version, port, open models, active view) → `select_revit_instance` with `match` (model name or version) or `pid`. The choice lasts for this agent session; Claude and Codex choose separately. Before any write, confirm the selected session's `activeDocument` is the model Boris means.
+**Several Revits open:** every call refuses until a session is chosen — see the next section. The choice lasts for this agent session; Claude and Codex choose separately. Before any write, confirm the selected session's `activeDocument` is the model Boris means.
 
 ## Automatic startup, model opening, and session selection
 
 The add-in listens on the first free localhost port in **8080–8089**. Each Revit process has its own endpoint; use the instance registry, not an assumed port. One Node MCP server routes to the separate Revit processes.
 
-- Select the session matching the requested model yourself (`select_revit_instance` by PID or a unique model/path match). Do not ask Boris to switch ports, click the ribbon or pick a session when the target is clear.
+- `list_revit_instances` (pid, version, port, open models, active view), then select the session matching the requested model yourself (`select_revit_instance` with `match` = model name or version, or `pid`). Do not ask Boris to switch ports, click the ribbon or pick a session when the target is clear.
 - Requested file not open: open it (`open_document`; a central with `detach` only when Boris allowed it). An explicit request to work on that file authorizes opening it. Two documents in one process share one port; a second port needs a second Revit process.
 - After opening: select its session, verify live title and full path. If two models share a view name or ID, verify routing by document identity and PID.
 - Switch with `select_revit_instance` before the next operation; re-list after a Revit process closes or restarts (PID and port change).
@@ -40,7 +40,7 @@ Verified 2026-10-19 with two Revit 2026 processes: listeners on 8080 and 8081, A
 - `revit-api-core.md` — execution wrapper, core classes, units (API is **feet**)
 - `revit-api-recipes.md` — snippets; `recipe-mep-view-split.md`; `recipe-wall-elevation-sheets.md`
 
-Task skills: `revit-room-dimension-chains`, `revit-demolition-plan`, `revit-grids`, `revit-inventory-plan`, `revit-facade-detail`, `revit-create-windows`, `revit-family-cleanup`, `revit-door-height-point-cloud`, `revit-ifc-export-classes`, `revit-shared-coordinates-z`, `ifc-property-set-txt`, `revit-batch-upgrade`, `revit-mcp-setup`.
+Task skills: `revit-modeling` (model elements), `revit-drafting` (views, sheets, tags, schedules), `revit-dimensioning` (dimensions, spot elevations), `revit-room-dimension-chains`, `revit-demolition-plan`, `revit-grids`, `revit-inventory-plan`, `revit-facade-detail`, `revit-create-windows`, `revit-family-cleanup`, `revit-door-height-point-cloud`, `revit-ifc-export-classes`, `revit-shared-coordinates-z`, `ifc-property-set-txt`, `revit-batch-upgrade`, `revit-mcp-setup`.
 
 ## How `send_code_to_revit` really runs (verified in plugin source)
 
@@ -58,7 +58,7 @@ Task skills: `revit-room-dimension-chains`, `revit-demolition-plan`, `revit-grid
 ## Workflow
 
 1. Read first: `document.Title`, `PathName`, `IsWorkshared`/detached state, active view; other open docs only when needed to find the target. Confirm the target model by title — `document` is whatever window is active.
-2. Diagnostic snippet → small pilot → batch. Keep each call well under 60 s: one document per call. Measured ceilings: ≤ ~100 element writes or ≤ 12 view creations per call, scans split by category for 50k+ element models. Go smaller when the pilot is slow; these are ceilings, not targets.
+2. Diagnostic snippet → small pilot → batch. Keep each call well under 60 s: one document per call. Ceilings that ran without timeouts in past jobs (2026-05…10): ≤ ~100 element writes or ≤ 12 view creations per call, scans split by category for 50k+ element models. Time the pilot and go smaller when it is slow (the work-PC pass of 2026-11-23 preferred one view per call with a readback); these are ceilings, not targets.
 3. Mutations that must not run twice (moves, offsets, renumbering): start with a **precondition guard** that returns `ABORT: …` if the model is not in the expected before-state. Never trust an in-script `RollBack()` report — verify with a fresh read.
 4. After every write: fresh read-only verification call. After a timeout: read-only reconcile before anything else.
 5. Report: what changed, element counts/IDs, **saved or not**. Never save unless asked; a detached copy with empty `PathName` needs Save As to a destination Boris names.

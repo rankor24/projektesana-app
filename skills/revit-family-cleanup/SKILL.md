@@ -11,6 +11,8 @@ Use the installed [revit-api skill](../revit-api/SKILL.md) for live MCP sessions
 
 **Local user preference:** do not use Computer Use, desktop screenshots, or UI automation while the user is using the computer. Continue through MCP, APIs, and file tools. If desktop interaction becomes necessary, wait until the user explicitly says the computer is available. Native Revit API image exports are suitable for previewing without taking control of the desktop.
 
+**In the Projektesana app:** `references/mcp-operations.md` edits families through `EditFamily`, `LoadFamily` with `IFamilyLoadOptions` and a `Reflection.Emit` adapter; the app's code sandbox refuses all three. In the app inspect a family with `revit_family_inspect`, change or rebuild it with `revit_family_edit` (it saves into the project's `workamilies` and loads into the working copy), measure IFC files with `scripts/Measure-Ifc.ps1` through `run_command`. The diagnosis and simplification method below applies unchanged.
+
 ## Resolve scope and baseline
 
 1. Identify the intended project and family across all open documents by title and full path. Family editor `Title` can include `.rfa`; `OwnerFamily.Name` can be empty. Never resolve an editable family solely by that name or assume the active document is the project.

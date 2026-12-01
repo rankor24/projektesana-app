@@ -73,10 +73,14 @@ const SYNCED_IFC = ["revit-ifc-export-classes", "ifc-property-set-txt"];
 // 2026-12-01 (the user's ruling: "most for AR, some also for others"): the skills brought from the work PC and the demolition skill, by role.
 /** families of any category: every role that makes or edits families (revit_family_edit) */
 const SKILL_FAMILIES = ["revit-family-cleanup"];
+/** every role that models (send_code_to_revit, the edit tools): modelling, drafting and dimensioning (the work PC's three, 2026-12-01),
+ *  family cleanup, and shared coordinates (a discipline model at Global Z = 0 is fixed by its own author) */
+const SKILLS_MODEL = ["revit-modeling", "revit-drafting", "revit-dimensioning", ...SKILL_FAMILIES, "revit-shared-coordinates-z"];
 /** AR: the building's own model, existing buildings and surveys */
-const SKILLS_AR = ["revit-room-dimension-chains", "revit-demolition-plan", "revit-grids", "revit-inventory-plan", "revit-create-windows", "revit-facade-detail", ...SKILL_FAMILIES, "revit-door-height-point-cloud", "foto-fiksacija-plan", "revit-shared-coordinates-z"];
+// revit-facade-detail is not listed: its snippets need AppDomain helpers and family-file saves the app refuses, and no in-app procedure exists yet (2026-12-01 review)
+const SKILLS_AR = [...SKILLS_MODEL, "revit-room-dimension-chains", "revit-demolition-plan", "revit-grids", "revit-inventory-plan", "revit-create-windows", "revit-door-height-point-cloud", "foto-fiksacija-plan"];
 /** BPV: coordinates, the delivery to BIS and the BIM documents (BIP, PIP, requirement answers) */
-const SKILLS_BPV = ["revit-shared-coordinates-z", "bis-project-upload", "bim-aec-documentation-writer"];
+const SKILLS_BPV = ["revit-shared-coordinates-z", "revit-drafting", "bis-project-upload", "bim-aec-documentation-writer"];
 
 const uniq = (...lists: string[][]): string[] => [...new Set(lists.flat())];
 
@@ -99,14 +103,14 @@ export const FLEET_DEFAULTS: Readonly<Record<string, FleetDefault>> = {
 	bk: {
 		tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["create_level", "create_grid", "create_structural_framing_system", "tag_all_walls", ...FRAME_BK, "stage_ifc"]),
 		confirm: true,
-		skills: uniq(["revit-grids"], SKILL_FAMILIES, SYNCED_IFC),
+		skills: uniq(SKILLS_MODEL, ["revit-grids"], SYNCED_IFC),
 	},
 	// the engineering roles: their own model (lines, points, surfaces, dimensions, parameters, sheets), no levels, grids or rooms
-	uk: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILL_FAMILIES, SYNCED_IFC) },
-	avk: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILL_FAMILIES, SYNCED_IFC) },
-	ga: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILL_FAMILIES, SYNCED_IFC) },
-	el: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILL_FAMILIES, SYNCED_IFC) },
-	ess: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILL_FAMILIES, SYNCED_IFC) },
+	uk: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILLS_MODEL, SYNCED_IFC) },
+	avk: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILLS_MODEL, SYNCED_IFC) },
+	ga: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILLS_MODEL, SYNCED_IFC) },
+	el: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILLS_MODEL, SYNCED_IFC) },
+	ess: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: uniq(SKILLS_MODEL, SYNCED_IFC) },
 	// fire safety: marks and colours compartments, writes the fire parameters, filters schedules, exports the fire plans
 	ud: { tools: uniq(COMMON, REVIT_READ, ["color_elements", "operate_element", "revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_set_schedule_formatting", "revit_export_pdf", "revit_save_copy"]), confirm: true, skills: [] },
 	// cost estimator: quantities and schedules from the model (filters and formats a schedule), the delivery's documents
@@ -178,8 +182,8 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	{ marker: ".fleet-setup-15", tools: {}, needs: [], confirm: false, skills: { ar: ["revit-demolition-plan"], tam: ["revit-demolition-plan"] } },
 	// the same day: the work PC's skills (skills/ in the repository) for the existing fleet, as FLEET_DEFAULTS gives them to new agents
 	{ marker: ".fleet-setup-16", tools: {}, needs: [], confirm: false, skills: {
-		ar: SKILLS_AR, bk: ["revit-grids", ...SKILL_FAMILIES], bpv: SKILLS_BPV,
-		...Object.fromEntries(["uk", "avk", "ga", "el", "ess"].map((id) => [id, SKILL_FAMILIES])),
+		ar: SKILLS_AR, bk: [...SKILLS_MODEL, "revit-grids"], bpv: SKILLS_BPV,
+		...Object.fromEntries(["uk", "avk", "ga", "el", "ess"].map((id) => [id, SKILLS_MODEL])),
 	} },
 ];
 

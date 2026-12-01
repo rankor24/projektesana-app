@@ -18,6 +18,8 @@ Do not add a separate room dimension when the same physical wall-to-wall span is
 
 **Diagonal walls** (trapezoids, chamfered corners, angled facades, 3+ wall rooms) cannot sit in an orthogonal chain: give those rooms clear dimensions along each diagonal wall between that room's own finished faces (and room-side corner edges where a diagonal meets an orthogonal axis), line inside the room — `place_room_chains.cs`, or `revit_dimension_rooms` in the Projektesana app. Use the same per-room clear spans when Boris asks for room-by-room clear dimensions.
 
+**In the Projektesana app:** `revit_dimension_rooms` makes the per-room clear spans (orthogonal + diagonal walls) — use it for diagonal/irregular rooms and when Boris asks for room-by-room dimensions. Continuous chains have no app tool: build each chain with `send_code_to_revit` from room-side face references (the `roomSideFace` logic of `place_room_chains.cs`), a small representative chain first. Never `create_dimensions` with wall ids.
+
 ## Plan hierarchy and placement
 
 1. Overall building width and length: outer face to opposite outer face, outside the footprint (full extents for stepped buildings).
@@ -50,7 +52,7 @@ A grid total and its bay chain are not duplicates; nor are an overall dimension 
    - `invalid (value -305 mm)` on many rooms → `straighten_skew.cs` REPORT. A residual like 0.0023° on hundreds of walls is the cause (displays as 90.00°). Show Boris the counts; he picks the fixed direction and pivot; then APPLY.
    - irregular / L-shaped room → another coherent section, or `ROOM_IDS` retry after checking a point inside the local part of the room.
    - A room-separation line has no thickness: use its own reference; never invent a wall.
-7. **Audit** after each view and before reporting. **Save** only when asked. Report per view: chains added/replaced/removed, valid count, unresolved spans (room ID, number, reason), saved or not.
+7. **Audit** after each view and before reporting; export a review image of the view (API image export) when the layout needs a look. **Save** only when asked. Report per view: chains added/replaced/removed, valid count, unresolved spans (room ID, number, reason), saved or not.
 
 ## Validity (all must hold, re-checked after commit)
 
@@ -58,6 +60,7 @@ A grid total and its bay chain are not duplicates; nor are an overall dimension 
 - Single segment: `Value > 0`. Multi-segment: every `DimensionSegment.Value > 0` (aggregate `Value` is null — normal).
 - `get_BoundingBox(view) != null`, `!IsHidden(view)`, returned by `FilteredElementCollector(doc, view.Id)`.
 - References are the room-side faces: the face nearest an interior point of that room; on a shared wall neighbouring rooms use opposite faces. Coincident references in one chain are deduplicated.
+- Coverage is checked in **both** principal directions, distinct offsets/recesses included. A span counts as covered only where a chain actually measures it locally: equal reference planes across disconnected parts of the building do not establish coverage, and neither `Dimension.Curve.Origin` nor a segment's `Origin` proves which room is measured — check the references and the measured interval.
 - A creation count or returned ElementId proves nothing; `Value -1` / `-305 mm` with a null bbox is a failed dimension. Positive values do not prove a good layout either: check spacing, text collisions, door swings, tag overlap, chain continuity. Never report done with an "exactly two dimensions per room" test.
 
 ## Batching and timeouts

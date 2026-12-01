@@ -794,7 +794,15 @@ var rooms = allRooms.Skip(skip).Take(limit).ToList();
 // judged by place, direction and value (hasSimilarDim), so an outer chain over the same walls does not hide a room (2.28.0 review)
 var placedPairs = new HashSet<string>();
 var existingDims = new List<Tuple<XYZ, XYZ, double>>();
+// every wall pair a dimension in the view already measures, with where that measurement sits: a re-run skips a pair whose
+// dimension lies inside this room (idempotent), while a neighbour's or an outer chain's dimension (outside the room) does not count
+var pairAt = new List<Tuple<string, XYZ>>();
+Func<Reference, Reference, string> pairOf = (r1, r2) => { long a = r1.ElementId.Value, b = r2.ElementId.Value; return a == b ? null : System.Math.Min(a, b) + ":" + System.Math.Max(a, b); };
 foreach (var d in new FilteredElementCollector(document, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>().Where(d => d.OwnerViewId == view.Id)) {
+  try {
+    if (d.NumberOfSegments > 1) { for (int i = 0; i < d.NumberOfSegments && i + 1 < d.References.Size; i++) { var k = pairOf(d.References.get_Item(i), d.References.get_Item(i + 1)); if (k != null) pairAt.Add(Tuple.Create(k, d.Segments.get_Item(i).Origin)); } }
+    else if (d.References.Size == 2 && d.Origin != null) { var k = pairOf(d.References.get_Item(0), d.References.get_Item(1)); if (k != null) pairAt.Add(Tuple.Create(k, d.Origin)); }
+  } catch { }
   var dl = d.Curve as Line;
   if (dl != null && d.Value.HasValue && d.Origin != null) existingDims.Add(Tuple.Create(d.Origin, dl.Direction, d.Value.Value));
 }
@@ -900,6 +908,9 @@ foreach (var room in rooms) {
   Func<Reference, Reference, XYZ, XYZ, string, string, bool> tryPlace = (r1, r2, linePt, dir, kind, pairKey) => {
     if (r1 == null || r2 == null) return false;
     if (pairKey != null && placedPairs.Contains(room.Id.Value + "|" + pairKey)) { skippedExisting++; return true; }
+    if (pairKey != null && pairAt.Any(x => x.Item1 == pairKey && x.Item2 != null && room.IsPointInRoom(new XYZ(x.Item2.X, x.Item2.Y, p.Z + 0.01)))) {
+      skippedExisting++; skippedRooms.Add(new { roomId = room.Id.Value.ToString(), number = room.Number, kind = kind, reason = "this wall pair is already dimensioned in this room" }); return true;
+    }
     var refs = new ReferenceArray(); refs.Append(r1); refs.Append(r2);
     var st = new SubTransaction(document); st.Start();
     try {
@@ -909,8 +920,8 @@ foreach (var room in rooms) {
       if (ok && hasSimilarDim(linePt, dir, dim.Value.Value)) { st.RollBack(); skippedExisting++; skippedRooms.Add(new { roomId = room.Id.Value.ToString(), number = room.Number, kind = kind, reason = "a dimension with this value already sits here" }); return true; }
       if (ok) {
         st.Commit();
-        if (pairKey != null) placedPairs.Add(room.Id.Value + "|" + pairKey);
-        existingDims.Add(Tuple.Create(linePt, dir, dim.Value.Value));
+        if (pairKey != null) { placedPairs.Add(room.Id.Value + "|" + pairKey); pairAt.Add(Tuple.Create(pairKey, dim.Origin)); }
+        existingDims.Add(Tuple.Create(dim.Origin ?? linePt, dir, dim.Value.Value));
         created.Add(new { id = dim.Id.Value.ToString(), roomId = room.Id.Value.ToString(), number = room.Number, kind = kind, value = dim.ValueString });
         return true;
       }
@@ -1357,7 +1368,7 @@ export const revitEditTools: ToolDef[] = [
 	tool({
 		name: "revit_dimension_rooms",
 		level: "confirm",
-		description: `Place internal clear room dimensions in a floor plan view (viewId, default active view), including rooms with diagonal or irregular walls (3+ wall segments, trapezoids, chamfered corners, angled facades). Clusters wall directions so diagonal walls never skew orthogonal axes; uses room-side finished wall faces for parallel walls, wall-face-to-vertical-corner-edge for straight-to-diagonal spans, and aligned corner-to-corner clear lengths along diagonal walls (\`includeDiagonal\`, default true). Validates every dimension in a SubTransaction (never leaves -305 mm broken dims) and skips duplicates. Batch with \`skip\` / \`limit\` (default 15, max 40) or target specific \`roomIds\`. ${WORK}`,
+		description: `Place internal clear room dimensions in a floor plan view (viewId, default active view), including rooms with diagonal or irregular walls (3+ wall segments, trapezoids, chamfered corners, angled facades). Clusters wall directions so diagonal walls never skew orthogonal axes; uses room-side finished wall faces for parallel walls, wall-face-to-vertical-corner-edge for straight-to-diagonal spans, and aligned corner-to-corner clear lengths along diagonal walls (\`includeDiagonal\`, default true). Validates every dimension in a SubTransaction (never leaves -305 mm broken dims). Re-runs are safe: a wall pair already dimensioned inside that room, or a dimension with the same value at the same place, is skipped (listed in \`skipped\`); a room or diagonal wall that got nothing is in \`unresolved\` with the reason. Batch with \`skip\` / \`limit\` (default 15, max 40; \`nextSkip\` in the result, -1 when done) or target specific \`roomIds\`. It makes clear spans per room; continuous wall–room–wall chains (the office drawing standard, skill revit-room-dimension-chains) are a different layout. ${WORK}`,
 		input: {
 			viewId: ID.optional(),
 			roomIds: z.array(ID).max(40).optional(),

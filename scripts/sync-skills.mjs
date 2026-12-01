@@ -2,6 +2,7 @@
 // them (the Konkursu App pattern). resources/skills is build output and git-ignored. A missing skill is reported, never invented.
 // It also says when a repository copy differs from the user's ~/.claude/skills copy: then run `npm run pull-skills` (or bring the change
 // back to ~/.claude/skills) so Claude Code and the app use the same text. The build never fails on that.
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
@@ -12,7 +13,10 @@ const source = process.env.PROJEKTESANA_SKILLS_SOURCE ?? join(import.meta.dirnam
 const claude = join(homedir(), ".claude", "skills");
 const target = join(import.meta.dirname, "..", "resources", "skills");
 const files = (dir) => (existsSync(dir) ? readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? files(p) : [p]; }) : []).filter((p) => !skip(p));
-const signature = (dir) => files(dir).map((p) => `${relative(dir, p)}\n${readFileSync(p, "utf8").replace(/\r\n/g, "\n")}`).sort().join("\n\u0000");
+const TEXT = /\.(md|txt|cs|json|py|js|mjs|ts|ps1|ya?ml|html|css|csv)$/i;
+// text compared without line-ending differences; any other file (images, binaries) by its bytes (the 2026-12-01 review)
+const content = (p) => (TEXT.test(p) ? readFileSync(p, "utf8").replace(/\r\n/g, "\n") : createHash("sha1").update(readFileSync(p)).digest("hex"));
+const signature = (dir) => files(dir).map((p) => `${relative(dir, p)}\n${content(p)}`).sort().join("\n\u0000");
 
 const present = SKILLS.filter((s) => existsSync(join(source, s, "SKILL.md")));
 const missing = SKILLS.filter((s) => !present.includes(s));

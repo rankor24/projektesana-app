@@ -104,14 +104,15 @@ test("withFleetDefaults: fills an empty list and raises the cap; keeps a list th
 	assert.ok(withFleetDefaults(spec("tam"), have).skills?.includes("revit-demolition-plan"), "the cost estimator checks the demolition volumes");
 	assert.ok(!withFleetDefaults(spec("bk"), have).skills?.includes("revit-demolition-plan"));
 	// 2026-12-01: the work PC's skills by role (the library must hold them for the defaults to add them)
-	const all = { tools: have.tools, skills: new Set([...have.skills, "revit-grids", "revit-inventory-plan", "revit-create-windows", "revit-facade-detail", "revit-family-cleanup", "revit-door-height-point-cloud", "foto-fiksacija-plan", "bis-project-upload", "bim-aec-documentation-writer"]) };
+	const all = { tools: have.tools, skills: new Set([...have.skills, "revit-grids", "revit-inventory-plan", "revit-create-windows", "revit-facade-detail", "revit-family-cleanup", "revit-door-height-point-cloud", "foto-fiksacija-plan", "bis-project-upload", "bim-aec-documentation-writer", "revit-modeling", "revit-drafting", "revit-dimensioning"]) };
 	const sk = (id: string) => withFleetDefaults(spec(id), all).skills ?? [];
-	for (const n of ["revit-grids", "revit-inventory-plan", "revit-facade-detail", "revit-create-windows", "revit-family-cleanup", "foto-fiksacija-plan"]) assert.ok(sk("ar").includes(n), "ar: " + n);
-	assert.ok(sk("bk").includes("revit-grids") && sk("bk").includes("revit-family-cleanup") && !sk("bk").includes("revit-facade-detail"));
-	for (const id of ["uk", "avk", "ga", "el", "ess"]) assert.deepEqual(sk(id).filter((n) => !n.includes("ifc")), ["revit-family-cleanup"], id);
-	assert.ok(sk("bpv").includes("bis-project-upload") && sk("bpv").includes("bim-aec-documentation-writer") && !sk("bpv").includes("revit-grids"));
+	for (const n of ["revit-modeling", "revit-drafting", "revit-dimensioning", "revit-grids", "revit-inventory-plan", "revit-create-windows", "revit-family-cleanup", "foto-fiksacija-plan"]) assert.ok(sk("ar").includes(n), "ar: " + n);
+	assert.ok(!sk("ar").includes("revit-facade-detail"), "facade detail waits for an in-app procedure (the 2026-12-01 review)");
+	assert.ok(sk("bk").includes("revit-grids") && sk("bk").includes("revit-modeling") && !sk("bk").includes("revit-demolition-plan"));
+	for (const id of ["uk", "avk", "ga", "el", "ess"]) assert.deepEqual(sk(id).filter((n) => !n.includes("ifc")), ["revit-modeling", "revit-drafting", "revit-dimensioning", "revit-family-cleanup", "revit-shared-coordinates-z"], id);
+	assert.ok(sk("bpv").includes("bis-project-upload") && sk("bpv").includes("revit-drafting") && !sk("bpv").includes("revit-modeling"), "BPV lays out sheets, it does not model");
 	for (const id of ["eks", "mel", "ud"]) assert.deepEqual(sk(id), [], id + " gets no skill");
-	assert.ok(!empty.skills?.includes("revit-api"), "revit-api teaches send_code_to_revit, which agents do not have");
+	assert.ok(!empty.skills?.includes("revit-api"), "revit-api is Claude Code's MCP manual (deferred tools, other documents, saves); agents read their task skills and the app's tools instead");
 	const own = withFleetDefaults(spec("ar", { tools: ["write_note"] }), have);
 	assert.deepEqual(own.tools, ["write_note"], "a list the user made is theirs");
 	assert.equal(own.maxLevel, undefined);
@@ -240,7 +241,7 @@ test("2026-12-01: an existing AR and TAM get revit-demolition-plan once (step 15
 	assert.deepEqual(missingFleetSkills(undefined, { skills: new Set() }), [], "a tools-only step never waits");
 	const s16 = FLEET_ADDITIONS.find((a) => a.marker === ".fleet-setup-16")!;
 	for (const [id, list] of Object.entries(s16.skills ?? {})) for (const n of list) assert.ok(FLEET_DEFAULTS[id]!.skills.includes(n), `step 16 gives ${id} only what its defaults give: ${n}`);
-	assert.ok(s16.skills!.ar!.includes("revit-facade-detail") && s16.skills!.bpv!.includes("bis-project-upload"));
+	assert.ok(s16.skills!.ar!.includes("revit-modeling") && !s16.skills!.ar!.includes("revit-facade-detail") && s16.skills!.bpv!.includes("bis-project-upload"));
 });
 
 test("2.14.4: a fleet set up before gets delete_element once, only the modelling roles with the confirm cap; step 2 runs once", async () => {

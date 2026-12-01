@@ -7,6 +7,8 @@ description: Prepare, validate, and safely upload Latvian BIS/BISP building proj
 
 Use this skill for BIS (Buvniecibas informacijas sistema) project documentation workflows. Keep live BIS work conservative: inspect first and identify the exact action and destination. Carry forward explicit authorization for the specified files, case, and operation; request a decision only for an unapproved action or scope expansion.
 
+**In the Projektesana app:** an agent prepares and checks the package (sheet names and codes against LBN 202-18, `scripts/check_bis_zip_names.py` through `run_command`, ZIP contents) and reports what is ready; it does not log in to or upload to bis.gov.lv — Boris does the upload.
+
 ## Safety Rules
 
 - Prefer an available sufficient app connector. Use authorized browser automation when needed, and desktop control only under the user's existing authorization. Do not assume a `chrome:control-chrome` tool is installed.
