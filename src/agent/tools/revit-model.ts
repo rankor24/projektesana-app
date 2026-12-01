@@ -72,11 +72,92 @@ return new { requested = v.Name, id = v.Id.ToString(), type = v.ViewType.ToStrin
 	getSchedule: `${pickSchedule(0, 1)}
 ${FILTER_ROWS}
 var fields = new List<object>();
-for (int i = 0; i < def.GetFieldCount(); i++) { var f = def.GetField(i); fields.Add(new { index = i, name = f.GetName(), hidden = f.IsHidden, type = f.FieldType.ToString() }); }
+for (int i = 0; i < def.GetFieldCount(); i++) {
+  var f = def.GetField(i);
+  fields.Add(new {
+    index = i, name = f.GetName(), heading = f.ColumnHeading, hidden = f.IsHidden, type = f.FieldType.ToString(),
+    displayType = f.DisplayType.ToString(), canTotal = f.CanTotal(), alignment = f.HorizontalAlignment.ToString(),
+    widthMm = System.Math.Round(f.SheetColumnWidth * 304.8, 1)
+  });
+}
 var sorts = new List<object>();
-foreach (var s in def.GetSortGroupFields()) sorts.Add(new { field = def.GetField(s.FieldId).GetName(), order = s.SortOrder.ToString() });
+foreach (var s in def.GetSortGroupFields()) sorts.Add(new {
+  field = def.GetField(s.FieldId).GetName(), order = s.SortOrder.ToString(),
+  showHeader = s.ShowHeader, showFooter = s.ShowFooter, showFooterTitle = s.ShowFooterTitle, showFooterCount = s.ShowFooterCount, showBlankLine = s.ShowBlankLine
+});
 var cat = Category.GetCategory(document, def.CategoryId);
-return new { id = vs.Id.ToString(), name = vs.Name, category = cat != null ? cat.Name : null, itemized = def.IsItemized, rows = vs.GetTableData().GetSectionData(SectionType.Body).NumberOfRows, fields = fields, filters = rows(), sorting = sorts };`,
+return new {
+  id = vs.Id.ToString(), name = vs.Name, category = cat != null ? cat.Name : null,
+  itemized = def.IsItemized,
+  showGrandTotal = def.ShowGrandTotal, showGrandTotalTitle = def.ShowGrandTotalTitle, grandTotalTitle = def.GrandTotalTitle, showGrandTotalCount = def.ShowGrandTotalCount,
+  rows = vs.GetTableData().GetSectionData(SectionType.Body).NumberOfRows,
+  fields = fields, filters = rows(), sorting = sorts
+};`,
+	// parameters: [viewId, name, showGrandTotal(""|"true"|"false"), showGrandTotalTitle, grandTotalTitle(__KEEP__ = unchanged), showGrandTotalCount, itemized,
+	//   fields (RS-separated, US-separated: field, displayType, hidden, heading(__KEEP__), alignment, widthMm),
+	//   sortingMode(""|"replace"|"clear"), sorting (RS/US: field, order, showHeader, showFooter, showFooterTitle, showFooterCount, showBlankLine)]
+	setScheduleFormatting: `${pickSchedule(0, 1)}
+Func<string, ScheduleField> findField = (fn) => {
+  ScheduleField hit = null;
+  for (int i = 0; i < def.GetFieldCount(); i++) { var f = def.GetField(i); if (string.Equals(f.GetName(), fn, System.StringComparison.OrdinalIgnoreCase) || string.Equals(f.ColumnHeading, fn, System.StringComparison.OrdinalIgnoreCase)) { hit = f; break; } }
+  if (hit == null) throw new System.Exception("Specifikācijā nav lauka \\"" + fn + "\\". Lauki: " + string.Join(", ", Enumerable.Range(0, def.GetFieldCount()).Select(i => def.GetField(i).GetName())));
+  return hit;
+};
+var pGrand = (string)parameters[2]; var pGrandTitleOn = (string)parameters[3]; var pGrandTitle = (string)parameters[4]; var pGrandCount = (string)parameters[5]; var pItem = (string)parameters[6];
+if (pGrand.Length > 0) def.ShowGrandTotal = pGrand == "true";
+if (pGrandTitleOn.Length > 0) def.ShowGrandTotalTitle = pGrandTitleOn == "true";
+if (pGrandTitle != "__KEEP__") def.GrandTotalTitle = pGrandTitle;
+if (pGrandCount.Length > 0) def.ShowGrandTotalCount = pGrandCount == "true";
+if (pItem.Length > 0) def.IsItemized = pItem == "true";
+var notes = new List<string>();
+var fSpec = (string)parameters[7];
+if (fSpec.Length > 0) {
+  foreach (var row in fSpec.Split('\\u001e')) {
+    var c = row.Split('\\u001f');
+    var f = findField(c[0]);
+    if (c[1].Length > 0) {
+      var dt = (ScheduleFieldDisplayType)System.Enum.Parse(typeof(ScheduleFieldDisplayType), c[1], true);
+      if (dt == ScheduleFieldDisplayType.Totals && !f.CanTotal()) throw new System.Exception("Lauks \\"" + f.GetName() + "\\" neatbalsta kopsummu (Calculate totals).");
+      if ((dt == ScheduleFieldDisplayType.Min || dt == ScheduleFieldDisplayType.Max || dt == ScheduleFieldDisplayType.MinMax) && !f.CanDisplayMinMax()) throw new System.Exception("Lauks \\"" + f.GetName() + "\\" neatbalsta Min/Max.");
+      f.DisplayType = dt;
+    }
+    if (c[2].Length > 0) f.IsHidden = c[2] == "true";
+    if (c[3] != "__KEEP__") f.ColumnHeading = c[3];
+    if (c[4].Length > 0) f.HorizontalAlignment = (ScheduleHorizontalAlignment)System.Enum.Parse(typeof(ScheduleHorizontalAlignment), c[4], true);
+    if (c[5].Length > 0) f.SheetColumnWidth = double.Parse(c[5], System.Globalization.CultureInfo.InvariantCulture) / 304.8;
+  }
+}
+var sMode = (string)parameters[8]; var sSpec = (string)parameters[9];
+if (sMode == "clear") {
+  def.ClearSortGroupFields();
+} else if (sMode == "replace" && sSpec.Length > 0) {
+  var list = new List<ScheduleSortGroupField>();
+  foreach (var row in sSpec.Split('\\u001e')) {
+    var c = row.Split('\\u001f');
+    var f = findField(c[0]);
+    var sg = new ScheduleSortGroupField(f.FieldId);
+    if (c[1].Length > 0) sg.SortOrder = (ScheduleSortOrder)System.Enum.Parse(typeof(ScheduleSortOrder), c[1], true);
+    if (c[2].Length > 0) sg.ShowHeader = c[2] == "true";
+    if (c[3].Length > 0) sg.ShowFooter = c[3] == "true";
+    if (c[4].Length > 0) sg.ShowFooterTitle = c[4] == "true";
+    if (c[5].Length > 0) sg.ShowFooterCount = c[5] == "true";
+    if (c[6].Length > 0) sg.ShowBlankLine = c[6] == "true";
+    list.Add(sg);
+  }
+  def.SetSortGroupFields(list);
+}
+var outFields = new List<object>();
+for (int i = 0; i < def.GetFieldCount(); i++) {
+  var f = def.GetField(i);
+  outFields.Add(new { name = f.GetName(), heading = f.ColumnHeading, hidden = f.IsHidden, displayType = f.DisplayType.ToString(), alignment = f.HorizontalAlignment.ToString(), widthMm = System.Math.Round(f.SheetColumnWidth * 304.8, 1) });
+}
+var outSorts = new List<object>();
+foreach (var s in def.GetSortGroupFields()) outSorts.Add(new { field = def.GetField(s.FieldId).GetName(), order = s.SortOrder.ToString(), showHeader = s.ShowHeader, showFooter = s.ShowFooter, showFooterTitle = s.ShowFooterTitle, showFooterCount = s.ShowFooterCount, showBlankLine = s.ShowBlankLine });
+return new {
+  id = vs.Id.ToString(), name = vs.Name, itemized = def.IsItemized,
+  showGrandTotal = def.ShowGrandTotal, showGrandTotalTitle = def.ShowGrandTotalTitle, grandTotalTitle = def.GrandTotalTitle, showGrandTotalCount = def.ShowGrandTotalCount,
+  fields = outFields, sorting = outSorts, notes = notes
+};`,
 	// parameters: [viewId, name, op (add | set | remove | clear), field name, filter type, value, value kind (text | number | integer | elementId), filter index or "-1"]
 	setScheduleFilter: `${pickSchedule(0, 1)}
 ${FILTER_ROWS}
@@ -293,7 +374,7 @@ export const revitModelTools: ToolDef[] = [
 	tool({
 		name: "revit_get_schedule",
 		level: "run",
-		description: "A schedule's definition: category, fields (name, hidden), filters (index, field, type, value), sorting, itemized, row count. Read it before changing its filters.",
+		description: "A schedule's definition: category, fields (name, heading, hidden, displayType, canTotal, alignment, widthMm), grand totals (showGrandTotal, grandTotalTitle, showGrandTotalCount), filters (index, field, type, value), sorting/grouping (order, header, footer, blank line), itemized, row count. Read it before changing filters or formatting.",
 		input: { viewId: z.string().optional(), name: z.string().optional() },
 		run: async (_ctx, a) => {
 			pickOne(a, "specifikāciju");
@@ -319,6 +400,78 @@ export const revitModelTools: ToolDef[] = [
 			pickOne(a, "specifikāciju");
 			if (a.op !== "clear" && !a.field) throw new Error("Dod lauku field (revit_get_schedule parāda laukus).");
 			return runSnippet(revit(), MODEL_SNIPPETS.setScheduleFilter, [a.viewId ?? "", a.viewId ? "" : (a.name ?? ""), a.op, a.field ?? "", a.filterType, a.value, a.valueKind, String(a.index ?? -1)], "auto");
+		},
+	}),
+	tool({
+		name: "revit_set_schedule_formatting",
+		level: "confirm",
+		description:
+			"Change a schedule's Formatting and Sorting/Grouping: turn on grand totals (`showGrandTotal: true`, `showGrandTotalTitle: true`, `grandTotalTitle: \"Kopā\"`, `showGrandTotalCount: false`), toggle `itemized`, format fields (`fields`: [{ field, displayType: Standard | Totals | Min | Max | MinMax, hidden?, heading?, alignment: Left | Center | Right?, widthMm? }] — e.g. Area → displayType: \"Totals\" for Calculate totals), and optionally set `sorting` (replaces sort/group rows, or `clearSorting: true`). Runs without a click; only on the working copy.",
+		input: {
+			viewId: z.string().optional(),
+			name: z.string().optional(),
+			showGrandTotal: z.boolean().optional(),
+			showGrandTotalTitle: z.boolean().optional(),
+			grandTotalTitle: z.string().max(200).optional(),
+			showGrandTotalCount: z.boolean().optional(),
+			itemized: z.boolean().optional(),
+			fields: z
+				.array(
+					z.object({
+						field: z.string().min(1),
+						displayType: z.enum(["Standard", "Totals", "Min", "Max", "MinMax"]).optional(),
+						hidden: z.boolean().optional(),
+						heading: z.string().max(200).optional(),
+						alignment: z.enum(["Left", "Center", "Right"]).optional(),
+						widthMm: z.number().positive().max(2000).optional(),
+					}),
+				)
+				.max(100)
+				.optional(),
+			sorting: z
+				.array(
+					z.object({
+						field: z.string().min(1),
+						order: z.enum(["Ascending", "Descending"]).optional(),
+						showHeader: z.boolean().optional(),
+						showFooter: z.boolean().optional(),
+						showFooterTitle: z.boolean().optional(),
+						showFooterCount: z.boolean().optional(),
+						showBlankLine: z.boolean().optional(),
+					}),
+				)
+				.max(10)
+				.optional(),
+			clearSorting: z.boolean().optional(),
+		},
+		run: async (_ctx, a) => {
+			pickOne(a, "specifikāciju");
+			const clean = (v: string) => v.replace(/[\u001e\u001f]/g, " ");
+			const bool = (v: boolean | undefined) => (v === undefined ? "" : v ? "true" : "false");
+			const fieldsWire = (a.fields ?? [])
+				.map((f) => [clean(f.field), f.displayType ?? "", bool(f.hidden), f.heading === undefined ? "__KEEP__" : clean(f.heading), f.alignment ?? "", f.widthMm === undefined ? "" : String(f.widthMm)].join("\u001f"))
+				.join("\u001e");
+			const sortMode = a.clearSorting ? "clear" : a.sorting?.length ? "replace" : "";
+			const sortWire = (a.sorting ?? [])
+				.map((s) => [clean(s.field), s.order ?? "", bool(s.showHeader), bool(s.showFooter), bool(s.showFooterTitle), bool(s.showFooterCount), bool(s.showBlankLine)].join("\u001f"))
+				.join("\u001e");
+			return runSnippet(
+				revit(),
+				MODEL_SNIPPETS.setScheduleFormatting,
+				[
+					a.viewId ?? "",
+					a.viewId ? "" : (a.name ?? ""),
+					bool(a.showGrandTotal),
+					bool(a.showGrandTotalTitle),
+					a.grandTotalTitle === undefined ? "__KEEP__" : clean(a.grandTotalTitle),
+					bool(a.showGrandTotalCount),
+					bool(a.itemized),
+					fieldsWire,
+					sortMode,
+					sortWire,
+				],
+				"auto",
+			);
 		},
 	}),
 	tool({

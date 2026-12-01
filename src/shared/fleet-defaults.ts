@@ -43,7 +43,7 @@ export const REVIT_READ = [
  *  the roles that own the building's frame (AR, BK). */
 /** 2.23.2 (the 2026-11-30 review): text notes, detail lines and view filters, for every role that models and for BPV, who lays out the sheets. */
 const ANNOTATE = ["revit_text_notes", "revit_detail_lines", "revit_view_filters"];
-const EDIT_WORK = ["revit_rename_elements", "revit_transform_elements", "revit_align_elements", "revit_join_geometry", "revit_create_opening", "revit_tag_elements", "revit_create_view", "revit_place_views", "revit_edit_material", "revit_set_workset", "revit_link_model", "revit_groups", ...ANNOTATE];
+const EDIT_WORK = ["revit_rename_elements", "revit_transform_elements", "revit_align_elements", "revit_join_geometry", "revit_create_opening", "revit_tag_elements", "revit_dimension_rooms", "revit_create_view", "revit_place_views", "revit_edit_material", "revit_set_workset", "revit_link_model", "revit_groups", ...ANNOTATE];
 const FRAME_AR = ["revit_create_grids", "revit_renumber_grids", "revit_edit_levels", "revit_create_stairs", "revit_create_railing", "revit_draw_boundaries"];
 const FRAME_BK = ["revit_create_grids", "revit_renumber_grids", "revit_edit_levels", "revit_create_stairs"];
 const EDIT_READ = ["revit_list_grids_levels", "revit_list_materials", "revit_list_worksets"];
@@ -52,7 +52,7 @@ const BPV_EDIT = ["revit_create_view", "revit_place_views", "revit_link_model"];
 /** Models of the user's own discipline: elements, dimensions, tags, parameters, view settings, sheets, saving and opening documents, exports. Each batch of `confirm` tools waits for the user. */
 const REVIT_WORK = [
 	"create_line_based_element", "create_point_based_element", "create_surface_based_element", "create_dimensions", "operate_element", "color_elements", "store_project_data", "store_room_data",
-	"revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_set_view_scale", "revit_create_plans", "revit_create_sheet",
+	"revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_set_schedule_formatting", "revit_set_view_scale", "revit_create_plans", "revit_create_sheet",
 	"open_document", "save_document", "reload_links", "revit_save_copy", "revit_export_pdf", "revit_export_ifc",
 	"delete_element", "set_element_phase", "duplicate_type", "set_type_layers", "load_family", "change_element_type", "create_column_family", "create_family",
 	// 2.27.0: change or create any family, saved only in <project>\work\families (B: never written), and load it into the working copy
@@ -101,9 +101,9 @@ export const FLEET_DEFAULTS: Readonly<Record<string, FleetDefault>> = {
 	el: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: SYNCED_IFC },
 	ess: { tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["stage_ifc"]), confirm: true, skills: SYNCED_IFC },
 	// fire safety: marks and colours compartments, writes the fire parameters, filters schedules, exports the fire plans
-	ud: { tools: uniq(COMMON, REVIT_READ, ["color_elements", "operate_element", "revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_export_pdf", "revit_save_copy"]), confirm: true, skills: [] },
-	// cost estimator: quantities and schedules from the model (filters a schedule), the delivery's documents
-	tam: { tools: uniq(COMMON, REVIT_READ, ["revit_set_schedule_filter", "revit_save_copy"]), confirm: true, skills: [] },
+	ud: { tools: uniq(COMMON, REVIT_READ, ["color_elements", "operate_element", "revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_set_schedule_formatting", "revit_export_pdf", "revit_save_copy"]), confirm: true, skills: [] },
+	// cost estimator: quantities and schedules from the model (filters and formats a schedule), the delivery's documents
+	tam: { tools: uniq(COMMON, REVIT_READ, ["revit_set_schedule_filter", "revit_set_schedule_formatting", "revit_save_copy"]), confirm: true, skills: [] },
 	// the independent expert: reads, never changes a model, facts or tasks
 	eks: { tools: uniq(EXPERT, REVIT_READ), confirm: false, skills: [] },
 	// the specialists that read the model for areas, volumes, levels and quantities and write their part as documents
@@ -161,6 +161,9 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	// project's work\families, loaded into the working copy). family_code_sandboxed itself is never an agent's (tools/levels.ts ALWAYS_NEVER).
 	{ marker: ".fleet-setup-11", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, ["revit_family_inspect"]])), needs: ["get_current_view_info"], confirm: false },
 	{ marker: ".fleet-setup-12", tools: Object.fromEntries(MODELLERS.map((id) => [id, ["revit_family_edit"]])), needs: ["operate_element"], confirm: true },
+	// 2.28.0: schedule formatting/totals (Calculate totals, Grand totals "Kopā") for every role that edits schedules; diagonal-aware room dimensions for modellers
+	{ marker: ".fleet-setup-13", tools: Object.fromEntries([...MODELLERS, "ud", "tam"].map((id) => [id, ["revit_set_schedule_formatting"]])), needs: ["revit_set_schedule_filter"], confirm: true },
+	{ marker: ".fleet-setup-14", tools: Object.fromEntries(MODELLERS.map((id) => [id, ["revit_dimension_rooms"]])), needs: ["operate_element"], confirm: true },
 ];
 
 /** The spec with the tools of one addition: only an agent that holds one of `needs` (and the level cap `confirm` when the addition says so), only tools that exist, no repeats. */

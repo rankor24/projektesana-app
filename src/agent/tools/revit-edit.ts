@@ -761,6 +761,266 @@ foreach (var vw in views) {
   }
 }
 return new { filter = pfe.Name, id = pfe.Id.ToString(), made = made, rules = rows.Length, views = applied, skipped = skipped };`,
+	// parameters: [viewId("" = active), roomIds(csv, "" = all in view), dimType("" = view's existing or default), includeDiagonal("true"|"false"), edgeOffsetMm, skip, limit]
+	dimensionRooms: `var vid = (string)parameters[0]; var rCsv = (string)parameters[1]; var dtName = (string)parameters[2];
+bool incDiag = ((string)parameters[3]) != "false";
+double edgeOffFt = (((string)parameters[4]).Length > 0 ? double.Parse((string)parameters[4], System.Globalization.CultureInfo.InvariantCulture) : 450.0) / 304.8;
+int skip = ((string)parameters[5]).Length > 0 ? int.Parse((string)parameters[5]) : 0;
+int limit = ((string)parameters[6]).Length > 0 ? int.Parse((string)parameters[6]) : 15;
+var view = (vid.Length > 0 ? document.GetElement(new ElementId(long.Parse(vid))) as View : document.ActiveView) as ViewPlan;
+if (view == null || view.GenLevel == null) throw new Exception("Skats nav stāva plāns ar līmeni (revit_list_views kind=plan).");
+DimensionType dimType = null;
+if (dtName.Length > 0) {
+  long dtId;
+  if (long.TryParse(dtName, out dtId)) dimType = document.GetElement(new ElementId(dtId)) as DimensionType;
+  if (dimType == null) dimType = new FilteredElementCollector(document).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(t => t.StyleType == DimensionStyleType.Linear && string.Equals(t.Name, dtName, System.StringComparison.OrdinalIgnoreCase));
+  if (dimType == null) throw new Exception("Nav lineārā izmēru tipa: " + dtName);
+} else {
+  var sample = new FilteredElementCollector(document, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>().FirstOrDefault(d => d.DimensionType != null && d.DimensionType.StyleType == DimensionStyleType.Linear);
+  dimType = sample != null ? sample.DimensionType : new FilteredElementCollector(document).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(t => t.StyleType == DimensionStyleType.Linear);
+}
+if (dimType == null) throw new Exception("Modelī nav lineārā DimensionType.");
+var crop = view.CropBox; bool hasCrop = view.CropBoxActive;
+var roomIds = rCsv.Length > 0 ? rCsv.Split(',').Select(x => long.Parse(x.Trim())).ToList() : new List<long>();
+var allRooms = (roomIds.Count > 0
+  ? roomIds.Select(i => document.GetElement(new ElementId(i)))
+  : new FilteredElementCollector(document).OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType().ToElements())
+  .OfType<Autodesk.Revit.DB.Architecture.Room>()
+  .Where(r => r.Area > 0 && r.LevelId == view.GenLevel.Id && r.Location is LocationPoint)
+  .Where(r => { if (roomIds.Count > 0 || !hasCrop) return true; var q = crop.Transform.Inverse.OfPoint(((LocationPoint)r.Location).Point); return q.X >= crop.Min.X && q.X <= crop.Max.X && q.Y >= crop.Min.Y && q.Y <= crop.Max.Y; })
+  .OrderBy(r => r.Id.Value).ToList();
+var rooms = allRooms.Skip(skip).Take(limit).ToList();
+var existingPairs = new HashSet<string>();
+var existingDims = new List<Tuple<XYZ, XYZ, double>>();
+foreach (var d in new FilteredElementCollector(document, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>().Where(d => d.OwnerViewId == view.Id)) {
+  for (int i = 0; i < d.References.Size; i++) for (int j = i + 1; j < d.References.Size; j++) {
+    long a = d.References.get_Item(i).ElementId.Value, b = d.References.get_Item(j).ElementId.Value;
+    if (a != b) existingPairs.Add(System.Math.Min(a, b) + ":" + System.Math.Max(a, b));
+  }
+  var dl = d.Curve as Line;
+  if (dl != null && d.Value.HasValue && d.Origin != null) existingDims.Add(Tuple.Create(d.Origin, dl.Direction, d.Value.Value));
+}
+var wallEdgeCache = new Dictionary<long, List<Tuple<double, double, Reference>>>();
+Func<Wall, List<Tuple<double, double, Reference>>> getVertEdges = (w) => {
+  List<Tuple<double, double, Reference>> cached;
+  if (wallEdgeCache.TryGetValue(w.Id.Value, out cached)) return cached;
+  cached = new List<Tuple<double, double, Reference>>();
+  var gOpt = new Options { View = view, ComputeReferences = true, IncludeNonVisibleObjects = false };
+  var ge = w.get_Geometry(gOpt);
+  if (ge != null) {
+    foreach (var obj in ge) {
+      var sol = obj as Solid;
+      if (sol == null || sol.Edges.Size == 0) continue;
+      foreach (Edge ed in sol.Edges) {
+        if (ed.Reference == null) continue;
+        var el = ed.AsCurve() as Line;
+        if (el == null || System.Math.Abs(el.Direction.Z) < 0.999) continue;
+        var ep = el.GetEndPoint(0);
+        cached.Add(Tuple.Create(ep.X, ep.Y, ed.Reference));
+      }
+    }
+  }
+  wallEdgeCache[w.Id.Value] = cached;
+  return cached;
+};
+Func<Wall, XYZ, XYZ, Reference> roomSideFace = (w, inside, axis) => {
+  Reference best = null; double bd = double.MaxValue;
+  foreach (var side in new[] { ShellLayerType.Interior, ShellLayerType.Exterior })
+    foreach (var rf in HostObjectUtils.GetSideFaces(w, side)) {
+      var f = w.GetGeometryObjectFromReference(rf) as PlanarFace;
+      if (f == null || System.Math.Abs(f.FaceNormal.DotProduct(axis)) < 0.99999) continue;
+      double dist = System.Math.Abs(f.FaceNormal.DotProduct(inside - f.Origin));
+      if (dist < bd) { bd = dist; best = rf; }
+    }
+  return best;
+};
+Func<List<Wall>, XYZ, Reference> cornerEdge = (wallsAtCorner, cornerPt) => {
+  Reference best = null; double bd = 0.35;
+  foreach (var w in wallsAtCorner) {
+    foreach (var e in getVertEdges(w)) {
+      double dx = e.Item1 - cornerPt.X, dy = e.Item2 - cornerPt.Y;
+      double d2 = System.Math.Sqrt(dx * dx + dy * dy);
+      if (d2 < bd) { bd = d2; best = e.Item3; }
+    }
+  }
+  return best;
+};
+Func<XYZ, XYZ, double, bool> hasSimilarDim = (pt, dir, val) => {
+  foreach (var ex in existingDims) {
+    if (System.Math.Abs(ex.Item3 - val) > 0.08) continue;
+    if (System.Math.Abs(ex.Item2.X * dir.X + ex.Item2.Y * dir.Y) < 0.995) continue;
+    double dx = ex.Item1.X - pt.X, dy = ex.Item1.Y - pt.Y;
+    if (dx * dx + dy * dy < 4.0) return true;
+  }
+  return false;
+};
+var bOpt = new SpatialElementBoundaryOptions { SpatialElementBoundaryLocation = SpatialElementBoundaryLocation.Finish };
+var created = new List<object>(); var unresolved = new List<object>(); int skippedExisting = 0;
+foreach (var room in rooms) {
+  var p = ((LocationPoint)room.Location).Point;
+  var segs = new List<Tuple<Line, Wall>>();
+  var loops = room.GetBoundarySegments(bOpt);
+  if (loops == null) { unresolved.Add(new { roomId = room.Id.Value.ToString(), number = room.Number, reason = "no boundary" }); continue; }
+  foreach (var loop in loops) foreach (var seg in loop) {
+    var w = document.GetElement(seg.ElementId) as Wall;
+    var ln = seg.GetCurve() as Line;
+    if (w != null && ln != null && ln.Length >= 0.2) segs.Add(Tuple.Create(ln, w));
+  }
+  if (segs.Count < 3) { unresolved.Add(new { roomId = room.Id.Value.ToString(), number = room.Number, reason = "<3 wall segments" }); continue; }
+  // Cluster wall directions (mod 180 deg, 1.5 deg tolerance) so diagonal walls never skew principal axes
+  var clusters = new List<Tuple<double, double, XYZ, double>>(); // ang, totalLen, longestDir, longestLen
+  foreach (var sg in segs) {
+    var d = sg.Item1.Direction; double dx = d.X, dy = d.Y;
+    if (dy < -1e-9 || (System.Math.Abs(dy) <= 1e-9 && dx < 0)) { dx = -dx; dy = -dy; }
+    double ang = System.Math.Atan2(dy, dx); double len = sg.Item1.Length;
+    int hit = -1;
+    for (int i = 0; i < clusters.Count; i++) {
+      double diff = System.Math.Abs(clusters[i].Item1 - ang);
+      if (diff > System.Math.PI / 2) diff = System.Math.PI - diff;
+      if (diff < 0.026) { hit = i; break; }
+    }
+    if (hit < 0) clusters.Add(Tuple.Create(ang, len, new XYZ(dx, dy, 0).Normalize(), len));
+    else {
+      var c = clusters[hit];
+      var bestDir = len > c.Item4 ? new XYZ(dx, dy, 0).Normalize() : c.Item3;
+      clusters[hit] = Tuple.Create(c.Item1, c.Item2 + len, bestDir, System.Math.Max(c.Item4, len));
+    }
+  }
+  // Pick principal axis u0 by largest combined orthogonal-pair wall length (len(theta) + len(theta+90))
+  XYZ u0 = clusters[0].Item3; double bestPairScore = -1;
+  foreach (var c in clusters) {
+    double score = c.Item2;
+    foreach (var o in clusters) {
+      double diff = System.Math.Abs(c.Item1 - o.Item1);
+      if (System.Math.Abs(diff - System.Math.PI / 2) < 0.03) score += o.Item2;
+    }
+    if (score > bestPairScore) { bestPairScore = score; u0 = c.Item3; }
+  }
+  XYZ u1 = new XYZ(-u0.Y, u0.X, 0);
+  var pts = segs.SelectMany(sg => new[] { sg.Item1.GetEndPoint(0), sg.Item1.GetEndPoint(1) }).ToList();
+  Func<XYZ, List<Wall>> wallsNear = (pt) => segs.Where(sg => sg.Item1.GetEndPoint(0).DistanceTo(pt) < 0.15 || sg.Item1.GetEndPoint(1).DistanceTo(pt) < 0.15).Select(sg => sg.Item2).Distinct().ToList();
+  Func<Reference, Reference, XYZ, XYZ, string, string, bool> tryPlace = (r1, r2, linePt, dir, kind, pairKey) => {
+    if (r1 == null || r2 == null) return false;
+    if (pairKey != null && existingPairs.Contains(pairKey)) { skippedExisting++; return true; }
+    var refs = new ReferenceArray(); refs.Append(r1); refs.Append(r2);
+    var st = new SubTransaction(document); st.Start();
+    try {
+      var dim = document.Create.NewDimension(view, Line.CreateUnbound(new XYZ(linePt.X, linePt.Y, p.Z + 0.02), dir), refs, dimType);
+      document.Regenerate();
+      bool ok = dim != null && dim.OwnerViewId == view.Id && dim.Value.HasValue && dim.Value.Value > 0.05 && dim.get_BoundingBox(view) != null && !dim.IsHidden(view);
+      if (ok && hasSimilarDim(linePt, dir, dim.Value.Value)) { st.RollBack(); skippedExisting++; return true; }
+      if (ok) {
+        st.Commit();
+        if (pairKey != null) existingPairs.Add(pairKey);
+        existingDims.Add(Tuple.Create(linePt, dir, dim.Value.Value));
+        created.Add(new { id = dim.Id.Value.ToString(), roomId = room.Id.Value.ToString(), number = room.Number, kind = kind, value = dim.ValueString });
+        return true;
+      }
+      st.RollBack(); return false;
+    } catch { if (st.GetStatus() == TransactionStatus.Started) st.RollBack(); return false; }
+  };
+  // Pass 1: principal axes u0, u1 (parallel walls first, then straight-to-diagonal-corner or corner-to-corner)
+  foreach (var axisIdx in new[] { 0, 1 }) {
+    var u = axisIdx == 0 ? u0 : u1;
+    var normal = new XYZ(-u.Y, u.X, 0);
+    double minN = pts.Min(q => q.DotProduct(normal)), maxN = pts.Max(q => q.DotProduct(normal));
+    double spanN = maxN - minN;
+    var probes = new List<XYZ> { p };
+    foreach (double frac in new[] { 0.25, 0.75, 0.15, 0.85 }) {
+      var cand = p + normal * ((minN + spanN * frac) - p.DotProduct(normal));
+      if (room.IsPointInRoom(new XYZ(cand.X, cand.Y, p.Z + 0.01))) probes.Add(cand);
+    }
+    bool axisDone = false;
+    // 1a: parallel wall faces perpendicular to u
+    foreach (var probe in probes) {
+      var hits = new List<Tuple<double, Wall>>();
+      foreach (var sg in segs) {
+        var aa = sg.Item1.GetEndPoint(0); var d = sg.Item1.Direction;
+        if (System.Math.Abs(u.DotProduct(d)) > 0.035) continue;
+        double den = u.X * d.Y - u.Y * d.X; if (System.Math.Abs(den) < 1e-8) continue;
+        double ax = aa.X - probe.X, ay = aa.Y - probe.Y;
+        double t = (ax * d.Y - ay * d.X) / den, ss = (ax * u.Y - ay * u.X) / den;
+        if (ss >= -0.02 && ss <= sg.Item1.Length + 0.02) hits.Add(Tuple.Create(t, sg.Item2));
+      }
+      var left = hits.Where(h => h.Item1 < -0.05).OrderByDescending(h => h.Item1).FirstOrDefault();
+      var right = hits.Where(h => h.Item1 > 0.05).OrderBy(h => h.Item1).FirstOrDefault();
+      if (left == null || right == null || left.Item2.Id == right.Item2.Id) continue;
+      string pair = System.Math.Min(left.Item2.Id.Value, right.Item2.Id.Value) + ":" + System.Math.Max(left.Item2.Id.Value, right.Item2.Id.Value);
+      double shift = minN + System.Math.Min(edgeOffFt, spanN * 0.15) - probe.DotProduct(normal);
+      var mid = probe + normal * shift;
+      if (!room.IsPointInRoom(new XYZ(mid.X, mid.Y, p.Z + 0.01))) mid = probe;
+      if (tryPlace(roomSideFace(left.Item2, mid, u), roomSideFace(right.Item2, mid, u), mid, u, "axis-" + axisIdx, pair)) { axisDone = true; break; }
+    }
+    // 1b: fallback when diagonal wall closes one or both sides along u -> face-to-corner or corner-to-corner
+    if (!axisDone) {
+      foreach (var probe in probes) {
+        var hits = new List<Tuple<double, Line, Wall>>();
+        foreach (var sg in segs) {
+          var aa = sg.Item1.GetEndPoint(0); var d = sg.Item1.Direction;
+          double den = u.X * d.Y - u.Y * d.X; if (System.Math.Abs(den) < 0.15) continue;
+          double ax = aa.X - probe.X, ay = aa.Y - probe.Y;
+          double t = (ax * d.Y - ay * d.X) / den, ss = (ax * u.Y - ay * u.X) / den;
+          if (ss >= -0.02 && ss <= sg.Item1.Length + 0.02) hits.Add(Tuple.Create(t, sg.Item1, sg.Item2));
+        }
+        var left = hits.Where(h => h.Item1 < -0.05).OrderByDescending(h => h.Item1).FirstOrDefault();
+        var right = hits.Where(h => h.Item1 > 0.05).OrderBy(h => h.Item1).FirstOrDefault();
+        if (left == null || right == null || left.Item3.Id == right.Item3.Id) continue;
+        bool lOrtho = System.Math.Abs(u.DotProduct(left.Item2.Direction)) <= 0.035;
+        bool rOrtho = System.Math.Abs(u.DotProduct(right.Item2.Direction)) <= 0.035;
+        var lRefs = new List<Reference>(); var rRefs = new List<Reference>();
+        if (lOrtho) { var rf = roomSideFace(left.Item3, probe, u); if (rf != null) lRefs.Add(rf); }
+        else {
+          foreach (var cp in new[] { left.Item2.GetEndPoint(0), left.Item2.GetEndPoint(1) }.OrderBy(q => q.DotProduct(u))) {
+            var rf = cornerEdge(wallsNear(cp), cp); if (rf != null) lRefs.Add(rf);
+          }
+        }
+        if (rOrtho) { var rf = roomSideFace(right.Item3, probe, u); if (rf != null) rRefs.Add(rf); }
+        else {
+          foreach (var cp in new[] { right.Item2.GetEndPoint(0), right.Item2.GetEndPoint(1) }.OrderByDescending(q => q.DotProduct(u))) {
+            var rf = cornerEdge(wallsNear(cp), cp); if (rf != null) rRefs.Add(rf);
+          }
+        }
+        string pair = System.Math.Min(left.Item3.Id.Value, right.Item3.Id.Value) + ":" + System.Math.Max(left.Item3.Id.Value, right.Item3.Id.Value);
+        foreach (var r1 in lRefs) {
+          foreach (var r2 in rRefs) {
+            if (tryPlace(r1, r2, probe, u, "diagonal-span-" + axisIdx, pair)) { axisDone = true; break; }
+          }
+          if (axisDone) break;
+        }
+        if (axisDone) break;
+      }
+    }
+    if (!axisDone) unresolved.Add(new { roomId = room.Id.Value.ToString(), number = room.Number, axis = axisIdx, reason = "no valid wall/corner pair" });
+  }
+  // Pass 2: diagonal walls -> parallel diagonal face pair + aligned clear length along each diagonal wall
+  if (incDiag) {
+    var diagSegs = segs.Where(sg => System.Math.Abs(sg.Item1.Direction.DotProduct(u0)) > 0.035 && System.Math.Abs(sg.Item1.Direction.DotProduct(u1)) > 0.035 && sg.Item1.Length >= 0.8).ToList();
+    foreach (var ds in diagSegs) {
+      var dDir = ds.Item1.Direction;
+      var dNorm = new XYZ(-dDir.Y, dDir.X, 0);
+      var segMid = (ds.Item1.GetEndPoint(0) + ds.Item1.GetEndPoint(1)) * 0.5;
+      // Orient dNorm inward into the room
+      if (!room.IsPointInRoom(new XYZ(segMid.X + dNorm.X * 0.3, segMid.Y + dNorm.Y * 0.3, p.Z + 0.01))) dNorm = dNorm.Negate();
+      // 2a: opposite parallel diagonal wall face
+      var opp = diagSegs.Where(o => o.Item2.Id != ds.Item2.Id && System.Math.Abs(o.Item1.Direction.DotProduct(dDir)) > 0.999)
+        .Select(o => Tuple.Create(((o.Item1.GetEndPoint(0) + o.Item1.GetEndPoint(1)) * 0.5 - segMid).DotProduct(dNorm), o))
+        .Where(x => x.Item1 > 0.2).OrderBy(x => x.Item1).FirstOrDefault();
+      if (opp != null) {
+        string pair = System.Math.Min(ds.Item2.Id.Value, opp.Item2.Item2.Id.Value) + ":" + System.Math.Max(ds.Item2.Id.Value, opp.Item2.Item2.Id.Value);
+        var midDiag = segMid + dNorm * (opp.Item1 * 0.5);
+        if (!room.IsPointInRoom(new XYZ(midDiag.X, midDiag.Y, p.Z + 0.01))) midDiag = p;
+        tryPlace(roomSideFace(ds.Item2, midDiag, dNorm), roomSideFace(opp.Item2.Item2, midDiag, dNorm), midDiag, dNorm, "diagonal-parallel", pair);
+      }
+      // 2b: aligned clear interior length along the diagonal wall between its two vertical finish corners
+      var c0 = ds.Item1.GetEndPoint(0); var c1 = ds.Item1.GetEndPoint(1);
+      var e0 = cornerEdge(wallsNear(c0), c0); var e1 = cornerEdge(wallsNear(c1), c1);
+      var linePt = segMid + dNorm * System.Math.Min(edgeOffFt, 1.0);
+      if (!room.IsPointInRoom(new XYZ(linePt.X, linePt.Y, p.Z + 0.01))) linePt = segMid + dNorm * 0.4;
+      tryPlace(e0, e1, linePt, dDir, "diagonal-aligned", null);
+    }
+  }
+}
+return new { view = view.Name, viewId = view.Id.Value.ToString(), totalRooms = allRooms.Count, processed = rooms.Count, skip = skip, createdCount = created.Count, skippedExisting = skippedExisting, unresolvedCount = unresolved.Count, created = created, unresolved = unresolved };`,
 } as const;
 
 const s = (v: number | undefined) => (v === undefined ? "" : String(v));
@@ -1093,6 +1353,21 @@ export const revitEditTools: ToolDef[] = [
 			const views = a.activeView ? "active" : ids(a.views);
 			return run(EDIT_SNIPPETS.viewFilters, [a.name, (a.categories ?? []).join("|"), records((a.rules ?? []).map((r) => [r.parameter, r.operator, r.value])), a.logic, views, a.visible === undefined ? "" : String(a.visible), a.colour ?? "", a.halftone ? "true" : "", s(a.transparency)]);
 		},
+	}),
+	tool({
+		name: "revit_dimension_rooms",
+		level: "confirm",
+		description: `Place internal clear room dimensions in a floor plan view (viewId, default active view), including rooms with diagonal or irregular walls (3+ wall segments, trapezoids, chamfered corners, angled facades). Clusters wall directions so diagonal walls never skew orthogonal axes; uses room-side finished wall faces for parallel walls, wall-face-to-vertical-corner-edge for straight-to-diagonal spans, and aligned corner-to-corner clear lengths along diagonal walls (\`includeDiagonal\`, default true). Validates every dimension in a SubTransaction (never leaves -305 mm broken dims) and skips duplicates. Batch with \`skip\` / \`limit\` (default 15, max 40) or target specific \`roomIds\`. ${WORK}`,
+		input: {
+			viewId: ID.optional(),
+			roomIds: z.array(ID).max(40).optional(),
+			dimensionType: z.string().optional().describe("Linear DimensionType name or id (default: type of existing dimensions in the view, else model default)."),
+			includeDiagonal: z.boolean().default(true).describe("Also place aligned clear length dimensions along diagonal walls and parallel diagonal face spans."),
+			edgeOffsetMm: z.number().positive().max(3000).default(450).describe("Offset of dimension lines from room edge in mm (capped at 15% of room depth)."),
+			skip: z.number().int().min(0).default(0),
+			limit: z.number().int().min(1).max(40).default(15),
+		},
+		run: async (_c, a) => run(EDIT_SNIPPETS.dimensionRooms, [a.viewId ?? "", ids(a.roomIds), a.dimensionType ?? "", a.includeDiagonal ? "true" : "false", s(a.edgeOffsetMm), String(a.skip), String(a.limit)]),
 	}),
 ];
 
