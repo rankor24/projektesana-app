@@ -90,3 +90,15 @@ test("3. fleet defaults and migration markers (.fleet-setup-13, -14) grant the n
 	assert.ok(tam.tools.includes("revit_set_schedule_formatting"));
 	assert.ok(!tam.tools.includes("revit_dimension_rooms"));
 });
+
+test("2.28.0 review: GetFields( is refused even on a stored Type; the Revit API's GetField(i) stays allowed; the room tool reports per room", async () => {
+	const { revitCodeBlock } = await import("../src/agent/tools/levels.ts");
+	assert.ok(revitCodeBlock({ code: 'Type t = typeof(string); var f = t.GetFields();\nreturn f.Length;' }), "plural GetFields on a variable: refused by the app (the add-in's CodeSandbox refuses System.Type.GetField too)");
+	assert.ok(revitCodeBlock({ code: "return typeof(string).GetField(\"Empty\");" }), "GetField on typeof: refused");
+	assert.equal(revitCodeBlock({ code: "var def = vs.Definition; var f = def.GetField(0); return f.GetName();" }), null, "ScheduleDefinition.GetField(i) stays allowed");
+	const code = EDIT_SNIPPETS.dimensionRooms;
+	assert.ok(!code.includes("existingPairs"), "no view-wide wall-pair memory: two rooms between the same walls both get their span");
+	assert.ok(code.includes('placedPairs.Contains(room.Id.Value + "|" + pairKey)'), "the pair memory is per room");
+	assert.ok(code.includes("diagonal-parallel: no valid face pair") && code.includes("diagonal-aligned: no vertical corner edge"), "a diagonal that got nothing is reported");
+	assert.ok(code.includes("nextSkip") && code.includes("skipped = skippedRooms"));
+});

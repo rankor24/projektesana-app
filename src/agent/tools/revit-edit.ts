@@ -790,13 +790,11 @@ var allRooms = (roomIds.Count > 0
   .Where(r => { if (roomIds.Count > 0 || !hasCrop) return true; var q = crop.Transform.Inverse.OfPoint(((LocationPoint)r.Location).Point); return q.X >= crop.Min.X && q.X <= crop.Max.X && q.Y >= crop.Min.Y && q.Y <= crop.Max.Y; })
   .OrderBy(r => r.Id.Value).ToList();
 var rooms = allRooms.Skip(skip).Take(limit).ToList();
-var existingPairs = new HashSet<string>();
+// a wall pair is "done" per room (two rooms between the same long walls each get their span); dimensions already in the view are
+// judged by place, direction and value (hasSimilarDim), so an outer chain over the same walls does not hide a room (2.28.0 review)
+var placedPairs = new HashSet<string>();
 var existingDims = new List<Tuple<XYZ, XYZ, double>>();
 foreach (var d in new FilteredElementCollector(document, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>().Where(d => d.OwnerViewId == view.Id)) {
-  for (int i = 0; i < d.References.Size; i++) for (int j = i + 1; j < d.References.Size; j++) {
-    long a = d.References.get_Item(i).ElementId.Value, b = d.References.get_Item(j).ElementId.Value;
-    if (a != b) existingPairs.Add(System.Math.Min(a, b) + ":" + System.Math.Max(a, b));
-  }
   var dl = d.Curve as Line;
   if (dl != null && d.Value.HasValue && d.Origin != null) existingDims.Add(Tuple.Create(d.Origin, dl.Direction, d.Value.Value));
 }
@@ -855,7 +853,7 @@ Func<XYZ, XYZ, double, bool> hasSimilarDim = (pt, dir, val) => {
   return false;
 };
 var bOpt = new SpatialElementBoundaryOptions { SpatialElementBoundaryLocation = SpatialElementBoundaryLocation.Finish };
-var created = new List<object>(); var unresolved = new List<object>(); int skippedExisting = 0;
+var created = new List<object>(); var unresolved = new List<object>(); var skippedRooms = new List<object>(); int skippedExisting = 0;
 foreach (var room in rooms) {
   var p = ((LocationPoint)room.Location).Point;
   var segs = new List<Tuple<Line, Wall>>();
@@ -901,17 +899,17 @@ foreach (var room in rooms) {
   Func<XYZ, List<Wall>> wallsNear = (pt) => segs.Where(sg => sg.Item1.GetEndPoint(0).DistanceTo(pt) < 0.15 || sg.Item1.GetEndPoint(1).DistanceTo(pt) < 0.15).Select(sg => sg.Item2).Distinct().ToList();
   Func<Reference, Reference, XYZ, XYZ, string, string, bool> tryPlace = (r1, r2, linePt, dir, kind, pairKey) => {
     if (r1 == null || r2 == null) return false;
-    if (pairKey != null && existingPairs.Contains(pairKey)) { skippedExisting++; return true; }
+    if (pairKey != null && placedPairs.Contains(room.Id.Value + "|" + pairKey)) { skippedExisting++; return true; }
     var refs = new ReferenceArray(); refs.Append(r1); refs.Append(r2);
     var st = new SubTransaction(document); st.Start();
     try {
       var dim = document.Create.NewDimension(view, Line.CreateUnbound(new XYZ(linePt.X, linePt.Y, p.Z + 0.02), dir), refs, dimType);
       document.Regenerate();
       bool ok = dim != null && dim.OwnerViewId == view.Id && dim.Value.HasValue && dim.Value.Value > 0.05 && dim.get_BoundingBox(view) != null && !dim.IsHidden(view);
-      if (ok && hasSimilarDim(linePt, dir, dim.Value.Value)) { st.RollBack(); skippedExisting++; return true; }
+      if (ok && hasSimilarDim(linePt, dir, dim.Value.Value)) { st.RollBack(); skippedExisting++; skippedRooms.Add(new { roomId = room.Id.Value.ToString(), number = room.Number, kind = kind, reason = "a dimension with this value already sits here" }); return true; }
       if (ok) {
         st.Commit();
-        if (pairKey != null) existingPairs.Add(pairKey);
+        if (pairKey != null) placedPairs.Add(room.Id.Value + "|" + pairKey);
         existingDims.Add(Tuple.Create(linePt, dir, dim.Value.Value));
         created.Add(new { id = dim.Id.Value.ToString(), roomId = room.Id.Value.ToString(), number = room.Number, kind = kind, value = dim.ValueString });
         return true;
@@ -1009,18 +1007,20 @@ foreach (var room in rooms) {
         string pair = System.Math.Min(ds.Item2.Id.Value, opp.Item2.Item2.Id.Value) + ":" + System.Math.Max(ds.Item2.Id.Value, opp.Item2.Item2.Id.Value);
         var midDiag = segMid + dNorm * (opp.Item1 * 0.5);
         if (!room.IsPointInRoom(new XYZ(midDiag.X, midDiag.Y, p.Z + 0.01))) midDiag = p;
-        tryPlace(roomSideFace(ds.Item2, midDiag, dNorm), roomSideFace(opp.Item2.Item2, midDiag, dNorm), midDiag, dNorm, "diagonal-parallel", pair);
+        if (!tryPlace(roomSideFace(ds.Item2, midDiag, dNorm), roomSideFace(opp.Item2.Item2, midDiag, dNorm), midDiag, dNorm, "diagonal-parallel", pair))
+          unresolved.Add(new { roomId = room.Id.Value.ToString(), number = room.Number, wallId = ds.Item2.Id.Value.ToString(), reason = "diagonal-parallel: no valid face pair to the opposite diagonal wall" });
       }
       // 2b: aligned clear interior length along the diagonal wall between its two vertical finish corners
       var c0 = ds.Item1.GetEndPoint(0); var c1 = ds.Item1.GetEndPoint(1);
       var e0 = cornerEdge(wallsNear(c0), c0); var e1 = cornerEdge(wallsNear(c1), c1);
       var linePt = segMid + dNorm * System.Math.Min(edgeOffFt, 1.0);
       if (!room.IsPointInRoom(new XYZ(linePt.X, linePt.Y, p.Z + 0.01))) linePt = segMid + dNorm * 0.4;
-      tryPlace(e0, e1, linePt, dDir, "diagonal-aligned", null);
+      if (!tryPlace(e0, e1, linePt, dDir, "diagonal-aligned", null))
+        unresolved.Add(new { roomId = room.Id.Value.ToString(), number = room.Number, wallId = ds.Item2.Id.Value.ToString(), reason = e0 == null || e1 == null ? "diagonal-aligned: no vertical corner edge at a wall end" : "diagonal-aligned: dimension along the diagonal wall failed" });
     }
   }
 }
-return new { view = view.Name, viewId = view.Id.Value.ToString(), totalRooms = allRooms.Count, processed = rooms.Count, skip = skip, createdCount = created.Count, skippedExisting = skippedExisting, unresolvedCount = unresolved.Count, created = created, unresolved = unresolved };`,
+return new { view = view.Name, viewId = view.Id.Value.ToString(), totalRooms = allRooms.Count, processed = rooms.Count, skip = skip, createdCount = created.Count, skippedExisting = skippedExisting, unresolvedCount = unresolved.Count, nextSkip = skip + rooms.Count < allRooms.Count ? skip + rooms.Count : -1, created = created, unresolved = unresolved, skipped = skippedRooms };`,
 } as const;
 
 const s = (v: number | undefined) => (v === undefined ? "" : String(v));
