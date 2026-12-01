@@ -13,6 +13,11 @@ Tests run on invented fixtures under `test/fixtures/` (made-up names, numbers, a
 running app on the user's PC, from the office folders, which are read-only to the app. Nothing from a real project — file, name,
 address, cadastral number, screenshot, log — is ever committed, including in commit messages.
 
+One exception (the user's ruling of 2026-12-01, with the repository made private the same day): `skills/` is the office's own
+know-how — the agents' skills, also used by Claude Code from `~/.claude/skills` — and may cite the real projects it was learned
+from (project codes, addresses, office paths) as its evidence. It ships inside the installer, which goes only to office PCs.
+Still never in `skills/`: credentials, personal data, client documents or model files. Tests and fixtures keep the rule above.
+
 ## Commands
 
 ```
