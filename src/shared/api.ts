@@ -801,7 +801,7 @@ export interface ApiSpec {
 	/** Aģenta rinda: the bot's tasks on this PC and their state */
 	"asana.queue": () => AsanaQueueRow[];
 	/** Mani uzdevumi: the person's own open Asana tasks (shown only, never run) */
-	"asana.personalTasks": () => AsanaPersonalTask[];
+	"asana.personalTasks": (refresh?: boolean) => AsanaPersonalTask[];
 	/** Uzdot aģentam: a task of Lane 1 is assigned to the bot in Asana and taken without the requester check */
 	"asana.assignToAgent": (taskGid: string) => AsanaQueueRow[];
 	/** Atļaut: a task from a requester the rule does not take may run */
@@ -811,7 +811,7 @@ export interface ApiSpec {
 	/** Sākt no jauna: a failed, ignored or newly matched task is queued again */
 	"asana.retry": (taskGid: string) => AsanaQueueRow[];
 	/** the Asana projects the bot sees, with the BD project each is matched to (Projektu sasaiste) */
-	"asana.projects": () => AsanaProjectRow[];
+	"asana.projects": (refresh?: boolean) => AsanaProjectRow[];
 	/** the agents' Markdown memory (Atmiņa → Aģentu atmiņa): every file with who keeps it and how much of it a run starts with */
 	"memoryMd.list": () => MemoryFileInfo[];
 	"memoryMd.read": (kind: MemoryKind, id: string) => MemoryFileText;

@@ -54,11 +54,11 @@ export function asanaHandlers(d: AsanaHandlerDeps): Pick<Handlers, K> {
 		},
 		"asana.setPaused": (paused) => w.setPaused(paused === true),
 		"asana.queue": () => w.queue(),
-		"asana.personalTasks": () => w.personalTasks(),
+		"asana.personalTasks": (refresh) => w.personalTasks(refresh === true),
 		"asana.assignToAgent": (gid) => w.assignToAgent(gid),
 		"asana.approve": (gid) => w.approve(gid),
 		"asana.ignore": (gid) => w.ignore(gid),
 		"asana.retry": (gid) => w.retry(gid),
-		"asana.projects": () => w.asanaProjects(),
+		"asana.projects": (refresh) => w.asanaProjects(refresh === true),
 	};
 }

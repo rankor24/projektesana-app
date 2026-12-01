@@ -379,7 +379,7 @@ export class ThreadRunner {
 				const s = this.d.settings();
 				// Auto mode = full power (agent/auto-full.ts): every agent is offered every tool, lanes too, with no level ceiling; read at the run's start (a switch counts from the next message)
 				// an Asana run carries its own Auto setting (SessionDeps.autoFor); every other thread follows the button
-				const full = this.d.autoFor?.(thread.id) ?? s.autoApprove === true;
+				const full = this.d.autoFor?.(thread.id, i.wave) ?? s.autoApprove === true;
 				const runDir = join(this.d.runsDir, runId);
 				mkdirSync(runDir, { recursive: true });
 				writeFileSync(join(runDir, "focus.json"), JSON.stringify(focus), "utf8");

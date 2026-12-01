@@ -103,13 +103,13 @@ export function fakeAsana(): FakeAsana {
 			if (method === "GET" && path === "/projects") return page(projects);
 			if (method === "GET" && path === "/tasks") {
 				const who = q.get("assignee") === "me" ? me : q.get("assignee");
-				return page([...fa.tasks.values()].filter((t) => t.assigneeGid === who && !t.completed).map(({ assigneeGid: _a, ...t }) => t));
+				return page([...fa.tasks.values()].filter((t) => t.assigneeGid === who && !t.completed).map(({ assigneeGid: a, ...t }) => ({ ...t, assignee: a ? { gid: a } : null })));
 			}
 			if (method === "GET" && (m = /^\/tasks\/(\d+)$/.exec(path))) {
 				const t = fa.tasks.get(m[1]);
 				if (!t) return json(404, { errors: [{ message: "task not found" }] });
 				const { assigneeGid: _a, ...rest } = t;
-				return json(200, { data: rest });
+				return json(200, { data: { ...rest, assignee: t.assigneeGid ? { gid: t.assigneeGid, name: users[t.assigneeGid]?.name } : null } });
 			}
 			if (method === "GET" && (m = /^\/tasks\/(\d+)\/subtasks$/.exec(path))) return page([]);
 			if (method === "GET" && (m = /^\/tasks\/(\d+)\/stories$/.exec(path))) {

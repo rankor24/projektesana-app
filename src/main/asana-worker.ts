@@ -44,7 +44,8 @@ import {
 } from "../asana/ledger.js";
 import type { AsanaBotTest, AsanaPersonalTask, AsanaQueueRow, AsanaSettings, AsanaState, AsanaStatus } from "../shared/asana-types.js";
 import type { AsanaProjectRow, ChatEntry } from "../shared/api.js";
-import type { QueueView, Thread } from "../shared/thread-types.js";
+import type { QueueView, RunMeta, Thread } from "../shared/thread-types.js";
+import type { RunEvent } from "../shared/types.js";
 
 /** The encrypted keys the worker uses (AppSettings.apiKey names). */
 export const ASANA_KEYS = { bot: "asana-bot", human: "asana-human", humanRefresh: "asana-human-refresh", oauthSecret: "asana-oauth-secret" } as const;
@@ -104,6 +105,12 @@ export class AsanaWorkerService {
 	private autoThreads = new Map<string, boolean>();
 	/** threadId → task gid of the run going in it */
 	private threadTask = new Map<string, string>();
+	/** the gids of tasks whose run is going or paused (their waves keep the task's Auto setting) */
+	private activeGids = new Set<string>();
+	/** wave → task gid: the work an Asana run hands to other agents (mail, delegation) runs in the same wave and keeps the run's Auto setting */
+	private waveTask = new Map<string, string>();
+	/** Lane 1 and the project list are read from Asana at most every 5 minutes (every data.changed of the app reloads the open page) */
+	private cache = new Map<string, { at: number; v: unknown }>();
 
 	constructor(private d: AsanaWorkerDeps) {
 		this.refreshMaps(readLedger(this.file));
@@ -138,20 +145,43 @@ export class AsanaWorkerService {
 		const auto = this.d.settings().autonomy === "auto";
 		this.autoThreads.clear();
 		this.threadTask.clear();
+		this.activeGids.clear();
 		for (const e of Object.values(l.tasks)) {
 			if (!e.threadId) continue;
 			if (["running", "waiting_app_confirm", "waiting_human", "queued"].includes(e.state)) {
 				this.autoThreads.set(e.threadId, auto);
 				this.threadTask.set(e.threadId, e.taskGid);
+				this.activeGids.add(e.taskGid);
 			}
 		}
+		for (const [wave, gid] of [...this.waveTask]) if (!this.activeGids.has(gid)) this.waveTask.delete(wave);
 	}
 
 	// ---- the session's questions -------------------------------------------------------------------------------------------------------------
 
 	/** The Auto setting of a run in this thread: the Asana worker's own while the thread works on an Asana task; undefined = the app's. */
-	autoFor(threadId: string): boolean | undefined {
-		return this.autoThreads.get(threadId);
+	autoFor(threadId: string, wave?: string): boolean | undefined {
+		const own = this.autoThreads.get(threadId);
+		if (own !== undefined) return own;
+		const gid = wave ? this.waveTask.get(wave) : undefined;
+		return gid && this.activeGids.has(gid) ? this.d.settings().autonomy === "auto" : undefined;
+	}
+
+	/** Every run event (main's session emit): the wave of an Asana run is learned from its first event, and the app's refusal of a Revit change
+	 *  (the active document is not this project's working copy, or several Revit sessions) is said in the Asana task once per run. The app never
+	 *  opens or switches a model for the worker: the agent is told to ask the requester and stop (taskPrompt). */
+	runEvent(e: RunEvent, meta: RunMeta): void {
+		const own = this.threadTask.get(meta.threadId);
+		if (own && meta.wave && !this.waveTask.has(meta.wave)) this.waveTask.set(meta.wave, own);
+		const gid = own ?? (meta.wave ? this.waveTask.get(meta.wave) : undefined);
+		if (!gid || e.type !== "text" || !e.text.includes("Revit izmaiņa nav izpildīta")) return;
+		const entry = readLedger(this.file).tasks[gid];
+		if (!entry || entry.revitNoticed || !this.d.secret(ASANA_KEYS.bot)) return;
+		this.update((l) => {
+			l.tasks[gid].revitNoticed = true;
+			l.tasks[gid].note = "Revit: aktīvais dokuments nav projekta darba kopija";
+		});
+		void this.post(this.botClient(), gid, NOTICES.revit);
 	}
 
 	/** The Asana task this thread works on now, or null. */
@@ -166,19 +196,28 @@ export class AsanaWorkerService {
 		const own = this.taskOfThread(threadId);
 		const a = (args ?? {}) as { taskGid?: unknown; path?: unknown };
 		if (!own || (a.taskGid !== undefined && String(a.taskGid) !== own)) return false;
-		return name === "asana_post_comment" || (typeof a.path === "string" && this.insideData(a.path));
+		return name === "asana_post_comment" || (typeof a.path === "string" && this.insideData(a.path, this.projectOfTask(own)));
 	}
 
-	private insideData(p: string): boolean {
+	/** A file the agent may send to Asana: only what the agents made for this task's project (agent-work\<project>) and the project's own data
+	 *  folder (the delivery draft, exports, the working families). Never the rest of the app folder: keys, sign-ins, settings, the ledger, runs. */
+	private insideData(p: string, projectId: string | null): boolean {
 		if (!isAbsolute(p)) return false;
+		const roots = [join(this.d.appDir, "agent-work", projectId ?? "general"), ...(projectId ? [join(this.d.appDir, "projects", projectId)] : [])];
 		try {
 			const real = realpathSync(resolve(p));
-			const root = realpathSync(this.d.appDir);
-			const rel = relative(root, real);
-			return !!rel && !rel.startsWith("..") && !isAbsolute(rel);
+			return roots.some((r) => {
+				if (!existsSync(r)) return false;
+				const rel = relative(realpathSync(r), real);
+				return !!rel && !rel.startsWith("..") && !isAbsolute(rel);
+			});
 		} catch {
 			return false;
 		}
+	}
+
+	private projectOfTask(gid: string | null): string | null {
+		return gid ? (readLedger(this.file).tasks[gid]?.projectId ?? null) : null;
 	}
 
 	// ---- status and settings -----------------------------------------------------------------------------------------------------------
@@ -195,6 +234,8 @@ export class AsanaWorkerService {
 		if (!this.d.secret(ASANA_KEYS.bot)) return "Bota atslēga nav ievadīta.";
 		if (!s.botUserGid) return "Bota atslēga nav pārbaudīta (Pārbaudīt).";
 		if (!s.workspaceGid) return "Nav izvēlēta Asana darbvieta.";
+		// the person must be known before the bot works: only then can the bot ≠ person rule be checked (a person's own key pasted as the bot is caught here)
+		if (!s.humanUserGid) return "Tavs Asana lietotājs nav zināms (Mana Asana → Atrast vai Pieslēgt).";
 		return null;
 	}
 
@@ -358,21 +399,31 @@ export class AsanaWorkerService {
 	}
 
 	/** The Asana projects the bot sees, with the BD project each is matched to (Projektu sasaiste). */
-	async asanaProjects(): Promise<AsanaProjectRow[]> {
+	private async cached<T>(key: string, refresh: boolean, load: () => Promise<T>): Promise<T> {
+		const c = this.cache.get(key);
+		if (!refresh && c && this.now() - c.at < 5 * 60_000) return c.v as T;
+		const v = await load();
+		this.cache.set(key, { at: this.now(), v });
+		return v;
+	}
+
+	async asanaProjects(refresh = false): Promise<AsanaProjectRow[]> {
 		const s = this.d.settings();
 		if (!s.workspaceGid || !this.d.secret(ASANA_KEYS.bot)) return [];
-		const list = await this.botClient().projects(s.workspaceGid);
+		const list = await this.cached(`projects:${s.workspaceGid}`, refresh, () => this.botClient().projects(s.workspaceGid));
 		const known = this.d.projectIds();
 		return list.map((p) => ({ gid: p.gid, name: p.name ?? p.gid, projectId: matchProject([{ gid: p.gid, name: p.name ?? "" }], known, s.projectMap).projectId, mapped: !!s.projectMap[p.gid] }));
 	}
 
 	/** Lane 1: the person's own open tasks. Shown only; nothing here runs unless they click Uzdot aģentam. */
-	async personalTasks(): Promise<AsanaPersonalTask[]> {
+	async personalTasks(refresh = false): Promise<AsanaPersonalTask[]> {
 		const s = this.d.settings();
-		const token = await this.humanToken();
-		if (!token) return [];
+		if (!this.d.secret(ASANA_KEYS.human)) return [];
 		if (!s.workspaceGid) throw new Error("Nav izvēlēta Asana darbvieta.");
-		const tasks = await this.client(token).myTasks(s.workspaceGid);
+		const tasks = await this.cached(`mine:${s.workspaceGid}`, refresh, async () => {
+			const token = await this.humanToken();
+			return token ? this.client(token).myTasks(s.workspaceGid) : [];
+		});
 		const known = this.d.projectIds();
 		return tasks.map((t) => {
 			const m = matchProject((t.projects ?? []).map((p) => ({ gid: p.gid, name: p.name ?? "" })), known, s.projectMap);
@@ -387,6 +438,7 @@ export class AsanaWorkerService {
 		const token = await this.humanToken();
 		if (!token) throw new Error("Pieslēdz savu Asana (Mani uzdevumi), lai uzdotu uzdevumu aģentam.");
 		await this.client(token).update(taskGid, { assignee: s.botUserGid });
+		this.cache.clear();
 		this.update((l) => {
 			const e = l.tasks[taskGid];
 			if (e) e.approved = true;
@@ -427,9 +479,10 @@ export class AsanaWorkerService {
 			if (!e) throw new Error("Uzdevums nav rindā.");
 			if (!["failed", "ignored", "skipped_unmatched", "done"].includes(e.state)) throw new Error("Šo uzdevumu nevar sākt no jauna tagad.");
 			if (!e.projectId) throw new Error("Projekts nav piesaistīts: piesaisti to Projektu sasaistē.");
-			e.approved = true;
+			// "start again" is not "allow": a stranger's task still needs Atļaut
+			const ok = !!e.approved || requesterAllowed(e.requesterGid, l.users[e.requesterGid]?.email, this.ruleOf(this.d.settings()));
 			e.handedBack = false;
-			move(e, "queued", "sākts no jauna ar roku", this.now());
+			move(e, ok ? "queued" : "needs_approval", ok ? "sākts no jauna ar roku" : "uzdevējs nav atļauto sarakstā: atļauj vai ignorē", this.now());
 		});
 		this.d.changed();
 		void this.pump();
@@ -509,8 +562,23 @@ export class AsanaWorkerService {
 		}
 		this.lastPollAt = ev.at;
 		const c = this.botClient();
-		const tasks = await c.myTasks(s.workspaceGid);
+		let tasks: AsanaTask[];
+		try {
+			tasks = await c.myTasks(s.workspaceGid);
+		} catch (e) {
+			// no network just after start-up or wake: the next look comes in 5 minutes, not in an hour
+			if (s.pollMinutes > 0) this.lastPollAt = this.now() - Math.max(0, s.pollMinutes * 60_000 - 5 * 60_000);
+			throw e;
+		}
 		const assigned = new Set(tasks.map((t) => t.gid));
+		// a task that is no longer the bot's (completed, given to a person, deleted) is neither started nor waited on; given back to the bot later, it is new again
+		this.update((l) => {
+			for (const e of Object.values(l.tasks))
+				if (["queued", "needs_approval", "waiting_human"].includes(e.state) && !assigned.has(e.taskGid)) {
+					move(e, "ignored", "vairs nav uzdots botam Asana", this.now());
+					e.left = true;
+				}
+		});
 		for (const t of tasks) {
 			try {
 				await this.intake(c, t, s);
@@ -557,7 +625,9 @@ export class AsanaWorkerService {
 		const e = l.tasks[t.gid];
 		const now = this.now();
 		const iso = new Date(now).toISOString();
-		if (e && !["skipped_unmatched", "done", "failed"].includes(e.state)) {
+		// a task that left the bot and came back is taken like one handed back and given again
+		if (e?.state === "ignored" && e.left) e.handedBack = true;
+		if (e && !["skipped_unmatched", "done", "failed"].includes(e.state) && !(e.state === "ignored" && e.left)) {
 			if (e.name !== t.name || e.due !== (t.due_on ?? null)) this.update((x) => void Object.assign(x.tasks[t.gid], { name: t.name, due: t.due_on ?? null }));
 			return;
 		}
@@ -576,6 +646,7 @@ export class AsanaWorkerService {
 			if (cur) {
 				Object.assign(cur, { name: t.name, url: t.permalink_url ?? cur.url, due: t.due_on ?? null, projectId: m.projectId, asanaProjectGid: m.asanaProjectGid, asanaProject: m.asanaProject, approved: approved || undefined });
 				cur.handedBack = false;
+				delete cur.left;
 				move(cur, state, note, now);
 			} else {
 				x.tasks[t.gid] = { taskGid: t.gid, name: t.name, url: t.permalink_url ?? `https://app.asana.com/0/0/${t.gid}`, state, projectId: m.projectId, asanaProjectGid: m.asanaProjectGid, asanaProject: m.asanaProject, agent: routeAgent(t, this.d.agentIds()), requesterGid, requesterName: who.name, due: t.due_on ?? null, createdAt: t.created_at ?? iso, updatedAt: iso, seen: [], own: [], note, runs: 0, ...(approved ? { approved: true } : {}) };
@@ -653,6 +724,16 @@ export class AsanaWorkerService {
 			const queued = new Set(q.queued.map((x) => x.threadId));
 			const now = this.now();
 			for (const e of Object.values(readLedger(this.file).tasks)) {
+				// a claim that never got its thread (the app was killed between the two): back to the queue after 2 minutes, else nothing would ever start again
+				if (!e.threadId && ACTIVE.has(e.state) && now - Date.parse(e.startedAt ?? e.updatedAt) > 120_000) {
+					this.update((l) => {
+						const x = l.tasks[e.taskGid];
+						x.state = "queued";
+						x.note = "atsākts: iepriekšējais sākums netika pabeigts";
+						x.updatedAt = new Date(now).toISOString();
+					});
+					continue;
+				}
 				if (!e.threadId || !ACTIVE.has(e.state)) continue;
 				if (e.retryAt && Date.parse(e.retryAt) > now) continue;
 				const r = live.get(e.threadId);
@@ -709,14 +790,33 @@ export class AsanaWorkerService {
 				threadId = this.d.session.openThread(e.projectId, e.agent, `Asana · ${e.name}`.slice(0, 80)).id;
 				this.update((l) => void (l.tasks[gid].threadId = threadId));
 			}
-			// 3. the message
+			// 3. the task must still be the bot's and open: someone may have taken it back since the last look
+			const task = await c.task(gid);
+			if (task.completed || (task.assignee?.gid && task.assignee.gid !== s.botUserGid)) {
+				this.update((l) => {
+					const x = l.tasks[gid];
+					x.state = "ignored";
+					x.left = true;
+					x.note = "vairs nav uzdots botam Asana";
+					x.runs = Math.max(0, x.runs - 1);
+					const day = dayKey(now);
+					l.runsByDay[day] = Math.max(0, (l.runsByDay[day] ?? 1) - 1);
+				});
+				return;
+			}
+			// 4. the message
 			let text: string;
 			if (resume && open) {
 				text = replyPrompt(gid, e.replies ?? []);
 			} else {
-				const task = await c.task(gid);
 				const [subtasks, stories, files] = await Promise.all([task.num_subtasks ? c.subtasks(gid).catch(() => []) : Promise.resolve([]), c.comments(gid).catch(() => [] as AsanaStory[]), c.attachments(gid).catch(() => [])]);
-				const people = stories.filter((st) => st.created_by?.gid !== s.botUserGid && !e.own.includes(st.gid));
+				// only the comments of people the rule takes (or of the approved requester) reach the agent: anyone else's words are not task input
+				const people: AsanaStory[] = [];
+				for (const st of stories) {
+					const by = st.created_by?.gid ?? "";
+					if (by === s.botUserGid || e.own.includes(st.gid)) continue;
+					if ((e.approved && by === e.requesterGid) || requesterAllowed(by, (await this.userOf(c, by)).email, this.ruleOf(s))) people.push(st);
+				}
 				this.update((l) => {
 					const x = l.tasks[gid];
 					x.seen = rememberGids(x.seen, stories.map((st) => st.gid));
@@ -726,11 +826,16 @@ export class AsanaWorkerService {
 				if (!e.accepted && (await this.post(c, gid, acceptComment(e.agent, e.projectId)))) this.update((l) => void (l.tasks[gid].accepted = true));
 			}
 			this.refreshMaps(readLedger(this.file));
-			await this.d.session.sendToThread(threadId!, e.projectId, text, []);
+			const sent = await this.d.session.sendToThread(threadId!, e.projectId, text, []);
+			// the run's wave: work it hands to other agents keeps this run's Auto setting (runEvent learns it too, from the run's first event)
+			const q = this.d.session.queueView();
+			const wave = q.running.find((r) => r.runId === sent.runId || r.threadId === threadId)?.wave ?? q.queued.find((x) => x.threadId === threadId)?.wave;
+			if (wave) this.waveTask.set(wave, gid);
 			this.update((l) => {
 				const x = l.tasks[gid];
 				delete x.replies;
 				x.uploaded = [];
+				x.revitNoticed = false;
 			});
 			this.log(`started ${gid} in ${threadId}`);
 		} catch (err) {
@@ -761,13 +866,19 @@ export class AsanaWorkerService {
 		}
 		try {
 			const c = this.botClient();
-			const posted = await c.comment(gid, answer ? summaryComment(answer, e.uploaded ?? []) : NOTICES.failed("aģents neatbildēja (skaties sarunu lietotnē)"));
+			// after a question, the summary goes under it as a threaded reply (Asana falls back to a plain comment if it refuses the thread)
+			const posted = await c.comment(gid, answer ? summaryComment(answer, e.uploaded ?? []) : NOTICES.failed("aģents neatbildēja (skaties sarunu lietotnē)"), e.askCommentGid);
 			const complete = !!answer && s.autoComplete && isCheckTask(e.name) && statusOf(answer) === "izpildīts";
 			const back = e.requesterGid && e.requesterGid !== s.botUserGid ? e.requesterGid : s.humanUserGid;
 			let handedBack = false;
 			try {
-				await c.update(gid, complete ? { completed: true } : back ? { assignee: back } : {});
-				handedBack = complete || !!back;
+				// someone took the task back while the agent worked: the summary is there, the task is not taken from them
+				const cur = await c.task(gid).catch(() => null);
+				const stillBots = !cur || (!cur.completed && (!cur.assignee?.gid || cur.assignee.gid === s.botUserGid));
+				if (stillBots) {
+					await c.update(gid, complete ? { completed: true } : back ? { assignee: back } : {});
+					handedBack = complete || !!back;
+				} else handedBack = true;
 			} catch (err) {
 				this.log(`hand back ${gid}: ${(err as Error).message}`);
 			}
@@ -779,7 +890,7 @@ export class AsanaWorkerService {
 				x.finishedAt = new Date(this.now()).toISOString();
 				delete x.retryAt;
 				const st = answer ? statusOf(answer) : null;
-				move(x, answer ? "done" : "failed", answer ? `${st ?? "pabeigts"}${complete ? ", atzīmēts kā pabeigts" : handedBack ? ", atdots uzdevējam" : ""}` : "aģents neatbildēja", this.now());
+				move(x, answer ? "done" : "failed", answer ? `${st ?? "bez §7.2 atskaites — pārskati"}${complete ? ", atzīmēts kā pabeigts" : handedBack ? ", atdots uzdevējam" : ""}` : "aģents neatbildēja", this.now());
 			});
 		} catch (err) {
 			const msg = err instanceof AsanaError ? err.message : (err as Error).message;
@@ -820,7 +931,7 @@ export class AsanaWorkerService {
 			case "attach": {
 				if (!target) throw new Error("taskGid: kuram uzdevumam?");
 				const path = String(args.path ?? "");
-				if (!this.insideData(path)) throw new Error("Asana pievieno tikai failus no lietotnes datu mapes (projekta darba mape, Nodevumi melnraksts, eksporti): biroja mapju faili netiek sūtīti ārā.");
+				if (!this.insideData(path, this.projectOfTask(target))) throw new Error("Asana pievieno tikai šī projekta aģentu darba failus (agent-work\\<projekts>) un projekta datu mapes failus (Nodevumi melnraksts, eksporti): biroja mapju faili, atslēgas, pieteikšanās un iestatījumi netiek sūtīti ārā.");
 				if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`Faila nav: ${path}`);
 				const max = this.d.settings().uploadMaxMb * 1_000_000;
 				const r = await this.botClient().attach(target, path, max);

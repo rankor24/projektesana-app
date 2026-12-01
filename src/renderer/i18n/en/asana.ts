@@ -126,4 +126,11 @@ export const asana: Record<string, string> = {
 	"uzdevējs atbildēja Asana": "the requester replied in Asana",
 	"turpina ar uzdevēja atbildi": "continuing with the requester's reply",
 	"aģents neatbildēja": "the agent gave no answer",
+	"Tavs Asana lietotājs nav zināms (Mana Asana → Atrast vai Pieslēgt).": "Your Asana user is not known (My Asana → Find or Connect).",
+	"vairs nav uzdots botam Asana": "no longer assigned to the bot in Asana",
+	"atsākts: iepriekšējais sākums netika pabeigts": "restarted: the previous start did not finish",
+	"Revit: aktīvais dokuments nav projekta darba kopija": "Revit: the active document is not the project's working copy",
+	"Atsvaidzināt": "Refresh",
+	"Asana tiek lasīta ne biežāk kā ik 5 minūtes; šī poga nolasa tagad": "Asana is read at most every 5 minutes; this button reads it now",
+	"Darbvieta nav izvēlēta: spied Pārbaudīt, lai izvēlētos.": "No workspace chosen: press Check to choose one.",
 };

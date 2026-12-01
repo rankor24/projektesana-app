@@ -78,6 +78,11 @@ export function AsanaQueue() {
 				<span className="dim small">{s?.humanName ?? ""}</span>
 				<span className="grow" />
 				<span className="dim small">{tr("tikai apskatei — nekas netiek izpildīts pats")}</span>
+				{st.data?.humanToken && (
+					<button className="small ghost" disabled={busy} title={tr("Asana tiek lasīta ne biežāk kā ik 5 minūtes; šī poga nolasa tagad")} onClick={() => act(() => call("asana.personalTasks", true))}>
+						{tr("Atsvaidzināt")}
+					</button>
+				)}
 			</div>
 			{!st.data?.humanToken ? (
 				<div className="dim small">{tr("Tava paša Asana nav pieslēgta (Iestatījumi → Lietotne → Asana → Mana Asana).")}</div>

@@ -235,7 +235,7 @@ test("an approval card of an Asana run is said in Asana once; the run's own Auto
 	assert.equal(h.w.freeCall("chat", "asana_post_comment", { text: "x" }), false);
 	assert.equal(h.w.freeCall(own, "asana_attach_file", { path: "C:\\Windows\\win.ini" }), false);
 	assert.equal(h.w.freeCall(own, "write_file", {}), false);
-	await assert.rejects(h.w.tool(own, "attach", { path: join(tmp("outside-"), "x.pdf") }), /tikai failus no lietotnes datu mapes/);
+	await assert.rejects(h.w.tool(own, "attach", { path: join(tmp("outside-"), "x.pdf") }), /netiek sūtīti ārā/);
 	h.confirming.add(own);
 	await h.w.pump();
 	await h.w.pump();

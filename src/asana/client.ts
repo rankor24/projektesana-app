@@ -177,7 +177,7 @@ export class AsanaClient {
 
 	/** Comments of a task, oldest first; `after` = only those created after that time (per second: the caller de-duplicates by gid). */
 	comments(gid: string, after?: string): Promise<AsanaStory[]> {
-		return this.all(`/tasks/${gid}/stories`, { resource_subtype: "comment_added", created_after: after, opt_fields: STORY_FIELDS }, 500);
+		return this.all(`/tasks/${gid}/stories`, { resource_subtype: "comment_added", created_after: after, opt_fields: STORY_FIELDS }, 2000);
 	}
 
 	/** Posts a comment; `parentComment` threads it under a comment (its comment_gid). A parent Asana refuses is dropped and the comment posted plain. */

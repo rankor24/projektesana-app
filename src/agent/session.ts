@@ -100,7 +100,7 @@ export interface SessionDeps {
 	/** a run starts for a message the user wrote while the chat's agent was answering: the activity log titles it with the text; the returned function takes the title back when the start fails */
 	titleRun?: (projectId: string | null, text: string, runId: string) => () => void;
 	/** A thread's own Auto setting (the Asana worker's runs, main/asana-worker.ts): true / false wins over Settings.autoApprove for that thread's runs; undefined = the app's. */
-	autoFor?: (threadId: string) => boolean | undefined;
+	autoFor?: (threadId: string, wave?: string) => boolean | undefined;
 	/** A confirm call that needs no click in this thread (the Asana worker: a comment or a file to the thread's own task). The hard refusals come first. */
 	freeCall?: (threadId: string, tool: string, args: unknown) => boolean;
 }

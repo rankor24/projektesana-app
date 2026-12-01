@@ -159,6 +159,7 @@ function BotBlock({ d, busy, run, save, setInfo }: { d: AsanaStatus; busy: boole
 					</select>
 				</Field>
 			)}
+			{d.botToken && !s.workspaceGid && !test && <div className="err small">{tr("Darbvieta nav izvēlēta: spied Pārbaudīt, lai izvēlētos.")}</div>}
 			<details>
 				<summary className="dim small">{tr("Kā izveidot bota kontu (vienreiz, ~3 min)")}</summary>
 				<ol className="small">

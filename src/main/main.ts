@@ -311,6 +311,12 @@ const session = new AgentSession({
 		agentLog.event(runId, event, meta);
 		const slim = forWindow(event);
 		activity.event(runId, slim, meta);
+		// the Asana worker learns an Asana run's wave and says a refused Revit change in the task (never throws into a run)
+		try {
+			asanaWorker?.runEvent(event, meta);
+		} catch (e) {
+			log(`asana: run event: ${(e as Error).message}`);
+		}
 		emit("agent.event", { runId, event: slim, ...meta });
 	},
 	onHolds: () => emit("data.changed", { projectId: null, what: ["agent"] }),
