@@ -813,6 +813,16 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .tg-slim[data-tier="m"] .tg-buttons { flex: none; flex-direction: row; align-self: center; justify-content: flex-end; gap: 2px; }
 .tg-slim[data-tier="m"] .tg-buttons button { width: 28px; height: 24px; }
 
+/* comment tools sticker / ear attached to any in-app window or workspace edge (2.25.0) */
+.fw-ear { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }
+.fw-ear-v { width: 52px; }
+.fw-ear-h { width: max-content; max-width: calc(100vw - 16px); }
+.fw-ear-left { border-radius: 10px 3px 3px 10px; border-right: 2px solid #8e6bbf; }
+.fw-ear-right { border-radius: 3px 10px 10px 3px; border-left: 2px solid #8e6bbf; }
+.fw-ear-top { border-radius: 10px 10px 3px 3px; border-bottom: 2px solid #8e6bbf; }
+.fw-ear-bottom { border-radius: 3px 3px 10px 10px; border-top: 2px solid #8e6bbf; }
+.ear-snap-line { position: fixed; z-index: 9999; pointer-events: none; background: #8e6bbf; border-radius: 3px; box-shadow: 0 0 12px rgba(142, 107, 191, 0.85); }
+
 /* B4: a split the user drags (full page beside a file, the viewer's two panes) */
 .split-handle { flex: none; position: relative; z-index: 5; background: var(--border); }
 .split-handle-row { width: 5px; cursor: col-resize; }

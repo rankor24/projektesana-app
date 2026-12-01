@@ -9,7 +9,7 @@
 // memoised, so the drop hint that follows the pointer (a separate layer) never re-renders the windows either.
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { clampGeo, drawMinWOf, minHOf, TOOLS, type FloatPlace, type Geo, type Group } from "../../shared/layout";
-import { windows } from "../windows";
+import { WINDOW_TITLE, windows } from "../windows";
 import { dragActive, followMouse, track } from "./drag";
 import { TabGroup } from "./TabGroup";
 
@@ -98,6 +98,7 @@ function FloatingWindowView({ group, focused, render }: { group: Group; focused:
 			},
 			onEnd(_x, _y, moved, target) {
 				if (!moved) return;
+				if (target?.kind === "ear") return windows.attachEar(id, target.host, target.side, target.offset);
 				if (target?.kind === "tabs") return windows.mergeGroup(id, target.targetId);
 				if (target?.kind === "side") return windows.dock(id, target.side, { whole: true });
 				settle(final);
@@ -148,6 +149,7 @@ function FloatingWindowView({ group, focused, render }: { group: Group; focused:
 		<div
 			ref={root}
 			className={`fw ${focused ? "fw-focused" : ""}`}
+			{...(!slimTools ? { "data-ear-host": id, "data-ear-tabs": group.tabs.join(","), "data-ear-label": WINDOW_TITLE[id] ?? id } : {})}
 			style={slimTools ? { left: shown.x, top: shown.y, width: shown.w, maxHeight: maxH(shown.y), zIndex: 200 + p.z } : { left: shown.x, top: shown.y, width: shown.w, height: shown.h, zIndex: 200 + p.z }}
 			onMouseDown={() => windows.focus(id)}
 			// Alt + drag anywhere on the window moves it (BIM Crew), not only by the title strip

@@ -51,7 +51,7 @@ const REVIT_PROCESS = /revit\.exe|RevitMCP|\.jrn\b|(?=[\s\S]*\brevit\b)(?=[\s\S]
  *  Revit MCP. Returns the refusal, or null. UI automation of any window is refused too: the agent has no use for it, and a script that does not name Revit can still click in it. */
 export function revitShellBlock(command: string): string | null {
 	if (!UI_AUTOMATION.test(command) && !REVIT_PROCESS.test(command)) return null;
-	return `run_command nedrīkst vadīt Revit (ne UI automatizācija, ne Revit procesa vadība, ne apiešana ap Revit MCP) — lietotājs to neatļauj nekad. Lieto: ${REVIT_INSTEAD}. Ja vajadzīgajai Revit darbībai rīka nav, lieto send_code_to_revit; komandrindu Revit vadīšanai nelieto nekad.`;
+	return `run_command nedrīkst vadīt Revit (ne UI automatizācija, ne Revit procesa vadība, ne apiešana ap Revit MCP) — lietotājs to neatļauj nekad. Lieto: ${REVIT_INSTEAD}. Ja vajadzīgajai Revit darbībai rīka nav, lieto send_code_to_revit; komandrindu Revit vadīšanai nelieto nekad. Revit uznirstošo logu (kļūda, jautājums, kas bloķē Revit) apskati un atbildi ar popup_look, popup_click, popup_key, popup_type un popup_press.`;
 }
 
 // What code sent to Revit may not do: switch, save as, close or create a document. The working-copy check is made before a batch runs, on the document that is active then; code that

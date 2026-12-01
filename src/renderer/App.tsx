@@ -47,7 +47,7 @@ import { PANEL_TITLE, WINDOW_TITLE, useWindows, windows, type PanelId } from "./
 import { pageById, viewerShownOn } from "../shared/pages";
 import { checkRelay, type RelayMsg } from "../shared/popout";
 import { bimcraft } from "./preview/IfcView";
-import { CHAT, THREADS, TOOLS } from "../shared/layout";
+import { CHAT, THREADS, TOOLS, WORKSPACE_HOST } from "../shared/layout";
 import { ThreadsWindow } from "./shell/ThreadList";
 import { getLang, setLang, tr } from "./i18n";
 
@@ -238,7 +238,7 @@ export function App() {
 					<div className="ws-mid">
 						<DockArea side="left" render={body} />
 						<EdgeArea render={body} />
-						<main className={`canvas ${fullPage ? "canvas-page" : ""}`}>
+						<main className={`canvas ${fullPage ? "canvas-page" : ""}`} data-ear-host={WORKSPACE_HOST} data-ear-inside="1" data-ear-label={tr("Darba laukums")}>
 							{fullPage && (
 								<div ref={pageSplit.ref} className="page-body" style={showViewer ? { flex: `0 0 ${pageSplit.pct}%` } : undefined}>
 									<Panel id={fullPage as PanelId} filter={canvasFilter} />

@@ -39,7 +39,8 @@ import { PLANNING_TOOL_DATA } from "./tools/planning.js";
 import { Gate, OWN_DATA_TOOLS, makeLevelOf, offered, rvtPathsOf, type ConfirmRequest } from "./tools/levels.js";
 import { freeWrite, officeBlock } from "./tools/project-write.js";
 import { choiceFile, pickSession, readChoice } from "../revit/target.js";
-import { DIALOG_NOTICES_TOOL, dialogNoticesTool, Notices, ownPathOf, startRevitDialogWatch } from "./dialog-watch.js";
+import { agentPopupTools, DIALOG_NOTICES_TOOL, dialogNoticesTool, Notices, ownPathOf, popupKit, startRevitDialogWatch, type PopupKit } from "./dialog-watch.js";
+import { POPUP_TOOLS } from "./dialog-agent.js";
 import { pinsText } from "./tools/pins.js";
 import { lockKeyOf, type LockOwnerMeta, type LockRegistry } from "./locks.js";
 import { DEFAULT_AGENTS, LEVEL_RANK, MAIN_TOOLS, MAIN_TOOL_LEVELS, RULES, capOf, fullOwnTools, laneTools, ownTools, runLanes, subagentTools, type Job, type LaneDeps } from "./subagents.js";
@@ -69,6 +70,29 @@ const S5_OPEN = (name: string) => Object.hasOwn(MAIL_TOOL_LEVELS, name) || name.
 /** What the agent is told when a Revit change is refused because the open document is not the project's working copy. It says it was the app, not the user, and what to do. */
 export const workCopyRefusal = (title: string): string =>
 	`Revit izmaiņa NAV izpildīta, un lietotājs partiju NENORAIDĪJA: lietotne Revit modeli maina tikai projekta darba kopijā (<nosaukums>_WORK.rvt lietotnes datu mapē), bet atvērtais dokuments «${title}» tāds nav. Izveido darba kopiju ar revit_save_copy (ja tas tev ir) vai lūdz lietotāju: Versijas → Revit → Darba kopija; tad atkārto izmaiņu. Biroja failā nerakstīs.`;
+
+/** Does an open_document call (its arguments as the tool event carries them, JSON) open only the project's working copy? Unreadable arguments: no. */
+export function opensWorkCopy(input: string | undefined, isWork: (path: string) => boolean): boolean {
+	try {
+		const paths = rvtPathsOf(JSON.parse(input ?? ""));
+		return paths.length > 0 && paths.every(isWork);
+	} catch {
+		return false;
+	}
+}
+
+/** Does an app_confirm call open the project's working copy with Windows (files.open of "<project>/work/<name>_WORK.rvt", rule 11)? The arguments as the tool event
+ *  carries them: { call: "files.open", args: [project, root, rel] }. Unreadable: no. */
+export function opensWorkCopyFile(input: string | undefined): boolean {
+	try {
+		const v = JSON.parse(input ?? "") as { call?: unknown; args?: unknown };
+		if (v.call !== "files.open" || !Array.isArray(v.args)) return false;
+		const rel = String(v.args[v.args.length - 1] ?? "");
+		return /(^|[\\/])work[\\/][^\\/]+_WORK\.rvt$/i.test(rel.trim());
+	} catch {
+		return false;
+	}
+}
 
 /** What the agent is told when a message mixes open_document with other Revit changes: it was the app, not the user, and what to do. */
 export const OPEN_ALONE = "Revit partija NAV izpildīta, un lietotājs to NENORAIDĪJA: open_document maina aktīvo dokumentu, tāpēc tas jāizsauc atsevišķi, bez citiem Revit rīkiem tajā pašā ziņā. Atver dokumentu atsevišķi, tad izsauc izmaiņas nākamajā ziņā (tās iet tikai uz darba kopiju).";
@@ -340,6 +364,9 @@ export class ThreadRunner {
 		const revitFlight = { open: new Set<string>(), last: 0, n: 0 };
 		// (the cast keeps TypeScript from reading it as always null: it is assigned inside the attempt's closure)
 		let stopDialogWatch = null as (() => void) | null;
+		let kit = undefined as PopupKit | null | undefined;
+		// true while an agent tool (open_document / Windows files.open on Rule 11) is opening the project's working copy (<name>_WORK.rvt)
+		let openingWork = false;
 		// the engine's way to put a message into the running conversation (null when it has none, or between attempts)
 		let steerNow: SteerHandle | null = null;
 		const notices = new Notices();
@@ -407,7 +434,7 @@ export class ThreadRunner {
 				}
 
 				// a specialist's own thread in Auto mode also has run_subagent and delegate (`extraTools` below)
-				const gate = new Gate(own ? (n) => (own.has(n) || n === DIALOG_NOTICES_TOOL || Object.hasOwn(MAIL_TOOL_LEVELS, n) || (full && MAIN_TOOLS.has(n)) ? levelOf(n) : "never") :(n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
+				const gate = new Gate(own ? (n) => (own.has(n) || n === DIALOG_NOTICES_TOOL || POPUP_TOOLS.includes(n) || Object.hasOwn(MAIL_TOOL_LEVELS, n) || (full && MAIN_TOOLS.has(n)) ? levelOf(n) : "never") : (n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
 					if (signal.aborted) return false;
 					const hasRevit = req.batch.some((b) => revitTools.has(b.tool) || b.tool.startsWith("revit_"));
 					// a batch that changes the Revit model runs only on this project's working copy (never the office file)
@@ -631,11 +658,16 @@ ${autoFullText(claudeEngine)}` : "");
 					const base = estimateContext(h).tokens;
 					const handle = (e: RunEvent): void => {
 						if (e.type === "tool") st.toolsRan = true;
+						// rule 11: Windows opens the working copy in Revit (app_confirm files.open): its missing-links popup is the same question as open_document's. Until the
+						// call returns. (Revit opened by Windows runs no agent command, so the add-in reports no agent work and that popup stays the user's: PopupOwners.)
+						if (e.type === "tool" && e.name === "app_confirm") openingWork = opensWorkCopyFile(e.input ?? e.detail);
+						else if (e.type === "tool_result" && e.name === "app_confirm") openingWork = false;
 						if ((e.type === "tool" || e.type === "tool_result") && (revitTools.has(e.name) || e.name.startsWith("revit_"))) {
 							revitFlight.last = Date.now();
 							const id = e.id ?? e.name;
 							if (e.type === "tool") revitFlight.open.add(id);
 							else revitFlight.open.delete(id);
+							if (/(^|_)open_document$/.test(e.name)) openingWork = e.type === "tool" && opensWorkCopy(e.input ?? e.detail, (p) => this.d.isWorkCopyPath?.(projectId, p) ?? false);
 						}
 						// the tools server writes the process file in its own process: a process tool's result is how the main process learns a gate may be waiting
 						if (e.type === "tool_result" && e.ok && PROCESS_TOOL.test(e.name)) {
@@ -736,17 +768,34 @@ ${autoFullText(claudeEngine)}` : "");
 					lastLaneDeps = laneDeps;
 					// a popup of Revit that stays open while a Revit call of this run waits: the add-in's own handler comes first, then the computer-use helper, then the user (agent/dialog-watch.ts)
 					// started with the screen helper switched off too: `act` then keeps it to telling the user and the agent, and nothing is clicked
+					const popupAct = () => this.d.settings().revitDialogsOnScreen !== false;
+					const revitActive = () => revitFlight.open.size > 0 || Date.now() - revitFlight.last < 90_000;
+					if (kit === undefined && mcp["revit"])
+						kit = popupKit({
+							appDir: this.d.ctx.appDir,
+							resourcesDir: dirname(this.d.ctx.skillsDir ?? ""),
+							run: runId,
+							own: ownPathOf(this.d.ctx.appDir, (p) => this.d.isWorkCopyPath?.(projectId, p) ?? false),
+							base: laneDeps.base,
+							emit: handle,
+							sessionPid: () => revitPid,
+							openingWorkCopy: () => openingWork,
+							// whose popup it is: only the add-in knows whether Revit's thread was doing the agent's work (a user's Type Properties also makes the call wait)
+							agentWorking: (pid) => this.d.revitAgentWorking?.(pid) ?? Promise.resolve(null),
+						});
 					if (!stopDialogWatch && mcp["revit"]) {
 						stopDialogWatch = startRevitDialogWatch({
 							appDir: this.d.ctx.appDir,
 							resourcesDir: dirname(this.d.ctx.skillsDir ?? ""),
 							run: runId,
 							own: ownPathOf(this.d.ctx.appDir, (p) => this.d.isWorkCopyPath?.(projectId, p) ?? false),
+							base: laneDeps.base,
+							kit,
 							laneDeps,
 							emit: handle,
 							signal,
-							act: () => this.d.settings().revitDialogsOnScreen !== false,
-							active: () => revitFlight.open.size > 0 || Date.now() - revitFlight.last < 90_000,
+							act: popupAct,
+							active: revitActive,
 							waiting: () => revitFlight.open.size > 0,
 							maxTurns: 14,
 							tell: (text) => (steerNow ? steerNow.push({ text }, () => undefined) : notices.push(text)),
@@ -755,55 +804,63 @@ ${autoFullText(claudeEngine)}` : "");
 					const lanes = spec && !full ? [] : subagentTools(laneDeps);
 					// send_message and close_topic, and for every agent report_answer; BPV and a department's lead also assign_task and escalate
 					const mail = md ? [...mailTools(md), ...taskTools(md, { chief: chiefOf(md) })] : [];
-					const extraTools = [...lanes, ...mail, ...(mcp["revit"] ? [dialogNoticesTool(notices)] : [])];
+					// the agent's own computer use on Revit's popups, for one still open after its call ended (the user's ruling of 2026-11-26; the rules say when, rule 10)
+					const popups = mcp["revit"] && kit ? agentPopupTools(kit, { act: popupAct }) : [];
+					const extraTools = [...lanes, ...mail, ...(mcp["revit"] ? [dialogNoticesTool(notices)] : []), ...popups];
 					const systemPrompt = h.length ? standing : withEarlier(seeded, seed.earlier);
 					// the agent log: what this attempt sends (the model, the system text, the prompt, the tools); everything that comes back arrives as events
 					this.d.agentLog?.start(runId, logMeta, { provider, model: modelId, engine: isAntigravity(provider) ? "antigravity" : claude ? "claude" : "pi", ...(effort ? { effort } : {}), system: systemPrompt, prompt, tools: [...Object.values(mcp).flatMap((m) => [...m.allow]), ...extraTools.map((t) => t.name)], history: h.length, ...(resume ? { resumed: true } : {}), ...(retried ? { backup: true } : {}), ...(turnImages.length ? { images: turnImages.length } : {}) });
-					await engine({
-						runtime: rt,
-						provider,
-						modelId,
-						effort,
-						prompt,
-						images: turnImages,
-						systemPrompt,
-						mcp,
-						signal,
-						maxTurns: s.maxTurns,
-						beforeToolCall,
-						...(full ? { builtins: true } : {}),
-						afterToolCall,
-						history: h,
-						...(claude
-							? {
-									resume,
-									// the session id comes with the run's first message: kept at once, so a stopped run still continues its session
-									onSession: (sessionId: string) => this.conversations.set(thread.id, { key, messages: [], lastAdded: null, sessionId, tokens: conv?.key === key ? conv.tokens : undefined, window: conv?.key === key ? conv.window : undefined }),
-								}
-							: { onMessages: (messages: AgentMessage[]) => this.conversations.set(thread.id, { key, messages, lastAdded: Math.max(0, estimateContext(messages).tokens - base) }) }),
-						onEvent: handle,
-						extraTools: extraTools.length ? extraTools : undefined,
-						// a message the user writes while this attempt goes is read after its current step: the engine reads it (pi's steer), the thread keeps it from that moment
-						// always taken: the popup watch uses the same handle to tell the agent what the app did in Revit (steerNow), the user's own messages go on as before
-						onSteer: (h: SteerHandle | null) => {
-							steerNow = h;
-							i.onSteer?.(
-											h && {
-												push: (m, taken) =>
-													h.push({ text: buildPrompt([], m.focus, [m.text.trim(), m.files.text].filter(Boolean).join("\n\n")), images: m.files.images.length ? m.files.images : undefined }, () => {
-														try {
-															this.remember(thread, "user", m.text, m.files.refs);
-														} catch {
-															// the history is a convenience for reopening the chat; the agent has the message
-														}
-														emit({ type: "steered", text: m.text, ...(m.files.refs.length ? { attachments: m.files.refs } : {}) });
-														taken();
-													}),
-												withdraw: () => h.withdraw(),
-											},
-										);
-						},
-					});
+					try {
+						await engine({
+							runtime: rt,
+							provider,
+							modelId,
+							effort,
+							prompt,
+							images: turnImages,
+							systemPrompt,
+							mcp,
+							signal,
+							maxTurns: s.maxTurns,
+							beforeToolCall,
+							...(full ? { builtins: true } : {}),
+							afterToolCall,
+							history: h,
+							...(claude
+								? {
+										resume,
+										// the session id comes with the run's first message: kept at once, so a stopped run still continues its session
+										onSession: (sessionId: string) => this.conversations.set(thread.id, { key, messages: [], lastAdded: null, sessionId, tokens: conv?.key === key ? conv.tokens : undefined, window: conv?.key === key ? conv.window : undefined }),
+									}
+								: { onMessages: (messages: AgentMessage[]) => this.conversations.set(thread.id, { key, messages, lastAdded: Math.max(0, estimateContext(messages).tokens - base) }) }),
+							onEvent: handle,
+							extraTools: extraTools.length ? extraTools : undefined,
+							// a message the user writes while this attempt goes is read after its current step: the engine reads it (pi's steer), the thread keeps it from that moment
+							// always taken: the popup watch uses the same handle to tell the agent what the app did in Revit (steerNow), the user's own messages go on as before
+							onSteer: (h: SteerHandle | null) => {
+								steerNow = h;
+								i.onSteer?.(
+												h && {
+													push: (m, taken) =>
+														h.push({ text: buildPrompt([], m.focus, [m.text.trim(), m.files.text].filter(Boolean).join("\n\n")), images: m.files.images.length ? m.files.images : undefined }, () => {
+															try {
+																this.remember(thread, "user", m.text, m.files.refs);
+															} catch {
+																// the history is a convenience for reopening the chat; the agent has the message
+															}
+															emit({ type: "steered", text: m.text, ...(m.files.refs.length ? { attachments: m.files.refs } : {}) });
+															taken();
+														}),
+													withdraw: () => h.withdraw(),
+												},
+											);
+							},
+						});
+					} finally {
+						// an attempt that died in the middle of a Revit tool sends no tool_result: without this the run would look "waiting for Revit" for good
+						revitFlight.open.clear();
+						openingWork = false;
+					}
 				};
 				await attempt(history, shape);
 				if (st.overflowed && !st.toolsRan && !st.retried && !signal.aborted) {

@@ -113,6 +113,24 @@ export const revitRead = {
 	levels: async (r: RevitCaller) => parseLevels(await r.call("analyze_model_statistics", { includeDetailedTypes: false })),
 };
 
+/** The add-in's `agentWorking` in a get_dialog_state answer (the server prints the add-in's JSON, possibly wrapped): true or false, or null when it is not there (an add-in
+ *  older than 2026-12-01, an error text). */
+export function agentWorkingOf(text: string): boolean | null {
+	const m = /"agentWorking"\s*:\s*(true|false)\b/.exec(text);
+	return m ? m[1] === "true" : null;
+}
+
+/** Is Revit's thread of session `pid` doing an agent command right now? Asked on a connection that serves nothing else (get_dialog_state is answered on the add-in's
+ *  socket thread, also while a popup blocks Revit). null = it cannot be said: the session could not be selected, the add-in has no such flag, or the call failed. */
+export async function revitAgentWorking(r: RevitCaller, pid: number): Promise<boolean | null> {
+	try {
+		if (!(await selectSession(r, { pid }))) return null;
+		return agentWorkingOf(await r.call("get_dialog_state", {}));
+	} catch {
+		return null;
+	}
+}
+
 /** Chooses the agent's Revit session on this connection too. The server answers a choice it cannot make with plain text, not an error, and keeps its old session: only "Selected: …" counts. */
 export async function selectSession(r: RevitCaller, choice: Record<string, unknown>): Promise<boolean> {
 	return /^Selected:/.test((await r.call("select_revit_instance", choice)).trim());

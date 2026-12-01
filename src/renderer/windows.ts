@@ -258,7 +258,9 @@ export const windows = {
 	dock: (id: string, side: L.Side, opts?: { whole?: boolean }) => op((l, v) => L.dock(l, id, side, v, opts)),
 	undock: (id: string) => op((l, v) => L.undock(l, id, v)),
 	/** into the slim column beside the chat (the comment tools' home) */
-	toEdge: (id: string, opts?: { whole?: boolean }) => op((l) => L.toEdge(l, id, opts)),
+	toEdge: (id: string, opts?: { whole?: boolean }) => op((l, v) => L.toEdge(l, id, opts, v)),
+	/** sticks the comment tools as a sticker / ear on one side of a window or the workspace */
+	attachEar: (id: string, host: string, side: L.Side, offset: number) => op((l) => L.attachEar(l, id, host, side, offset)),
 	pullOut: (id: string, at?: { x: number; y: number }) => op((l, v) => L.pullOut(l, id, v, at)),
 	mergeInto: (id: string, targetId: string, index?: number) => op((l) => L.mergeInto(l, id, targetId, index)),
 	/** a whole group dropped on a tab strip: every tab joins it */

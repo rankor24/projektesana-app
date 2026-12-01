@@ -17,6 +17,8 @@ export interface DialogButton {
 	name: string;
 	rect: Rect | null;
 	id?: string | null;
+	/** false = greyed out (Revit's error window greys out OK); absent = not read (an older screen script), taken as enabled */
+	enabled?: boolean;
 }
 
 /** One popup of a Revit process as the screen helper reads it (resources/revit-screen.ps1 `windows`). */
@@ -79,17 +81,48 @@ const NETWORK_PATH = /(?:^|[^A-Za-z])B:\\|\\\\[A-Za-z0-9_.-]+\\/i;
 // known by the transaction name "MCP: ..."); one that shows anyway is the user's own work or something the add-in missed, and is the user's.
 const WARNINGS_COUNT = /\b(\d+)\s+errors?\s*,\s*(\d+)\s+warnings?\b/i;
 
-/** Revit's warnings window with warnings only (no errors), from its counts line or, when that was not read, from its own buttons (Show, Expand >>) with no error count. */
-export function revitWarningsOnly(d: Pick<DialogWindow, "text" | "buttons">): boolean {
+/** Revit's failures window (warnings or errors of a change): its own buttons Show and Expand >>, or its counts line. */
+export function revitFailuresWindow(d: Pick<DialogWindow, "text" | "buttons">): boolean {
+	if (WARNINGS_COUNT.test(d.text)) return true;
+	const names = d.buttons.map((b) => clean(b.name));
+	return names.includes("show") && names.some((n) => n.startsWith("expand"));
+}
+
+// The heading of Revit's error window ("Error - cannot be ignored") and the buttons that only it has (resolving an error by deleting or unjoining).
+const ERROR_HEADING = /cannot be ignored|nevar ignorēt|\berrors?\b|kļūd/i;
+const ERROR_BUTTON = /^(delete element|unjoin element|remove (constraint|link)|dzēst element)/;
+
+/** Revit's error window ("Error - cannot be ignored"): a failures window that has an error. Read from its counts line, its heading, a greyed-out OK (Revit greys OK out when an
+ *  error cannot be ignored) or a button only the error window has. On 2026-12-01 its heading was in the picture but not in the text the screen read (the title read
+ *  "Autodesk Revit 2026", the text "Can't make stairs"), and the window was taken for a warnings window and left blocking Revit: the greyed-out OK is the sure sign. */
+export function revitErrorWindow(d: Pick<DialogWindow, "title" | "text" | "buttons">): boolean {
+	if (!revitFailuresWindow(d)) return false;
+	const m = WARNINGS_COUNT.exec(d.text);
+	if (m) return Number(m[1]) > 0;
+	if (ERROR_HEADING.test(`${d.title}\n${d.text}`)) return true;
+	return d.buttons.some((b) => (clean(b.name) === "ok" && b.enabled === false) || ERROR_BUTTON.test(clean(b.name)));
+}
+
+/** Revit's warnings window with warnings only (no errors), from its counts line or, when that was not read, from its own buttons (Show, Expand >>, OK) with no sign of an error. */
+export function revitWarningsOnly(d: Pick<DialogWindow, "title" | "text" | "buttons">): boolean {
 	const m = WARNINGS_COUNT.exec(d.text);
 	if (m) return Number(m[1]) === 0 && Number(m[2]) > 0;
-	const names = d.buttons.map((b) => clean(b.name));
-	return names.includes("show") && names.some((n) => n.startsWith("expand")) && names.includes("ok") && !/\berrors?\b/i.test(d.text);
+	return revitFailuresWindow(d) && d.buttons.some((b) => clean(b.name) === "ok") && !revitErrorWindow(d);
 }
 
 /** A window of Revit's that is no popup to answer: the hidden "<guid>Monitor" helper window that sits under a modal popup. */
 export function revitInternal(d: Pick<DialogWindow, "title">): boolean {
 	return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}monitor$/i.test(d.title.trim());
+}
+
+// Revit's "Unresolved References" popup on opening a model whose linked models are missing ("Revit could not find or read 2 references. What do you want to do?",
+// command links "Open Manage Links to correct the problem" and "Ignore and continue opening the project"), and the one button that goes on with the open.
+const MISSING_LINKS = /unresolved references|could not find or read \d+ references?|neatrisinātas atsauces|nevarēja atrast vai nolasīt \d+ atsauc/i;
+const IGNORE_OPEN = /^(ignore and continue opening|ignorēt un turpināt atvēr)/;
+
+/** Revit's missing-links popup on open (its text, or its "Ignore and continue opening" button). */
+export function missingLinksPopup(d: Pick<DialogWindow, "title" | "text" | "buttons">): boolean {
+	return MISSING_LINKS.test(`${d.title}\n${d.text}`) || d.buttons.some((b) => IGNORE_OPEN.test(clean(b.name)));
 }
 
 /** The model-file paths a popup names (title and text). */
@@ -100,6 +133,8 @@ export function pathsIn(d: Pick<DialogWindow, "title" | "text">): string[] {
 export interface PolicyContext {
 	/** is this path the project's working copy or inside the app's own folders (agent-work, the app's data)? Anything else is an original. */
 	own: (path: string) => boolean;
+	/** is the run's last open_document one of the project's working copy? (the missing-links popup on open: the user's ruling of 2026-12-01) Absent = no. */
+	openingWorkCopy?: () => boolean;
 }
 
 export interface Assessment {
@@ -111,6 +146,10 @@ export interface Assessment {
 	saveQuestion: boolean;
 	/** Revit's warnings window (no errors): never pressed from outside, it is the user's */
 	warningsOnly: boolean;
+	/** Revit's error window ("Error - cannot be ignored"): only Cancel, which rolls the failed change back */
+	errorWindow: boolean;
+	/** Revit's missing-links popup on open: "Ignore and continue opening" when the agent opens the working copy, else Cancel or Close */
+	missingLinks: boolean;
 	/** the button kinds that may be answered with; empty = none */
 	allowed: ButtonKind[];
 	why: string;
@@ -119,20 +158,35 @@ export interface Assessment {
 export function assess(d: DialogWindow, ctx: PolicyContext): Assessment {
 	const all = `${d.title}\n${d.text}`;
 	const warningsOnly = revitWarningsOnly(d);
-	const person = PERSON.test(all) || d.edits > 0 || warningsOnly;
+	const errorWindow = !warningsOnly && revitErrorWindow(d);
+	// A field to fill in is not the user's by itself any more (full computer use types into popups, the user's request of 2026-11-26, built 2026-12-01); a password,
+	// a sign-in or a licence stays the user's (PERSON words).
+	const person = PERSON.test(all) || warningsOnly;
 	const paths = pathsIn(d);
 	const outside = paths.some((p) => !ctx.own(p)) || NETWORK_PATH.test(all);
 	const dataLoss = DATA_LOSS.test(all);
 	const saveQuestion = SAVE_QUESTION.test(all);
+	const missingLinks = !errorWindow && missingLinksPopup(d);
 	let allowed: ButtonKind[];
 	let why: string;
 	if (person) {
 		allowed = [];
 		why = warningsOnly
 			? "Revit's warnings window: the app never presses it (pressed from outside during an agent's change it crashed Revit); the add-in clears the agent's own warnings before they show, so this one is yours: OK keeps the change, Cancel undoes it"
-			: d.edits > 0
-				? "the popup asks for something to be typed (name, password): that is the user's"
-				: "licence, sign-in, crash or recovery window: that is the user's";
+			: "licence, sign-in, password, crash or recovery window: that is the user's";
+	} else if (errorWindow) {
+		// The user's ruling (2026-12-01): an error that cannot be ignored is cancelled. Cancel rolls the failed change back and loses nothing that was there before;
+		// OK is greyed out, and the other buttons (Delete Element(s), Unjoin) change the model to make the change pass. One press only (dialog-agent.ts).
+		allowed = ["cancel"];
+		why = "Revit's error window (\"Error - cannot be ignored\"): only Cancel, once; it rolls the failed change back (OK is greyed out, Delete Element(s) would delete)";
+	} else if (missingLinks && ctx.openingWorkCopy?.()) {
+		// The user's ruling (2026-12-01): the agent opens its working copy and linked models are missing: "Ignore and continue opening the project", not Cancel.
+		// Nothing is written: the links stay as they are (unloaded), so a link path named in the popup does not make it an original's question.
+		allowed = ["ignore", "cancel", "close"];
+		why = "missing links while the agent opens the project's working copy: «Ignore and continue opening the project» (the user's ruling of 2026-12-01; the links stay as they are), else Cancel";
+	} else if (missingLinks) {
+		allowed = ["cancel", "close"];
+		why = "missing links while opening a file that is not the project's working copy: only Cancel or Close (nothing is opened)";
 	} else if (outside) {
 		allowed = ["cancel", "close"];
 		why = "it names a model file that is not the project's working copy (an original): only Cancel or Close";
@@ -146,7 +200,7 @@ export function assess(d: DialogWindow, ctx: PolicyContext): Assessment {
 		allowed = ["cancel", "close", "ok", "no", "yes", "retry", "ignore", "continue"];
 		why = "a plain popup: Cancel, Close, OK, Yes, No, Retry, Ignore, Continue";
 	}
-	return { person, outside, dataLoss, saveQuestion, warningsOnly, allowed, why };
+	return { person, outside, dataLoss, saveQuestion, warningsOnly, errorWindow, missingLinks, allowed, why };
 }
 
 /** The popup's title-bar close box, which no automation tree shows: the top band at the right edge. */
@@ -162,29 +216,181 @@ export function buttonAt(d: DialogWindow, x: number, y: number): DialogButton | 
 
 export const inside = (r: Rect, x: number, y: number) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 
-export type Action = { type: "click"; x: number; y: number } | { type: "press"; name: string } | { type: "key"; key: string };
+/** What the screen script found under a point right before a click (resources/revit-screen.ps1 `probe`, UI Automation ElementFromPoint): the click is decided on this, never
+ *  on what the model says it sees. `where`: "popup" = inside the popup, "dropdown" = an open drop-down list of the same Revit (it hangs outside the popup),
+ *  "other" = anything else (another window, Revit's main window, another program). */
+export interface Probe {
+	where: "popup" | "dropdown" | "other";
+	controlType: string;
+	name: string;
+	enabled: boolean;
+	/** is a drop-down list of the popup open right now? */
+	listOpen?: boolean;
+}
+
+/** `type` is text typed into the popup's focused field. A click carries the probe of its point (the tools always take one). `listOpen`: a drop-down list of the popup
+ *  is open right now (the screen script's look, resources/revit-screen.ps1): Enter and Escape then pick or close the list, and a click beside the list only closes it. */
+export type Action =
+	| { type: "click"; x: number; y: number; double?: boolean; probe?: Probe; listOpen?: boolean }
+	| { type: "press"; name: string }
+	| { type: "key"; key: string; listOpen?: boolean }
+	| { type: "type"; text: string };
+
+/** Keys that only move inside the popup or open a drop-down list: they change nothing. */
+export const NAV_KEYS: readonly string[] = ["tab", "shift+tab", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "alt+down", "alt+up", "f4"];
+/** Keys that edit the text of a field. */
+export const EDIT_KEYS: readonly string[] = ["backspace", "delete"];
+export const MOVE_KEYS: readonly string[] = [...NAV_KEYS, ...EDIT_KEYS];
+/** Keys that may answer the popup: Enter (the default button), Space (the focused button or check box), Alt+letter (a button's access key). */
+const ANSWER_KEY = /^(enter|space|alt\+[a-z0-9])$/;
+
+/** A key as the screen script takes it: lower case, no spaces ("Shift + Tab" → "shift+tab", "Esc" → "escape"). Null for a key that is never sent. */
+export function keyName(key: string): string | null {
+	const k = key
+		.toLowerCase()
+		.replace(/\s+/g, "")
+		.replace(/^esc$/, "escape")
+		.replace(/^return$/, "enter")
+		.replace(/^(alt\+)?(arrow)?(up|down|left|right)(arrow)?$/, "$1$3")
+		.replace(/^del$/, "delete")
+		.replace(/^pgup$/, "pageup")
+		.replace(/^pgdn$/, "pagedown");
+	return k === "escape" || MOVE_KEYS.includes(k) || ANSWER_KEY.test(k) ? k : null;
+}
+
+/** May the popup be changed (a click into a field, a list or a check box, typing, editing keys)? Only a plain popup: not one that can lose data, names an original
+ *  model, asks about saving, or is Revit's error window. There only the allowed buttons, Escape and the moving keys. */
+function mayEdit(as: Assessment): string | null {
+	if (as.outside) return "the popup names a model file that is not the project's working copy: only Cancel or Close; nothing is typed, clicked into or changed in it";
+	if (as.saveQuestion) return "a question about saving or synchronising: only Cancel or Close; nothing is typed, clicked into or changed in it";
+	if (as.errorWindow) return "Revit's error window: only Cancel";
+	if (as.dataLoss) return "the popup can lose data: only Cancel, Close or No; nothing is typed, clicked into or changed in it";
+	if (as.missingLinks) return "the missing-links popup on open: only its answers (Ignore and continue opening, when the agent opens the working copy; Cancel; Close)";
+	return null;
+}
+
+/** May a key or a double click press a button the screen cannot name (Enter: the default one, Space: the focused one, Alt+letter: the one with that access key, a double click
+ *  on a list item: often the default)? Only on a plain popup whose buttons were all read, and every one of them an allowed answer: whatever is pressed then loses nothing. */
+function mayPressUnnamed(d: DialogWindow, as: Assessment, what: string): string | null {
+	const no = mayEdit(as);
+	if (no) return `«${what}» would press a button the app cannot check here (${no}); press the allowed button by its name or click it`;
+	if (!d.buttons.length) return `«${what}» would press a button the app cannot see (the popup's buttons were not read): press a button by its name or click it, or Escape`;
+	const bad = d.buttons.find((b) => b.enabled !== false && !as.allowed.includes(buttonKind(b.name)));
+	if (bad) return `«${what}» could press «${bad.name}» (${buttonKind(bad.name)}), which is not an allowed answer here: press the allowed button by its name or click it`;
+	return null;
+}
+
+/** May the focus move inside the popup (Tab, arrows)? Everywhere but a popup about an original model or a save question. */
+function mayMove(as: Assessment): string | null {
+	if (as.outside || as.saveQuestion) return mayEdit(as);
+	return null;
+}
+
+// UI Automation control types that answer the popup when clicked (pressed like a button): checked as buttons by their name.
+const PRESSABLE = /^(button|splitbutton|hyperlink|menuitem)$/i;
+// Control types a click only puts the focus on, opens, selects or ticks: they answer nothing by themselves. Not Pane, Custom, Group or Image: a drawn button can
+// show as one of those, so a click there is refused as unknown.
+const FREE = /^(edit|combobox|list|listitem|tab|tabitem|checkbox|radiobutton|tree|treeitem|dataitem|datagrid|table|text|document|spinner|slider|scrollbar|thumb|header|headeritem)$/i;
+
+// Items of a list, a table or a tree: a double click there can be the popup's default button.
+const ITEM = /^(listitem|dataitem|treeitem)$/i;
+
 export type Decision = { ok: true; button: string; kind: ButtonKind } | { ok: false; reason: string; person: boolean };
 
-/** May this action be done on this popup? One answer for a click at a point, a button pressed by name, and a key. */
+const refuse = (reason: string): Decision => ({ ok: false, reason, person: false });
+
+/** A button (read in the popup, or found under the point) against the popup's allowed answers. */
+function asAnswer(name: string, enabled: boolean | undefined, as: Assessment): Decision {
+	if (enabled === false) return refuse(`«${name}» is greyed out: it cannot be pressed`);
+	const kind = buttonKind(name);
+	if (!as.allowed.includes(kind)) return refuse(`«${name}» (${kind}) is refused here: ${as.why}`);
+	if (as.missingLinks && kind === "ignore" && !IGNORE_OPEN.test(clean(name))) return refuse(`«${name}» is not «Ignore and continue opening the project»: ${as.why}`);
+	return { ok: true, button: name, kind };
+}
+
+/** May this action be done on this popup? One answer for a click at a point, a button pressed by name, a key and typed text. */
 export function decide(d: DialogWindow, a: Action, ctx: PolicyContext): Decision {
 	const as = assess(d, ctx);
 	if (as.person) return { ok: false, reason: as.why, person: true };
 	if (a.type === "key") {
-		// Escape is the popup's own Cancel; no other key (Enter would press whatever button is the default one, a letter would type into a field)
-		if (clean(a.key) !== "escape" && clean(a.key) !== "esc") return { ok: false, reason: "only the Escape key may be pressed", person: false };
-		return { ok: true, button: "Escape", kind: "cancel" };
+		const k = keyName(a.key);
+		if (!k) return refuse(`the key «${a.key}» is not sent (keys: Escape, Enter, Space, Alt+letter, ${MOVE_KEYS.join(", ")})`);
+		// with a drop-down list open, Escape only closes the list and Enter picks its highlighted item: they answer nothing (Enter changes the field, so only where
+		// a field may be changed)
+		if (a.listOpen && k === "escape") return { ok: true, button: "Escape (closes the open list)", kind: "unknown" };
+		// Enter with a list open: if the screen's "a list is open" were wrong, Enter would press the default button, so it is held to the same rules as an answer
+		// (and the script sends it only while the list is still open, revit-screen.ps1 -ExpectList)
+		if (a.listOpen && k === "enter") {
+			const no = mayPressUnnamed(d, as, "Enter");
+			return no ? refuse(no) : { ok: true, button: "Enter (picks the list item)", kind: "unknown" };
+		}
+		// Escape is the popup's own Cancel
+		if (k === "escape") return { ok: true, button: "Escape", kind: "cancel" };
+		// Enter, Space and Alt+letter press a button the screen cannot name: the same rules as an answer (no data loss, no original, every button allowed)
+		if (ANSWER_KEY.test(k)) {
+			const no = mayPressUnnamed(d, as, a.key);
+			if (no) return refuse(no);
+			return { ok: true, button: k, kind: "ok" };
+		}
+		const no = EDIT_KEYS.includes(k) ? mayEdit(as) : mayMove(as);
+		if (no) return refuse(no);
+		return { ok: true, button: k, kind: "unknown" };
 	}
-	let button: DialogButton | null = null;
-	if (a.type === "press") button = d.buttons.find((b) => clean(b.name) === clean(a.name)) ?? null;
-	else {
-		if (!inside(d.rect, a.x, a.y)) return { ok: false, reason: "the point is outside the popup: only the popup itself may be clicked", person: false };
-		button = buttonAt(d, a.x, a.y);
-		if (!button && titleBarClose(d, a.x, a.y)) button = { name: "×", rect: null };
+	if (a.type === "type") {
+		const no = mayEdit(as);
+		if (no) return refuse(no);
+		if (!a.text || a.text.length > 500) return refuse("type 1 to 500 characters");
+		if (/[\r\n]/.test(a.text)) return refuse("no line breaks in typed text: answer the popup with a button afterwards");
+		return { ok: true, button: "(typed text)", kind: "unknown" };
 	}
-	if (!button) return { ok: false, reason: a.type === "press" ? `the popup has no button «${a.name}»` : "that point is not on a button (check boxes, fields and the rest of the popup are not clicked)", person: false };
-	const kind = buttonKind(button.name);
-	if (!as.allowed.includes(kind)) return { ok: false, reason: `«${button.name}» (${kind}) is refused here: ${as.why}`, person: false };
-	return { ok: true, button: button.name, kind };
+	if (a.type === "press") {
+		const b = d.buttons.find((x) => clean(x.name) === clean(a.name));
+		if (!b) return refuse(`the popup has no button «${a.name}»`);
+		return asAnswer(b.name, b.enabled, as);
+	}
+	// a click: decided on the control the screen found under the point right before it
+	const p = a.probe;
+	if (!p) {
+		// no probe (an older caller): only a button that was read, or the title-bar close box
+		if (!inside(d.rect, a.x, a.y)) return refuse("the point is outside the popup: only the popup itself may be clicked");
+		const b = buttonAt(d, a.x, a.y);
+		if (b) return asAnswer(b.name, b.enabled, as);
+		if (titleBarClose(d, a.x, a.y)) return asAnswer("×", true, as);
+		return refuse("the control under that point could not be checked: press a button by its name, or use keys");
+	}
+	if (p.where === "other") return refuse("that point is not on this popup or its open drop-down list (another window, Revit itself or another program lies there)");
+	if (!p.enabled) return refuse(`«${p.name || p.controlType}» is greyed out`);
+	if (p.where === "dropdown") {
+		const no = mayEdit(as);
+		if (no) return refuse(no);
+		// the first click picks the item and closes the list; the second would land on whatever lies under it then (a button of the popup), unchecked
+		if (a.double) return refuse("a double click on an item of a drop-down list: the first click picks it and closes the list, the second would hit what lies under it; click it once");
+		if (!p.name.trim()) return refuse("an unnamed item of the list: the app cannot tell what it is, so it is not clicked");
+		return { ok: true, button: `(list item «${p.name}»)`, kind: "unknown" };
+	}
+	// a drop-down list is open and the click is beside it: Windows only closes the list, the click never reaches the control (a button "pressed" so would count
+	// as the popup's one answer while the popup stays open)
+	if (a.listOpen) return refuse("a drop-down list of the popup is open: pick its item (click it, or Enter) or close it (Escape) first; a click beside it only closes the list");
+	// the title-bar close box: a click on it is Close
+	if (/^titlebar$/i.test(p.controlType) && titleBarClose(d, a.x, a.y)) return asAnswer("×", true, as);
+	if (PRESSABLE.test(p.controlType)) {
+		if (!p.name.trim()) return refuse("an unnamed button: the app cannot tell what it does, so it is not clicked");
+		return asAnswer(p.name, p.enabled, as);
+	}
+	if (FREE.test(p.controlType)) {
+		const no = mayEdit(as);
+		if (no) return refuse(no);
+		// a field, check box or item with no name: the app cannot tell what the click changes (the review of 2026-12-01: unnamed controls of any kind are refused)
+		if (!p.name.trim()) return refuse(`an unnamed ${p.controlType.toLowerCase()}: the app cannot tell what it is, so it is not clicked; use Tab to reach it, or press a button by its name`);
+		const label = `(${p.controlType.toLowerCase()}${p.name ? ` «${p.name.slice(0, 60)}»` : ""})`;
+		// a double click on an item of a list often presses the popup's default button: held to the same rules as Enter, and counted as the popup's one answer
+		if (a.double && ITEM.test(p.controlType)) {
+			const unnamed = mayPressUnnamed(d, as, "a double click on a list item");
+			return unnamed ? refuse(unnamed) : { ok: true, button: `double click ${label}`, kind: "ok" };
+		}
+		return { ok: true, button: label, kind: "unknown" };
+	}
+	return refuse(`a ${p.controlType || "control"} the app does not know: not clicked`);
 }
 
 // ---- the log -----------------------------------------------------------------------------------------------------------------

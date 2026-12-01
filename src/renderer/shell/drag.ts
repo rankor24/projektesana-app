@@ -1,7 +1,7 @@
 // Dragging a window: one pointer tracker for tabs and floating windows, and the drop hint the layer draws while a window
 // is over a screen edge (it will dock there) or over another window's tab strip (it will join that group).
 import { useSyncExternalStore } from "react";
-import { dropTarget, TOOLS, type DropTarget, type StripRect, type Zone } from "../../shared/layout";
+import { dropTarget, earTarget, TOOLS, type DropTarget, type EarHostRect, type StripRect, type Zone } from "../../shared/layout";
 
 export interface DragHint {
 	label: string;
@@ -48,6 +48,15 @@ export function tabRects(id: string): { x: number; w: number }[] {
 		const r = t.getBoundingClientRect();
 		return { x: r.left, w: r.width };
 	});
+}
+/** Every window / workspace surface on screen that the comment tools can stick to as a sticker / ear. */
+export function earHostRects(): EarHostRect[] {
+	return [...document.querySelectorAll<HTMLElement>("[data-ear-host]")]
+		.map((el) => {
+			const r = el.getBoundingClientRect();
+			return { id: el.dataset.earHost!, label: el.dataset.earLabel || el.dataset.earHost!, x: r.left, y: r.top, w: r.width, h: r.height, inside: el.dataset.earInside === "1" };
+		})
+		.filter((h) => h.w >= 40 && h.h >= 40);
 }
 
 let following = 0;
@@ -118,7 +127,7 @@ export function track(e: { clientX: number; clientY: number }, id: string, label
 	const sx = e.clientX;
 	const sy = e.clientY;
 	let moved = false;
-	const target = (x: number, y: number): DropTarget => free ? null : dropTarget({ w: window.innerWidth, h: window.innerHeight }, stripRects(id), x, y, id, workZone());
+	const target = (x: number, y: number): DropTarget => (free ? earTarget(earHostRects(), x, y) : dropTarget({ w: window.innerWidth, h: window.innerHeight }, stripRects(id), x, y, id, workZone()));
 	const onMove = (ev: MouseEvent) => {
 		if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < threshold) return;
 		if (!moved) {

@@ -87,6 +87,10 @@ export interface SessionDeps {
 	revitWork?: (projectId: string | null, choice?: Record<string, unknown> | null) => Promise<{ ok: boolean; title: string; /** the Revit process id that answered, when known */ pid?: number | null; /** what the agent is told instead of the generic refusal (several Revit sessions and none chosen) */ hint?: string }>;
 	/** is this file the project's working copy (<name>_WORK.rvt in its data folder)? An open_document of it needs no click; of any other file it does */
 	isWorkCopyPath?: (projectId: string | null, path: string) => boolean;
+	/** The Revit add-in's own word on whether Revit's thread is doing an agent command right now (get_dialog_state `agentWorking`, for the Revit with this pid), on a
+	 *  connection of its own so it is never queued behind a call that waits for a popup. null = it cannot be read (an old add-in, no answer). The popup handling acts
+	 *  only on popups first seen while this was true (dialog-watch.ts PopupOwners). */
+	revitAgentWorking?: (pid: number) => Promise<boolean | null>;
 	/** after a run with a confirmed batch: capture a revision, run the room check; returns a line for the chat (6.2) */
 	afterBatch?: (projectId: string, summary: string, choice?: Record<string, unknown> | null, signal?: AbortSignal) => Promise<string>;
 	/** the providers that can run now; by default the ones with a key, a sign-in or a token stored (tests name them) */

@@ -67,7 +67,12 @@ export function DockArea({ side, render }: { side: Side; render: (id: string, fi
 
 	// one structure for both states, so the group (and the chat in it) stays mounted when the side is collapsed
 	return (
-		<div ref={box} className={`dock dock-${side} ${p.collapsed ? "dock-strip" : ""} ${fit ? "dock-fit" : ""}`} style={sized}>
+		<div
+			ref={box}
+			className={`dock dock-${side} ${p.collapsed ? "dock-strip" : ""} ${fit ? "dock-fit" : ""}`}
+			style={sized}
+			{...(!p.collapsed && !fit ? { "data-ear-host": g.active, "data-ear-tabs": g.tabs.join(","), "data-ear-label": WINDOW_TITLE[g.active] ?? g.active } : {})}
+		>
 			{p.collapsed && (
 				<div className="dock-strip-btns">
 					{g.tabs.map((id) => (

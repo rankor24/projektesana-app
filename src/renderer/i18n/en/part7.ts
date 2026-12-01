@@ -97,6 +97,8 @@ export const part7: Record<string, string> = {
 	"Sakļaut sānjoslu": "Collapse the sidebar",
 	"Velc, lai mainītu dalījumu; dubultklikšķis: uz pusēm": "Drag to move the split; double-click: halves",
 	"Uz kolonnu blakus čatam": "To the column beside the chat",
+	"Darba laukums": "Workspace",
+	"Pielīmēt pie: {label}": "Stick to: {label}",
 	// 2.6 labels that had no English
 	"Rādīt tikai faktus, kas gaida tavu apstiprinājumu": "Show only the facts waiting for your approval",
 	"Pārskatīt gaidošos pa vienam, blakus avotam": "Review the waiting ones one by one, beside the source",

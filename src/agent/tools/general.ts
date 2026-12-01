@@ -245,7 +245,7 @@ export const generalTools: ToolDef[] = [
 		name: "run_command",
 		level: "confirm",
 		description:
-			"Run a PowerShell command on the PC and get its output (2 minutes unless you give timeoutSec, at most 290): convert files, call a program, check something the app's tools do not. Never delete folders. NEVER for Revit: no clicking in its windows (UI automation), no starting, stopping or inspecting its process — such a command is refused. Revit work goes through the Revit MCP tools and the revit_* tools. Waits for the user's click, who sees the command. cwd: a folder (default: your work folder in the app, where a file a command writes belongs). A command that writes into an office project folder is refused.",
+			"Run a PowerShell command on the PC and get its output (2 minutes unless you give timeoutSec, at most 290): convert files, call a program, check something the app's tools do not. Never delete folders. NEVER for Revit: no clicking in its windows (UI automation), no starting, stopping or inspecting its process — such a command is refused. Revit work goes through the Revit MCP tools and the revit_* tools; a Revit popup window that blocks Revit is looked at and answered with popup_look, popup_click, popup_key, popup_type and popup_press (never with this command). Waits for the user's click, who sees the command. cwd: a folder (default: your work folder in the app, where a file a command writes belongs). A command that writes into an office project folder is refused.",
 		input: { command: z.string().min(1), cwd: z.string().optional(), timeoutSec: z.number().int().min(1).max(290).optional() },
 		run: (ctx, a) =>
 			new Promise((ok, fail) => {

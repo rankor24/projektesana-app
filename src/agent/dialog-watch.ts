@@ -10,8 +10,53 @@ import { appendDialogLog, chatLine, dialogLogFile, LogTail, type DialogLogLine, 
 import { powershellRun, RevitScreen } from "../revit/screen.js";
 import type { RunEvent } from "../shared/types.js";
 import { lookupAgentModel } from "./agent-model.js";
-import { runDialogAgent, type DialogAgentDeps } from "./dialog-agent.js";
+import { newPopupShared, popupAgentTools, popupKey, runDialogAgent, type DialogAgentDeps, type PopupShared } from "./dialog-agent.js";
 import type { LaneDeps } from "./subagents.js";
+
+/** Whose popup is it: the agent's work (the add-in said Revit's thread was running an agent command when it was first seen), the user's (it said not), or unknown
+ *  (the add-in could not be asked: an old add-in, no answer). Only the agent's is ever acted on. */
+export type PopupOwner = "agent" | "user" | "unknown";
+
+const ownerKey = (d: Pick<DialogWindow, "pid" | "hwnd" | "title">) => `${d.pid}:${d.hwnd}:${d.title}`;
+
+/** The owner of each popup of a run, asked of the add-in once per popup (get_dialog_state `agentWorking`, answered on the add-in's socket thread while a popup blocks Revit).
+ *
+ *  Why not "a Revit call of the run waits": Revit runs a queued agent command only when it is idle, so while the user has Type Properties, V/G or Save As open, the agent's
+ *  call waits too, and that wait made the user's own window look like the agent's (the review of 2026-12-01; Escape there loses the user's edits, OK applies half-done
+ *  ones). Only the add-in knows whether Revit's thread was doing the agent's work: a popup raised inside an agent command keeps that command running (the flag stays
+ *  true while it is up), and a user's popup keeps the agent's command from starting (the flag stays false). "agent" and "user" are kept; "unknown" is asked again
+ *  next time. */
+export class PopupOwners {
+	private known = new Map<string, "agent" | "user">();
+
+	constructor(private agentWorking: (pid: number) => Promise<boolean | null>) {}
+
+	/** what is known now, without asking */
+	of(d: Pick<DialogWindow, "pid" | "hwnd" | "title">): PopupOwner {
+		return this.known.get(ownerKey(d)) ?? "unknown";
+	}
+
+	async ask(d: Pick<DialogWindow, "pid" | "hwnd" | "title">): Promise<PopupOwner> {
+		const had = this.known.get(ownerKey(d));
+		if (had) return had;
+		let working: boolean | null = null;
+		try {
+			working = await this.agentWorking(d.pid);
+		} catch {
+			working = null;
+		}
+		if (working === null) return "unknown";
+		const o = working ? "agent" : "user";
+		this.known.set(ownerKey(d), o);
+		return o;
+	}
+}
+
+/** Why a popup that is not the agent's is left alone (the chat line, in the app's Latvian). */
+export const notAgentsReason = (o: PopupOwner) =>
+	o === "user"
+		? "spraudnis saka, ka Revit, šim logam atveroties, nedarīja aģenta darbu: tas ir tavs logs (piem., Type Properties vai Save As), lietotne to neaiztiek"
+		: "lietotne nevar pārbaudīt pie Revit spraudņa (get_dialog_state), vai šo logu atvēra aģenta darbs, tāpēc to neaiztiek";
 
 export interface WatchDeps {
 	screen: Pick<RevitScreen, "popups">;
@@ -32,6 +77,11 @@ export interface WatchDeps {
 	graceMs?: number;
 	/** a popup the helper tried this often and still open goes to the user */
 	maxTries?: number;
+	/** whose popup it is (the add-in's agentWorking, asked once per popup): only the agent's is helped */
+	owners: PopupOwners;
+	/** the pid of the Revit session the run's calls go to (target.ts pickSession). Popups of any other Revit are never touched, helped or told (another Revit is
+	 *  the user's own); while it is not known (null: no call has picked a session yet), popups are told to the user but never helped. Absent = no session filter. */
+	sessionPid?: () => number | null;
 	now?: () => number;
 }
 
@@ -60,7 +110,8 @@ export class DialogWatch {
 				return;
 			}
 			const now = (this.d.now ?? Date.now)();
-			const popups = await this.d.screen.popups();
+			const session = this.d.sessionPid ? this.d.sessionPid() : undefined;
+			const popups = (await this.d.screen.popups()).filter((p) => session == null || p.pid === session);
 			const keys = new Set(popups.map(keyOf));
 			for (const k of [...this.seen.keys()])
 				if (!keys.has(k)) {
@@ -69,6 +120,8 @@ export class DialogWatch {
 			for (const p of popups) {
 				if (!this.seen.has(keyOf(p))) {
 					this.seen.set(keyOf(p), { since: now, tries: 0, told: false });
+					// asked at once, while the popup is new: the add-in's flag says what Revit's thread was doing when it opened
+					if (session !== null) await this.d.owners.ask(p);
 					this.d.log({ action: "seen", title: p.title, text: p.text, pid: p.pid });
 				}
 			}
@@ -90,10 +143,28 @@ export class DialogWatch {
 				}
 				return;
 			}
-			for (const p of fresh) this.seen.get(keyOf(p))!.tries++;
-			const out = await this.d.help(fresh);
-			const left = await this.d.screen.popups().catch(() => [] as DialogWindow[]);
+			if (session === null) {
+				for (const p of fresh) {
+					this.seen.get(keyOf(p))!.told = true;
+					this.d.log({ action: "person", title: p.title, text: p.text, reason: "lietotne nezina, kurā Revit sesijā aģents strādā, tāpēc neviena Revit logu neaiztiek", pid: p.pid });
+				}
+				return;
+			}
+			// only the agent's own popups go to the helper; the user's (or one whose owner the add-in could not tell) are told once and never touched
+			const agents: DialogWindow[] = [];
 			for (const p of fresh) {
+				const owner = await this.d.owners.ask(p);
+				if (owner === "agent") agents.push(p);
+				else {
+					this.seen.get(keyOf(p))!.told = true;
+					this.d.log({ action: "person", title: p.title, text: p.text, reason: notAgentsReason(owner), pid: p.pid });
+				}
+			}
+			if (!agents.length) return;
+			for (const p of agents) this.seen.get(keyOf(p))!.tries++;
+			const out = await this.d.help(agents);
+			const left = await this.d.screen.popups().catch(() => [] as DialogWindow[]);
+			for (const p of agents) {
 				const s = this.seen.get(keyOf(p));
 				if (!s) continue;
 				const stillOpen = left.some((l) => keyOf(l) === keyOf(p));
@@ -116,15 +187,89 @@ export class DialogWatch {
 	}
 }
 
-export interface StartWatch {
+/** What the popup helper and the agent's own popup tools of one run share: the screen, the log, the rules' context, the lock and record of presses, the popups that came
+ *  while the run's Revit call waited. */
+export interface PopupKit {
+	screen: Pick<RevitScreen, "popups" | "shot" | "cursor" | "click" | "key" | "type" | "press" | "probe" | "listOpen">;
+	log: WatchDeps["log"];
+	file: string;
+	ctx: PolicyContext;
+	shared: PopupShared;
+	/** whose popup it is (the add-in's agentWorking): only the agent's is acted on */
+	owners: PopupOwners;
+	/** does the run's model take pictures? */
+	sees: boolean;
+	/** the pid of the Revit session the run's calls go to, once known: popups of any other Revit are never touched */
+	sessionPid: () => number | null;
+	/** is this popup of that session? (while the session is not known yet: no) */
+	mine: (d: DialogWindow) => boolean;
+}
+
+export interface KitOptions {
 	appDir: string;
 	/** the folder with the app's resources (revit-screen.ps1 lies there) */
 	resourcesDir: string;
 	run: string;
 	/** the project's working copy, or anything in the app's own folders */
 	own: (path: string) => boolean;
-	laneDeps: Pick<LaneDeps, "run" | "base">;
+	/** the run's model (does it take pictures?) */
+	base: LaneDeps["base"];
 	emit: (e: RunEvent) => void;
+	/** tests: the screen, the script runner */
+	screen?: Pick<RevitScreen, "popups" | "shot" | "cursor" | "click" | "key" | "type" | "press" | "probe" | "listOpen">;
+	/** the pid of the Revit session the run's calls go to (target.ts pickSession), null until the first call */
+	sessionPid?: () => number | null;
+	/** is the run's last open_document one of the project's working copy? (the missing-links popup on open, the user's ruling of 2026-12-01) */
+	openingWorkCopy?: () => boolean;
+	/** the add-in's get_dialog_state `agentWorking` for the Revit with this pid (session.ts revitAgentWorking); null = it cannot be read. Absent: never known, so no
+	 *  popup is ever acted on (only told to the user). */
+	agentWorking?: (pid: number) => Promise<boolean | null>;
+}
+
+/** The kit for one run; null off Windows (no screen to look at). */
+export function popupKit(o: KitOptions): PopupKit | null {
+	if (!o.screen && process.platform !== "win32") return null;
+	const screen = o.screen ?? new RevitScreen(powershellRun(join(o.resourcesDir, "revit-screen.ps1")));
+	const file = dialogLogFile(o.appDir);
+	const log: WatchDeps["log"] = (l) => {
+		const line: DialogLogLine = { at: new Date().toISOString(), source: "screen", run: o.run, ...l };
+		appendDialogLog(file, line);
+		o.emit({ type: "text", text: `\n[lietotne] ${chatLine(line)}\n` });
+	};
+	let sees = false;
+	try {
+		const m = lookupAgentModel(o.base.runtime, o.base.provider ?? "", o.base.modelId);
+		sees = m.input.includes("image");
+	} catch {
+		sees = false;
+	}
+	const sessionPid = o.sessionPid ?? (() => null);
+	const ctx: PolicyContext = { own: o.own, ...(o.openingWorkCopy ? { openingWorkCopy: o.openingWorkCopy } : {}) };
+	return { screen, log, file, ctx, shared: newPopupShared(), owners: new PopupOwners(o.agentWorking ?? (async () => null)), sees, sessionPid, mine: (d) => sessionPid() === d.pid };
+}
+
+/** The agent's own popup tools (popup_look, popup_press, popup_click, popup_key, popup_type, popup_wait) for one run. They see and act only on popups of the Revit session
+ *  the run's calls go to, and act only on a popup of the agent's own work (the add-in's agentWorking when it was first seen, PopupOwners) with the screen switch in
+ *  Iestatījumi on. The user's own windows (Type Properties, V/G, Save As, ...) and any popup whose owner cannot be read are only looked at. */
+export function agentPopupTools(kit: PopupKit, o: { act: () => boolean }): AgentTool<any>[] {
+	return popupAgentTools(
+		{ screen: kit.screen, shared: kit.shared, ctx: kit.ctx, log: kit.log, seesImages: kit.sees },
+		{
+			only: kit.mine,
+			mayAct: async (d) => {
+				if (!o.act()) return "The user has switched off answering Revit's windows on the screen (Iestatījumi → Revit logu atbildēšana uz ekrāna): tell them in your reply that Revit waits for them, and do not call Revit until it is closed.";
+				if (!kit.mine(d)) return "This popup belongs to another Revit session than the one you work in (or you have not called Revit yet): it is not touched. Tell the user if it stops your work.";
+				const owner = await kit.owners.ask(d);
+				if (owner === "user") return "This popup is the user's own window: the Revit add-in says Revit was not doing your work when it opened (the user has it open, e.g. Type Properties or Save As). It is not touched; your Revit call waits until the user closes it. Tell the user in your reply.";
+				if (owner === "unknown") return "The app cannot ask the Revit add-in (get_dialog_state) whether your work opened this popup, so it is left to the user: tell them in your reply that Revit waits for them.";
+				return null;
+			},
+		},
+	);
+}
+
+export interface StartWatch extends KitOptions {
+	laneDeps: Pick<LaneDeps, "run" | "base">;
 	signal: AbortSignal;
 	/** Iestatījumi: may the helper use the screen? (default yes) */
 	act: () => boolean;
@@ -136,35 +281,23 @@ export interface StartWatch {
 	tell?: (text: string) => void;
 	maxTurns?: number;
 	intervalMs?: number;
-	/** tests: the screen, the script runner */
-	screen?: Pick<RevitScreen, "popups" | "shot" | "cursor" | "click" | "key" | "press">;
+	/** the run's kit, shared with the agent's own popup tools (default: a new one) */
+	kit?: PopupKit | null;
 }
 
 /** Starts the watch for one run; returns the function that stops it. Does nothing off Windows. */
 export function startRevitDialogWatch(o: StartWatch): () => void {
-	if (!o.screen && process.platform !== "win32") return () => undefined;
-	const screen = o.screen ?? new RevitScreen(powershellRun(join(o.resourcesDir, "revit-screen.ps1")));
-	const file = dialogLogFile(o.appDir);
-	const log: WatchDeps["log"] = (l) => {
-		const line: DialogLogLine = { at: new Date().toISOString(), source: "screen", run: o.run, ...l };
-		appendDialogLog(file, line);
-		o.emit({ type: "text", text: `\n[lietotne] ${chatLine(line)}\n` });
-	};
-	const ctx: PolicyContext = { own: o.own };
-	let sees = false;
-	try {
-		const m = lookupAgentModel(o.laneDeps.base.runtime, o.laneDeps.base.provider ?? "", o.laneDeps.base.modelId);
-		sees = m.input.includes("image");
-	} catch {
-		sees = false;
-	}
+	const kit = o.kit ?? popupKit(o);
+	if (!kit) return () => undefined;
+	const { screen, log, ctx, file } = kit;
 	const help: WatchDeps["help"] = async (popups) => {
-		const agent: DialogAgentDeps = { screen, ctx, log, run: o.laneDeps.run, base: o.laneDeps.base, signal: o.signal, seesImages: sees, maxTurns: o.maxTurns, onEvent: (e) => (e.type === "usage" ? o.emit(e) : undefined) };
+		const agent: DialogAgentDeps = { screen, only: kit.mine, shared: kit.shared, ctx, log, run: o.laneDeps.run, base: o.laneDeps.base, signal: o.signal, seesImages: kit.sees, maxTurns: o.maxTurns, onEvent: (e) => (e.type === "usage" ? o.emit(e) : undefined) };
 		const out = await runDialogAgent(agent, popups).catch((e) => ({ cleared: false, person: false, actions: 0, report: `(${(e as Error).message})` }));
 		const titles = popups.map((p) => `«${p.title}»`).join(", ");
 		// the agent's call may have been cancelled by the answer: it must not assume the batch worked
 		if (out.actions > 0) o.tell?.(`[lietotne] Revit rādīja logu ${titles}, un lietotne to atbildēja uz ekrāna (${out.report.slice(0, 300)}). Revit izsaukums, kas to gaidīja, varēja tikt atcelts: pirms turpini, pārbaudi modeļa stāvokli, nepieņem, ka partija izdevās.`);
-		else if (out.person) o.tell?.(`[lietotne] Revit rāda logu ${titles}, ko lietotnei nevajag atbildēt (pieteikšanās, licence, oriģināla modelis vai kas nezināms). Lietotājs ir informēts. Negaidi to ar jauniem izsaukumiem; pasaki lietotājam, ka Revit gaida viņu.`);
+		else if (out.person) o.tell?.(`[lietotne] Revit rāda logu ${titles}, ko lietotnei nevajag atbildēt (pieteikšanās, licence, oriģināla modelis, Revit brīdinājumu logs vai kas nezināms). Lietotājs ir informēts. Negaidi to ar jauniem izsaukumiem; pasaki lietotājam, ka Revit gaida viņu.`);
+		else if (!out.cleared) o.tell?.(`[lietotne] Revit rāda logu ${titles}, un lietotnes palīgs to neaizvēra (${out.report.slice(0, 200)}). Apskati to ar popup_look un, ja noteikumi atļauj, atbildi ar popup_press vai popup_click (vienu reizi); citādi pasaki lietotājam, ka Revit gaida viņu.`);
 		return out;
 	};
 	const tail = new LogTail(file);
@@ -173,8 +306,10 @@ export function startRevitDialogWatch(o: StartWatch): () => void {
 		o.emit({ type: "text", text: `\n[lietotne] ${chatLine(l)}\n` });
 		// a rolled-back transaction means the change did not happen, and the call that made it may have reported success
 		if (l.action === "rollback") o.tell?.(`[lietotne] Revit atcēla darbību (kļūda, ko nevar ignorēt): ${(l.text ?? "").slice(0, 300)}. Izmaiņa NENOTIKA. Pārbaudi modeļa stāvokli un izlabo cēloni; neatkārto to pašu partiju neizmainītu.`);
+		// the add-in answered Revit's failures window itself (Cancel): the same, the change was rolled back
+		if (l.action === "answered" && /DocWarnDialog|ExtendedErrorDialog/i.test(l.title ?? "")) o.tell?.(`[lietotne] Revit rādīja kļūdas logu, un spraudnis to atcēla (Cancel). Izmaiņa NENOTIKA. Pārbaudi modeļa stāvokli un izlabo cēloni; neatkārto to pašu partiju neizmainītu.`);
 	};
-	const watch = new DialogWatch({ screen, help, log, act: o.act, active: o.active, waiting: o.waiting, tail: () => tail.read(), onAddin });
+	const watch = new DialogWatch({ screen, help, log, act: o.act, active: o.active, waiting: o.waiting, tail: () => tail.read(), onAddin, owners: kit.owners, sessionPid: kit.sessionPid });
 	const timer = setInterval(() => void watch.tick(), o.intervalMs ?? 3000);
 	timer.unref?.();
 	const stop = () => clearInterval(timer);

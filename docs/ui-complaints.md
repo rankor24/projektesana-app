@@ -1076,3 +1076,37 @@ Second report, same day: "1. Fix all stupid behavior of windows and moving and r
 **Proposal for later (not built):** the tool bar as a sticker / ear attached to a side of any in-app window, three variants with sketches: `C:\Users\BD30\.claude\work\comment-toolbar-ear-proposal.md`.
 
 **Test:** `test/9.17-window-size-kept.test.ts` (8: the tools never become a tab, 60 px kept through resize, move and restart; a move never changes any window's size; dock, edge column, tab, close and back; maximize and back; his saved layout split on load; no dock / tab / edge join; 1.1 on the real drag tracker; 1.2 docked alone and back from its OS window), with `9.0-layout`, `9.12-ui-review`, `9.16-final2`: 15 of 15 pass; `npm run typecheck`. **Not checked in his running app** (his rule).
+
+## 2026-12-01: an agent stood before "Error - cannot be ignored: Can't make stairs" and could not press Cancel (2.25.0)
+
+What happened (the run's log and `revit-dialogs.jsonl` on the PC): an agent built stairs with `send_code_to_revit`; Revit showed its error window (OK greyed out, Cancel); the agent said it had no computer-use tool and that the shell rule forbids clicking in Revit's windows, and waited for the user. The user's ruling of 2026-11-26 stands: the add-in handles popups first, real computer use is the fallback, for popups only. The user then asked to check the add-in against every Revit popup there is (the audit "Revit popups vs DialogGuard", its own thread: gaps G1 to G7).
+
+**Why both layers missed it.**
+
+| Layer | Cause |
+|---|---|
+| Add-in (DialogGuard) | It acts on the agent's work only, and knew it by a running call or an `MCP…` transaction name. The call count was never above 0 (the socket service ran commands round `CommandExecutor`, where the count is kept: 0 of 105 popups and 0 of 55 failure batches in the log had a call). The agent's code named its transaction `runs`. So the error was logged as "the user's own work" and left. Also: no task dialog was ever answered (no `dialogPolicy.json`, 0 rules). |
+| App's screen helper | It read the window's title as "Autodesk Revit 2026" and its text as "Can't make stairs": the heading "Error - cannot be ignored" was only in the picture. With Show and Expand buttons and no "error" in the text, the policy took it for Revit's warnings window, which is never pressed (the crash of 2026-11-27), and the helper left it to the user. |
+
+**Fixed (merged into `main` for 2.25.0; `revit-mcp` `bv/p1-safety@2065432`).**
+
+| Change | Where |
+|---|---|
+| Every MCP call is counted, whichever way it reaches a command. | revit-mcp `plugin/Core/CommandExecutor.cs` (`Counted`), `SocketService.cs` |
+| G1: every event handler of the command set (27) marks the agent's work on Revit's thread (`DialogGuard.AgentWork()`); failures under it are the agent's whatever the transaction is called: warnings deleted, errors rolled back with nothing deleted. A call that only waits does not count (the user may be working in Revit then). | revit-mcp `commandset/Services/Dialogs/DialogGuard.cs`, the handlers |
+| G2: built-in answers without any policy file, only during the agent's work: Revit's failures windows (`Dialog_Revit_DocWarnDialog`, `Dialog_Revit_ExtendedErrorDialog`) = Cancel (the change is rolled back); 19 task dialogs from the audit's table (missing links: Ignore and continue opening only while the agent opens a `*_WORK.rvt`, else Cancel; save, sync, detach, overwrite, shared position: Cancel or No; save reminder, export failure, add-in failure: Close); Revit's settings windows (`Dialog_*`), the unsigned add-in and the crash dialog are never answered. A file rule still wins. | `DialogGuard.cs` |
+| G3: command links (`link1` to `link4` = 1001 to 1004). G4: a code Revit refuses is logged as refused and the popup is left to the screen helper or the user. G6: a rolled-back failure names its elements and Revit's failure id, so the agent knows what to change. | `DialogGuard.cs` |
+| The app knows Revit's error window by a greyed-out OK, its counts line, its heading or a Delete Element(s) button, and allows Cancel on it, once. A greyed-out button is never pressed (the screen script now reads it). The warnings window stays the user's. | `src/revit/dialog-policy.ts`, `resources/revit-screen.ps1`, `src/revit/screen.ts` |
+| The run's agent has full computer use on Revit's popups (the user: "not screenshots, full computer use"): `popup_look` (text, buttons with positions, a picture of the popup only), `popup_click` (click or double click anywhere in the popup or its open drop-down list), `popup_key` (Escape, Enter, Space, Tab, arrows, Alt+letter, Alt+Down/F4, editing keys), `popup_type` (Unicode text into the focused field), `popup_press` (a button by name), `popup_wait`. The helper has the same tools (`screen_*`). Not `revit_*`, so the working-copy check never calls a blocked Revit. | `src/agent/dialog-agent.ts`, `src/agent/dialog-watch.ts`, `src/agent/thread-runner.ts`, `src/agent/subagents.ts`, `resources/revit-screen.ps1`, `src/revit/screen.ts` |
+| Rule 10 of the Revit rules, the `run_command` text, the shell refusal and the Settings text say when and how to use them; the shell itself still never drives a window. When the helper could not clear a popup, the agent is told to look itself. | `src/agent/tools/revit.ts`, `general.ts`, `levels.ts`, `src/renderer/panels/settings/pages.tsx` |
+
+**Review fixes and ownership check (`PopupOwners`):**
+- Drop-down lists, UI Automation `Probe` under click points, single-answer-per-popup lock across helper and agent, data-loss/originals rules on keys & typing, `PopupOwners` asking the add-in's `get_dialog_state` (`agentWorking`) once per popup so user windows (Type Properties, Save As) and unreachable popups are never clicked, and missing-links "Ignore and continue opening the project" when opening `*_WORK.rvt`.
+
+## 2026-12-01: comment tools home button (`dockEdge`), pop-out button removal (`winPop`), and sticker / ear attachment (2.25.0)
+
+| Change | Cause / Behaviour | Where |
+|---|---|---|
+| Red button (`dockEdge`: "Uz kolonnu blakus čatam") fixed | Live `layout.json` had `["vers.models","vers.sheets"]` in `"edge"`, so `toEdge(TOOLS)` hit `mixesTools` and returned unchanged. Now `normalize()` evicts non-tools occupants from `"edge"` to `"bottom"` dock on load, and `toEdge()` evicts them on click (preserving `9.17`: other windows still cannot join `TOOLS` in `"edge"`). | `src/shared/layout.ts` (`toEdge`, `normalize`), `src/renderer/windows.ts` |
+| Orange button (`winPop`: "Iznest atsevišķā logā") removed | Removed from all window title strips so windows stay in-app. | `src/renderer/shell/TabGroup.tsx` |
+| Comment tools sticker / ear (`EarPlace`) | Dragging the comment tools within 24 px of any floating window, docked panel, or workspace edge shows a purple snap line and sticks them flush to that side (`left`/`right` vertical column, `top`/`bottom` compact horizontal row). Follows host moves, resizes, and collapses; slides along the edge; tears off cleanly past 24 px back to the user's remembered floating size (no dock zones hit in the 30 px / 1.1 bottom band); closing the host re-anchors to a remaining tab or floats `TOOLS`. | `src/shared/layout.ts`, `src/renderer/windows.ts`, `src/renderer/App.tsx`, `src/renderer/shell/{FloatingWindow,DockArea,drag,TabGroup,WindowLayer}.tsx`, `src/renderer/styles.css`, `src/renderer/i18n/en/part7.ts`, `test/9.17-window-size-kept.test.ts` |

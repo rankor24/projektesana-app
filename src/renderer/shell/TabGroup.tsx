@@ -3,7 +3,7 @@
 // strip drags the whole group. BIM Crew's windows have a title bar per window; here the title bar is the tab strip.
 import { useEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../icons";
-import { CHAT, canClose, tabIndexAt, TOOLS, type Group } from "../../shared/layout";
+import { CHAT, canClose, tabIndexAt, TOOLS, type Group, type Side } from "../../shared/layout";
 import { WINDOW_TITLE, useWindows, windows } from "../windows";
 import { tabRects, track } from "./drag";
 import { tr } from "../i18n";
@@ -16,13 +16,16 @@ export function TabGroup({
 	group,
 	render,
 	mode,
+	earSide,
 	onStripDown,
 }: {
 	group: Group;
 	render: (id: string, filter?: string) => ReactNode;
-	/** `edge`: the slim column beside the chat (B1): drags like a docked group, two buttons only (float, pop out) */
-	mode: "dock" | "float" | "edge";
-	/** a floating window moves by its strip: the parent starts the move */
+	/** `edge`: the slim column beside the chat (B1); `ear`: stuck like a sticker onto one side of a host window or workspace */
+	mode: "dock" | "float" | "edge" | "ear";
+	/** when `mode === "ear"`, which side of the host it sits on (top/bottom = row tier "m", left/right = column tier "xs") */
+	earSide?: Side;
+	/** a floating or ear window moves by its strip: the parent starts the move */
 	onStripDown?: (e: React.MouseEvent) => void;
 }) {
 	const { layout } = useWindows();
@@ -49,12 +52,13 @@ export function TabGroup({
 
 	// the empty part of a docked strip drags the whole group
 	const startGroup = (e: React.MouseEvent) => {
-		if (mode === "float") return onStripDown?.(e);
+		if (mode === "float" || mode === "ear") return onStripDown?.(e);
 		if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
 		track(e, own, WINDOW_TITLE[own] ?? own, {
 			onMove() {},
 			onEnd(x, y, moved, target) {
 				if (!moved) return;
+				if (target?.kind === "ear") return windows.attachEar(own, target.host, target.side, target.offset);
 				if (target?.kind === "tabs") return windows.mergeGroup(own, target.targetId);
 				if (target?.kind === "side") return windows.dock(own, target.side, { whole: true });
 				windows.undock(own);
@@ -77,7 +81,14 @@ export function TabGroup({
 	const tg = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const el = tg.current;
-		if (!slim || !el || typeof ResizeObserver === "undefined") return;
+		if (!slim || !el) return;
+		if (mode === "ear" && earSide) {
+			el.dataset.tier = earSide === "top" || earSide === "bottom" ? "m" : "xs";
+			return () => {
+				delete el.dataset.tier;
+			};
+		}
+		if (typeof ResizeObserver === "undefined") return;
 		const set = (w: number) => {
 			el.dataset.tier = w >= SLIM_WIDE ? "m" : w >= SLIM_MID ? "s" : "xs";
 		};
@@ -88,7 +99,7 @@ export function TabGroup({
 			ro.disconnect();
 			delete el.dataset.tier;
 		};
-	}, [slim]);
+	}, [slim, mode, earSide]);
 	return (
 		<div ref={tg} className={`tg ${mode === "edge" ? "tg-edge" : ""} ${slim ? "tg-slim" : ""}`}>
 			<div className="tg-strip" data-strip={own} data-tabs={group.tabs.join(",")} onMouseDown={startGroup} onDoubleClick={() => (slim ? undefined : mode === "float" ? windows.maximize(own) : windows.undock(own))}>
@@ -129,9 +140,6 @@ export function TabGroup({
 							<Icon name="winFloat" size={14} />
 						</button>
 					)}
-					<button title={tr("Iznest atsevišķā logā (otrs monitors); aizverot logu, tas atgriežas")} aria-label={tr("Iznest atsevišķā logā")} onClick={() => windows.popOut(own)}>
-						<Icon name="winPop" size={14} />
-					</button>
 					{mode !== "edge" && (
 						<button title={mode === "dock" ? tr("Sakļaut joslu") : tr("Minimizēt")} aria-label={mode === "dock" ? tr("Sakļaut joslu") : tr("Minimizēt")} onClick={() => windows.collapse(own, true)}>
 							<Icon name="winMin" size={14} />

@@ -33,7 +33,7 @@ import { snapshotAppData } from "../core/safe-file.js";
 import { ProjectEngine } from "./engine.js";
 import { RevitClient, defaultServerJs, launchSpec, localAppDataDir, resolveRevitLaunch, setBundledRevitDir, bundledRevitDir } from "../revit/client.js";
 import { syncAddins } from "../revit/addin-install.js";
-import { revitRead } from "../revit/commands.js";
+import { revitAgentWorking, revitRead } from "../revit/commands.js";
 import { SessionRefused, pickSession } from "../revit/target.js";
 import { revitExport } from "../revit/exports.js";
 import { captureRevision, isWorkCopy, projectSession } from "../revit/revision.js";
@@ -279,6 +279,7 @@ const session = new AgentSession({
 			return { ok: false, title: "vairākas Revit sesijas", hint: `Revit izmaiņa NAV izpildīta, un lietotājs partiju NENORAIDĪJA. ${e.message}` };
 		}
 	},
+	revitAgentWorking: (pid) => revitState.session((r) => revitAgentWorking(r, pid), null).catch(() => null),
 	isWorkCopyPath: (projectId, path) => {
 		try {
 			return !!projectId && isWorkCopy(registry.store(projectId), path);
@@ -346,6 +347,9 @@ try {
 	log(`revit add-in: sync failed: ${(e as Error).message}`);
 }
 const revit = new RevitClient(() => resolveRevitLaunch(settings.get()), process.execPath);
+// A connection of its own for the popup handling's question "is Revit doing the agent's work?" (get_dialog_state): the main connection runs one call at a time, and a call
+// that waits for the very popup in question would hold this one behind it. Short timeout: the add-in answers on its socket thread at once.
+const revitState = new RevitClient(() => resolveRevitLaunch(settings.get()), process.execPath, 15_000);
 // Every call of the app's own connection selects its Revit session first (revit/target.ts). A screen's call that names no project takes the one session that holds a working copy of any of
 // the app's projects; one about a project takes that project's (projectSession: the screens' handlers, the check and the revision).
 revit.pick = pickSession(() => ({
@@ -538,7 +542,7 @@ app.whenReady().then(() => {
 let closing = false;
 async function shutdown(): Promise<void> {
 	pageRenderer.close();
-	const closeAll = Promise.allSettled([searchIndex.dispose(), session.shutdown(), revit.close(), ocr.close(), claudeAccount.dispose(), antigravityAccount.dispose()]);
+	const closeAll = Promise.allSettled([searchIndex.dispose(), session.shutdown(), revit.close(), revitState.close(), ocr.close(), claudeAccount.dispose(), antigravityAccount.dispose()]);
 	popouts.closeAll();
 	await Promise.race([closeAll, new Promise((r) => setTimeout(r, 4000))]);
 }

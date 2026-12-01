@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { dialogTools, describe, runDialogAgent, type DialogAgentDeps } from "../src/agent/dialog-agent.ts";
-import { dialogNoticesTool, DialogWatch, Notices } from "../src/agent/dialog-watch.ts";
+import { dialogTools, describe, newPopupShared, runDialogAgent, type DialogAgentDeps } from "../src/agent/dialog-agent.ts";
+import { dialogNoticesTool, DialogWatch, Notices, PopupOwners } from "../src/agent/dialog-watch.ts";
 import { appendDialogLog, assess, buttonAt, buttonKind, chatLine, decide, dialogLogFile, pathsIn, revitInternal, type DialogLogLine, type DialogWindow, type PolicyContext } from "../src/revit/dialog-policy.ts";
 import { normalizePopup, RevitScreen } from "../src/revit/screen.ts";
 import { LockRegistry } from "../src/agent/locks.ts";
@@ -94,8 +94,13 @@ test("a save question allows only Cancel or Close; Yes and No would save or disc
 	assert.equal(decide(d, { type: "press", name: "Cancel" }, ctx).ok, true);
 });
 
-test("sign-in, licence, crash and typing popups are the user's: nothing is clicked, not even Escape", () => {
-	for (const d of [popup({ title: "Autodesk sign in", text: "Please sign in to continue.", buttons: ["OK", "Cancel"] }), popup({ title: "Revit", text: "Revit has encountered a problem and is not responding.", buttons: ["Close"] }), popup({ text: "Name the view", edits: 1, buttons: ["OK", "Cancel"] })]) {
+test("sign-in, licence, password and crash popups are the user's: nothing is clicked or typed, not even Escape; a field to fill in is not the user's by itself (full computer use, 2026-12-01)", () => {
+	const name = popup({ text: "Name the view", edits: 1, buttons: ["OK", "Cancel"] });
+	assert.equal(assess(name, ctx).person, false);
+	assert.equal(decide(name, { type: "type", text: "Stāvs 1" }, ctx).ok, true);
+	const pw = popup({ title: "Revit", text: "Enter the password", edits: 1, buttons: ["OK", "Cancel"] });
+	assert.equal(decide(pw, { type: "type", text: "x" }, ctx).ok, false);
+	for (const d of [popup({ title: "Autodesk sign in", text: "Please sign in to continue.", buttons: ["OK", "Cancel"] }), popup({ title: "Revit", text: "Revit has encountered a problem and is not responding.", buttons: ["Close"] }), pw]) {
 		const as = assess(d, ctx);
 		assert.equal(as.person, true);
 		const r = decide(d, { type: "press", name: "Cancel" }, ctx);
@@ -150,7 +155,7 @@ test("a press that reports an error is never followed by a second press or a cli
 		seesImages: false,
 		sleep: async () => undefined,
 	} as DialogAgentDeps;
-	const tools = dialogTools(deps, { actions: 0, person: false, cleared: false, lastPoint: null });
+	const tools = dialogTools(deps, { actions: 0, person: false, cleared: false });
 	const r = await tools.find((t) => t.name === "screen_press")!.execute("1", { button: "OK" } as never);
 	assert.deepEqual(calls, ["press"]);
 	assert.equal(r.isError, true);
@@ -165,20 +170,54 @@ test("Revit's hidden «<guid>Monitor» window is no popup", async () => {
 	assert.deepEqual((await s.popups()).map((p) => p.hwnd), [1]);
 });
 
-test("clicks: on a button yes, on the popup's blank part, a check box or outside it no; the title-bar × counts as Close; only Escape is a key", () => {
+test("clicks are decided on the control the screen finds under the point (the probe), never on the model's word; keys by the rules", () => {
 	const d = popup({ buttons: ["OK", "Cancel"], checkboxes: ["Do not show this again"] });
 	const ok = centreOf(d, 0);
+	const at = (controlType: string, name = "", where: "popup" | "dropdown" | "other" = "popup", enabled = true) => ({ where, controlType, name, enabled });
 	assert.equal(buttonAt(d, ok.x, ok.y)?.name, "OK");
-	assert.deepEqual(decide(d, { type: "click", ...ok }, ctx), { ok: true, button: "OK", kind: "ok" });
-	assert.equal(decide(d, { type: "click", x: 600, y: 350 }, ctx).ok, false, "blank part");
-	assert.equal(decide(d, { type: "click", x: 50, y: 50 }, ctx).ok, false, "outside the popup");
-	const x = decide(d, { type: "click", x: d.rect.right - 20, y: d.rect.top + 12 }, ctx);
+	assert.deepEqual(decide(d, { type: "click", ...ok, probe: at("Button", "OK") }, ctx), { ok: true, button: "OK", kind: "ok" });
+	// a field, a list, a check box: answers nothing (must carry a name; unnamed controls are refused below)
+	const free = decide(d, { type: "click", x: 600, y: 350, probe: at("Edit", "Name") }, ctx);
+	assert.equal(free.ok && free.kind, "unknown");
+	// another window lies at the point, or a control the app does not know, or a button/edit with no name: no
+	assert.equal(decide(d, { type: "click", x: 50, y: 50, probe: at("", "", "other") }, ctx).ok, false, "outside the popup");
+	assert.equal(decide(d, { type: "click", x: 600, y: 350, probe: at("Pane") }, ctx).ok, false, "a pane can be a drawn button");
+	assert.equal(decide(d, { type: "click", x: 600, y: 350, probe: at("Edit") }, ctx).ok, false, "an unnamed edit");
+	assert.equal(decide(d, { type: "click", x: 600, y: 350, probe: at("Button") }, ctx).ok, false, "an unnamed button");
+	assert.equal(decide(d, { type: "click", ...ok, probe: at("Button", "OK", "popup", false) }, ctx).ok, false, "greyed out");
+	// what lies under the point counts, not the button list: a Delete button under a point where the list read OK is refused
+	assert.equal(decide(d, { type: "click", ...ok, probe: at("Button", "Delete") }, ctx).ok, false);
+	// the title-bar close box (Windows names it Close) is Close
+	const x = decide(d, { type: "click", x: d.rect.right - 20, y: d.rect.top + 12, probe: at("Button", "Close") }, ctx);
 	assert.equal(x.ok && x.kind, "close");
+	// no probe (an older caller): only a button the tree read, or the title-bar box; a blank part is refused, nothing is taken on trust
+	assert.equal(decide(d, { type: "click", ...ok }, ctx).ok, true);
+	assert.equal(decide(d, { type: "click", x: 600, y: 350 }, ctx).ok, false);
 	assert.equal(decide(d, { type: "key", key: "Escape" }, ctx).ok, true);
-	assert.equal(decide(d, { type: "key", key: "Enter" }, ctx).ok, false);
+	// a plain popup whose buttons are all allowed answers: Enter, Space and Alt+letter may press whichever; moving keys always
+	assert.equal(decide(d, { type: "key", key: "Enter" }, ctx).ok, true);
+	assert.equal(decide(d, { type: "key", key: "Alt+O" }, ctx).ok, true);
+	assert.equal(decide(d, { type: "key", key: "Shift + Tab" }, ctx).ok, true);
 	assert.equal(decide(d, { type: "key", key: "a" }, ctx).ok, false);
-	// × on a data-losing popup is Close: allowed; on a person's popup: not
-	assert.equal(decide(popup({ text: "This will delete elements.", buttons: ["OK"] }), { type: "click", x: 790, y: 310 }, ctx).ok, true);
+	assert.equal(decide(d, { type: "key", key: "F5" }, ctx).ok, false);
+	// a popup that can lose data: Enter could press the losing button, so no; Tab still moves; Delete (an editing key) no
+	const loss = popup({ text: "This will delete 3 elements.", buttons: ["OK", "Cancel"] });
+	assert.equal(decide(loss, { type: "key", key: "Enter" }, ctx).ok, false);
+	assert.equal(decide(loss, { type: "key", key: "Delete" }, ctx).ok, false);
+	assert.equal(decide(loss, { type: "key", key: "Tab" }, ctx).ok, true);
+	assert.equal(decide(loss, { type: "click", x: 600, y: 350, probe: at("Edit") }, ctx).ok, false, "no click into a field of a data-losing popup");
+	// a popup with a destructive button, or with a button the app does not know, or whose buttons were not read: Enter may be the default of any, so no
+	assert.equal(decide(popup({ text: "Choose", buttons: ["Delete", "Keep"] }), { type: "key", key: "Enter" }, ctx).ok, false);
+	assert.equal(decide(popup({ text: "Choose", buttons: ["Open Manage Links", "Cancel"] }), { type: "key", key: "Alt+O" }, ctx).ok, false);
+	assert.equal(decide(popup({ text: "Choose", buttons: [] }), { type: "key", key: "Space" }, ctx).ok, false);
+	// an original model named: nothing typed, no moving inside it, only Cancel or Close
+	const orig = popup({ text: "Save B:\\Projects\\House.rvt as?", edits: 1, buttons: ["Save", "Cancel"] });
+	assert.equal(decide(orig, { type: "type", text: "x" }, ctx).ok, false);
+	assert.equal(decide(orig, { type: "click", x: 600, y: 350, probe: at("Edit") }, ctx).ok, false);
+	assert.equal(decide(orig, { type: "key", key: "Tab" }, ctx).ok, false);
+	assert.equal(decide(orig, { type: "key", key: "Enter" }, ctx).ok, false);
+	// × on a data-losing popup is Close: allowed
+	assert.equal(decide(popup({ text: "This will delete elements.", buttons: ["OK"] }), { type: "click", x: 790, y: 310, probe: at("Button", "Close") }, ctx).ok, true);
 });
 
 test("the script's single-popup answer (an object, not a list) and missing parts read the same as a list", () => {
@@ -243,17 +282,30 @@ function fakeScreen(initial: DialogWindow[]) {
 			s.actions.push(`press ${name}`);
 			s.popupsNow = [];
 		},
+		listOpenNow: false,
+		async listOpen() {
+			return s.listOpenNow;
+		},
+		// what the screen script would find under the point: a read button, the popup's blank part (a text), or another window outside it
+		async probe(_h: number, x: number, y: number) {
+			const d = s.popupsNow[0];
+			const b = d && buttonAt(d, x, y);
+			if (b) return { where: "popup" as const, controlType: "Button", name: b.name, enabled: b.enabled !== false, listOpen: s.listOpenNow };
+			if (d && x >= d.rect.left && x <= d.rect.right && y >= d.rect.top && y <= d.rect.bottom) return { where: "popup" as const, controlType: "Text", name: "", enabled: true, listOpen: s.listOpenNow };
+			return { where: "other" as const, controlType: "", name: "", enabled: false, listOpen: s.listOpenNow };
+		},
 	};
 	return s;
 }
 
 function toolsOf(screen: ReturnType<typeof fakeScreen>) {
 	const logs: Omit<DialogLogLine, "at" | "source">[] = [];
-	const state = { actions: 0, person: false, cleared: false, lastPoint: null as { x: number; y: number } | null };
-	const deps: DialogAgentDeps = { screen, ctx, log: (l) => logs.push(l), run: async () => undefined, base: {} as never, signal: new AbortController().signal, seesImages: true, sleep: async () => undefined };
+	const state = { actions: 0, person: false, cleared: false };
+	const shared = newPopupShared();
+	const deps: DialogAgentDeps = { screen, shared, ctx, log: (l) => logs.push(l), run: async () => undefined, base: {} as never, signal: new AbortController().signal, seesImages: true, sleep: async () => undefined };
 	const tools = Object.fromEntries(dialogTools(deps, state).map((t) => [t.name, t]));
 	const call = async (name: string, args: object) => (await (tools[name] as any).execute("id", args)) as { content: { type: string; text?: string }[]; isError?: boolean };
-	return { call, logs, state };
+	return { call, logs, state, shared };
 }
 
 test("the helper's tools: look gives the text, the buttons and a picture; pressing Cancel clears the popup and is logged", async () => {
@@ -290,13 +342,14 @@ test("the helper's tools: a refused answer does nothing on the screen and says w
 	assert.deepEqual(lic.actions, []);
 });
 
-test("the helper's tools: a click needs a button under it; a moved mouse (the user's hand) stops the next click", async () => {
+test("the helper's tools: a click is checked against what lies under the point; a moved mouse (the user's hand) stops the next click", async () => {
 	const d = popup({ buttons: ["OK", "Cancel"] });
 	const screen = fakeScreen([d]);
-	const { call, state } = toolsOf(screen);
-	const miss = await call("screen_click", { x: 600, y: 350 });
+	const { call, shared } = toolsOf(screen);
+	const miss = await call("screen_click", { x: 50, y: 50 });
 	assert.equal(miss.isError, true);
-	state.lastPoint = { x: 10, y: 10 };
+	assert.match(miss.content[0].text!, /not on this popup/);
+	shared.lastPoint = { x: 10, y: 10 };
 	screen.cursorAt = { x: 900, y: 900 };
 	const busy = await call("screen_click", { ...centreOf(d, 1) });
 	assert.match(busy.content[0].text!, /moving the mouse/);
@@ -306,10 +359,10 @@ test("the helper's tools: a click needs a button under it; a moved mouse (the us
 	assert.equal(screen.actions.length, 1);
 });
 
-test("Escape is the only key; with no buttons read it still works (the popup's own Cancel)", async () => {
+test("keys outside the list are never sent; with no buttons read Escape still works (the popup's own Cancel)", async () => {
 	const screen = fakeScreen([popup({ buttons: [] })]);
 	const { call } = toolsOf(screen);
-	assert.equal((await call("screen_key", { key: "Enter" })).isError, true);
+	assert.equal((await call("screen_key", { key: "F5" })).isError, true);
 	await call("screen_key", { key: "Escape" });
 	assert.deepEqual(screen.actions, ["key Escape"]);
 });
@@ -344,7 +397,7 @@ test("runDialogAgent: starts the run with the popup text, a picture, the six too
 	);
 	assert.match(seen.prompt, /Highlighted elements overlap/);
 	assert.equal(seen.images.length, 1);
-	assert.deepEqual(seen.extraTools.map((t: any) => t.name).sort(), ["ask_user", "screen_click", "screen_key", "screen_look", "screen_press", "screen_wait"]);
+	assert.deepEqual(seen.extraTools.map((t: any) => t.name).sort(), ["ask_user", "screen_click", "screen_key", "screen_look", "screen_press", "screen_type", "screen_wait"]);
 	assert.match(seen.systemPrompt, /Never press Delete/);
 	assert.deepEqual(seen.mcp, {});
 	assert.deepEqual([out.cleared, out.person, out.actions, out.report], [true, false, 1, "Pressed OK; the popup is gone."]);
@@ -365,6 +418,7 @@ function watch(opts: { popups: () => DialogWindow[]; act?: boolean; active?: boo
 		log: (l) => logs.push(l),
 		act: () => opts.act !== false,
 		active: () => opts.active !== false,
+		owners: new PopupOwners(async () => true),
 		graceMs: 8000,
 		maxTries: 2,
 		now: () => t,
@@ -437,7 +491,8 @@ test("watcher: in the minutes after an agent's Revit call (none waiting now) a p
 	const helped: number[] = [];
 	let t = 0;
 	let waiting = false;
-	const w = new DialogWatch({ screen: { popups: async () => [popup()] }, help: async (p) => (helped.push(p.length), { cleared: false, person: false, report: "" }), log: (l) => logs.push(l), act: () => true, active: () => true, waiting: () => waiting, graceMs: 8000, now: () => t });
+	const owners = new PopupOwners(async () => true);
+	const w = new DialogWatch({ screen: { popups: async () => [popup()] }, help: async (p) => (helped.push(p.length), { cleared: false, person: false, report: "" }), log: (l) => logs.push(l), act: () => true, active: () => true, waiting: () => waiting, owners, graceMs: 8000, now: () => t });
 	for (const at of [0, 9000, 12000]) {
 		t = at;
 		await w.tick();
@@ -446,7 +501,7 @@ test("watcher: in the minutes after an agent's Revit call (none waiting now) a p
 	assert.deepEqual(logs.map((l) => l.action), ["seen", "person"]);
 	// a call waiting for it: the helper gets it (a new popup)
 	waiting = true;
-	const w2 = new DialogWatch({ screen: { popups: async () => [popup()] }, help: async (p) => (helped.push(p.length), { cleared: true, person: false, report: "" }), log: () => undefined, act: () => true, active: () => true, waiting: () => waiting, graceMs: 8000, now: () => t });
+	const w2 = new DialogWatch({ screen: { popups: async () => [popup()] }, help: async (p) => (helped.push(p.length), { cleared: true, person: false, report: "" }), log: () => undefined, act: () => true, active: () => true, waiting: () => waiting, owners: new PopupOwners(async () => true), graceMs: 8000, now: () => t });
 	t = 0;
 	await w2.tick();
 	t = 9000;
@@ -461,6 +516,7 @@ test("watcher: a screen that cannot be read (locked, no script) is said once and
 		help: async () => ({ cleared: true, person: false, report: "" }),
 		log: (l) => logs.push(l),
 		act: () => true,
+		owners: new PopupOwners(async () => true),
 	});
 	await w.tick();
 	await w.tick();
@@ -525,6 +581,22 @@ for (const specialist of [false, true])
 		});
 		assert.equal(offered, true);
 		assert.equal(blocked, undefined);
+	});
+
+// the agent's own computer use on Revit's popups (2026-12-01): offered with the Revit server, run without a click (the app's rules decide what may be pressed)
+for (const specialist of [false, true])
+	test(`popup_* tools are offered to ${specialist ? "a specialist" : "the lead"} with a Revit tool, and the gate lets them run`, { skip: process.platform !== "win32" && "Windows only (no screen elsewhere)" }, async () => {
+		let names: string[] = [];
+		const blocked: Record<string, unknown> = {};
+		await revitRun({
+			specialist,
+			engine: async (r) => {
+				names = (r.extraTools ?? []).map((t) => t.name).filter((n) => n.startsWith("popup_"));
+				for (const n of names) blocked[n] = await r.beforeToolCall?.({ toolCall: { name: n, id: n, arguments: {} }, args: {}, assistantMessage: { content: [{ type: "toolCall", id: n, name: n, arguments: {} }] } } as never, new AbortController().signal);
+			},
+		});
+		assert.deepEqual(names.sort(), ["popup_click", "popup_key", "popup_look", "popup_press", "popup_type", "popup_wait"]);
+		for (const n of names) assert.equal(blocked[n], undefined, n);
 	});
 
 // the real watcher and the real powershell.exe, on a stand-in script that only prints one invented popup: nothing on the screen is read or touched

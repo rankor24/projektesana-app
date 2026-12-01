@@ -96,7 +96,7 @@ function PathsPage({ x }: { x: SettingsCtx }) {
 							<input type="checkbox" checked={s.revitDialogsOnScreen !== false} onChange={(e) => act(() => call("settings.set", { revitDialogsOnScreen: e.target.checked }))} />
 							<span>{tr("Revit logus atbild ekrāna palīgs")}</span>
 						</label>
-						<div className="dim small">{tr("Ieslēgts: ja Revit logs paliek atvērts, kamēr aģents gaida Revit, ekrāna palīgs (AI ar peli un Esc taustiņu, tikai Revit logos) to aizver ar drošāko atbildi: Atcelt, Aizvērt vai Nē. Nekad nespiež Dzēst, Pārrakstīt, Saglabāt vai Sinhronizēt un neskar oriģinālos modeļus; pieteikšanās, licences un avāriju logus atstāj tev. Katra darbība ir čatā un žurnālā revit-dialogs.jsonl. Izslēgts: lietotne tikai pasaka tev, ka logs gaida.")}</div>
+						<div className="dim small">{tr("Ieslēgts: ja Revit logs paliek atvērts, kamēr aģents strādā ar Revit, to aizver ekrāna palīgs vai pats aģents (pilna datora vadība, bet tikai Revit uznirstošajos logos: attēls, pele, taustiņi, teksts) ar drošāko atbildi: Atcelt, Aizvērt vai Nē; Revit kļūdas logā («cannot be ignored») Atcelt, un izmaiņa nenotiek. Nekad nespiež Dzēst, Pārrakstīt, Saglabāt vai Sinhronizēt un neskar oriģinālos modeļus; pieteikšanās, licences, avāriju logus un Revit brīdinājumu logu atstāj tev. Katra darbība ir čatā un žurnālā revit-dialogs.jsonl. Izslēgts: lietotne tikai pasaka tev, ka logs gaida.")}</div>
 					</>
 				)}
 			</Block>

@@ -42,12 +42,25 @@ export interface Vp {
 /** `restore`: the geometry to go back to after a maximize (BIM Crew WindowState.restore) */
 export type FloatPlace = { kind: "float"; z: number; restore?: Geo } & Geo;
 export type DockPlace = { kind: "dock"; side: Side; size: number; collapsed: boolean };
+export const WORKSPACE_HOST = "workspace";
+export const EAR_SNAP = 24;
+/** The comment tools attached like a sticker / ear to one side of a window or the workspace (0..1 along that side). */
+export type EarPlace = { kind: "ear"; host: string; side: Side; offset: number };
+export interface EarHostRect {
+	id: string;
+	label: string;
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+	inside?: boolean;
+}
 /**
  * The slim column between the chat and the canvas (the board's purple "Comment Tools" column, 95 px, beside the chat on every
  * page). One group at most, like a dock side; it is the comment tool bar's default place, and any window can be put there.
  */
 export type EdgePlace = { kind: "edge" };
-export type Restorable = FloatPlace | DockPlace | EdgePlace;
+export type Restorable = FloatPlace | DockPlace | EdgePlace | EarPlace;
 export type Place = Restorable | { kind: "min"; from: Restorable } | { kind: "pop"; from: Restorable };
 
 export interface Group {
@@ -104,6 +117,8 @@ export const groupOf = (l: Layout, id: string): Group | undefined => l.groups.fi
 export const allWindows = (l: Layout): string[] => l.groups.flatMap((g) => g.tabs);
 export const dockGroup = (l: Layout, side: Side): Group | undefined => l.groups.find((g) => g.place.kind === "dock" && g.place.side === side);
 export const edgeGroup = (l: Layout): Group | undefined => l.groups.find((g) => g.place.kind === "edge");
+export const earGroup = (l: Layout): Group | undefined => l.groups.find((g) => g.place.kind === "ear");
+const clampOffset = (v: number): number => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5);
 /** The edge column's width: one column of tool icons (their names are in the tooltips). */
 export const EDGE_SIZE = 52;
 export const floatGroups = (l: Layout): Group[] => l.groups.filter((g) => g.place.kind === "float").sort((a, b) => (a.place as FloatPlace).z - (b.place as FloatPlace).z);
@@ -300,30 +315,50 @@ export function dock(l: Layout, id: string, side: Side, vp: Vp, opts: { whole?: 
  * Puts a window in the edge column beside the chat: it joins the column's group as a tab, or starts it. `whole` moves its
  * whole group (the same rule as `dock`).
  */
-export function toEdge(l: Layout, id: string, opts: { whole?: boolean } = {}): Layout {
+export function toEdge(l: Layout, id: string, opts: { whole?: boolean } = {}, vp: Vp = { w: 1440, h: 900 }): Layout {
 	const g0 = groupOf(l, id);
 	if (!g0) return l;
-	// the comment tools never share the column with another window (2.23.2): the layout is left exactly as it was
+	const ids = opts.whole ? [...g0.tabs] : [id];
+	// the comment tools never share the column with another window (2.23.2): if another window tries to join them there,
+	// the layout stays as it was; if the tools themselves are sent home while something else sits in the edge column, the
+	// occupant is evicted to the bottom dock so the button always works
 	const there = edgeGroup(l);
-	if (there && there !== g0 && mixesTools(there.tabs, opts.whole ? g0.tabs : [id])) return l;
-	l = remember(l, g0);
+	if (there && there !== g0 && mixesTools(there.tabs, ids)) {
+		if (!toolsAlone(ids)) return l;
+		const wasActive = there.active;
+		for (const t of [...there.tabs]) l = dock(l, t, "bottom", vp, { size: DEFAULT_DOCK_H });
+		if (groupOf(l, wasActive)) l = { ...l, groups: l.groups.map((x) => (x.tabs.includes(wasActive) ? { ...x, active: wasActive } : x)) };
+	}
+	const g1 = groupOf(l, id);
+	if (!g1) return l;
+	l = remember(l, g1);
 	const g = groupOf(l, id)!;
-	const ids = opts.whole ? [...g.tabs] : [id];
-	if (g.place.kind === "edge" && ids.length === g.tabs.length) return focus(l, id);
+	const moveIds = opts.whole ? [...g.tabs] : [id];
+	if (g.place.kind === "edge" && moveIds.length === g.tabs.length) return focus(l, id);
 	let next = l;
-	for (const t of ids) next = detach(next, t).layout;
+	for (const t of moveIds) next = detach(next, t).layout;
 	const target = edgeGroup(next);
-	const active = opts.whole && ids.includes(g.active) ? g.active : id;
+	const active = opts.whole && moveIds.includes(g.active) ? g.active : id;
 	next = target
-		? { ...next, groups: next.groups.map((x) => (x === target ? { tabs: [...x.tabs.filter((t) => !ids.includes(t)), ...ids], active, place: x.place } : x)) }
-		: { ...next, groups: [...next.groups, { tabs: ids, active, place: { kind: "edge" } }] };
+		? { ...next, groups: next.groups.map((x) => (x === target ? { tabs: [...x.tabs.filter((t) => !moveIds.includes(t)), ...moveIds], active, place: x.place } : x)) }
+		: { ...next, groups: [...next.groups, { tabs: moveIds, active, place: { kind: "edge" } }] };
 	return { ...next, focused: id };
 }
 
-/** The group a window is in leaves its side (or the edge column) and floats (the whole group, as one window). */
+/** Sticks the comment tools as a sticker / ear to one side of a window or the workspace (keeping its remembered floating size). */
+export function attachEar(l: Layout, id: string, host: string, side: Side, offset: number): Layout {
+	const g0 = groupOf(l, id);
+	if (!g0 || !toolsAlone(g0.tabs)) return l;
+	if (host !== WORKSPACE_HOST && (host === TOOLS || !groupOf(l, host))) return l;
+	l = remember(l, g0);
+	const g = groupOf(l, id)!;
+	return { ...l, groups: l.groups.map((x) => (x === g ? { ...x, place: { kind: "ear", host, side, offset: clampOffset(offset) } } : x)), focused: id };
+}
+
+/** The group a window is in leaves its side, the edge column or its ear host and floats (the whole group, as one window). */
 export function undock(l: Layout, id: string, vp: Vp): Layout {
 	const g = groupOf(l, id);
-	if (!g || (g.place.kind !== "dock" && g.place.kind !== "edge")) return l;
+	if (!g || (g.place.kind !== "dock" && g.place.kind !== "edge" && g.place.kind !== "ear")) return l;
 	const place = floatPlace(l, vp, g.place, id, g.tabs);
 	return { ...l, groups: l.groups.map((x) => (x === g ? { ...x, place } : x)), focused: id };
 }
@@ -332,7 +367,11 @@ export function undock(l: Layout, id: string, vp: Vp): Layout {
 export function pullOut(l: Layout, id: string, vp: Vp, at?: { x: number; y: number }): Layout {
 	const g = groupOf(l, id);
 	if (!g) return l;
-	if (g.tabs.length === 1) return g.place.kind === "dock" || g.place.kind === "edge" ? undock(l, id, vp) : l;
+	if (g.tabs.length === 1) {
+		if (g.place.kind !== "dock" && g.place.kind !== "edge" && g.place.kind !== "ear") return l;
+		const u = undock(l, id, vp);
+		return at ? move(u, id, at.x, at.y, vp) : u;
+	}
 	const { layout } = detach(l, id);
 	const place = floatPlace(layout, vp, g.place, id);
 	const moved = at ? { ...place, ...clampGeo({ ...place, x: at.x, y: at.y }, vp, minWOf([id])) } : place;
@@ -368,13 +407,29 @@ export function reorder(l: Layout, id: string, index: number): Layout {
 	return { ...l, groups: l.groups.map((x) => (x === g ? { ...x, tabs } : x)) };
 }
 
-/** Closes a window. The chat is refused (it can only be collapsed). */
+/** Closes a window. The chat is refused (it can only be collapsed). If the comment tools sat as an ear on it, they re-anchor to a remaining tab or float at their own size. */
 export function close(l: Layout, id: string): Layout {
-	if (id === CHAT || !groupOf(l, id)) return l;
-	const { layout } = detach(remember(l, groupOf(l, id)), id);
-	const filters = { ...layout.filters };
+	if (id === CHAT) return l;
+	const hostBefore = groupOf(l, id);
+	if (!hostBefore) return l;
+	const { layout } = detach(remember(l, hostBefore), id);
+	const restTab = hostBefore.tabs.find((t) => t !== id);
+	const restGroup = restTab ? groupOf(layout, restTab) : undefined;
+	let next = layout;
+	const toolsG = groupOf(next, TOOLS);
+	if (toolsG) {
+		const fallbackFloat = (): FloatPlace => ({ kind: "float", z: topZ(next) + 1, ...(next.sizes?.[TOOLS] ?? { x: 120, y: 110, ...FLOAT_SIZE[TOOLS] }) });
+		if (toolsG.place.kind === "ear" && toolsG.place.host === id) {
+			const place: Place = restGroup ? { ...toolsG.place, host: restGroup.active } : fallbackFloat();
+			next = { ...next, groups: next.groups.map((x) => (x === toolsG ? { ...x, place } : x)) };
+		} else if ((toolsG.place.kind === "min" || toolsG.place.kind === "pop") && toolsG.place.from.kind === "ear" && toolsG.place.from.host === id) {
+			const from: Restorable = restGroup ? { ...toolsG.place.from, host: restGroup.active } : fallbackFloat();
+			next = { ...next, groups: next.groups.map((x) => (x === toolsG ? { ...x, place: { kind: toolsG.place.kind, from } as Place } : x)) };
+		}
+	}
+	const filters = { ...next.filters };
 	delete filters[id];
-	return { ...layout, filters, focused: layout.focused === id ? (dockGroup(layout, "left")?.active ?? null) : layout.focused };
+	return { ...next, filters, focused: next.focused === id ? (dockGroup(next, "left")?.active ?? null) : next.focused };
 }
 export const canClose = (id: string) => id !== CHAT;
 
@@ -394,13 +449,13 @@ export function reopen(l: Layout, id: string, def: Layout, vp: Vp): Layout {
 	return p.kind === "dock" ? dock(opened, id, p.side, vp, { size: p.size }) : p.kind === "edge" ? toEdge(opened, id) : opened;
 }
 
-/** Collapses a docked group to a strip, or minimises a floating one. Works for the chat. */
+/** Collapses a docked group to a strip, or minimises a floating / edge / ear one. Works for the chat. */
 export function collapse(l: Layout, id: string, on = true): Layout {
 	const g = groupOf(l, id);
 	if (!g) return l;
 	const p = g.place;
 	if (p.kind === "dock") return { ...l, groups: l.groups.map((x) => (x === g ? { ...x, place: { ...p, collapsed: on } } : x)) };
-	if ((p.kind === "float" || p.kind === "edge") && on) return { ...l, groups: l.groups.map((x) => (x === g ? { ...x, place: { kind: "min", from: p } } : x)) };
+	if ((p.kind === "float" || p.kind === "edge" || p.kind === "ear") && on) return { ...l, groups: l.groups.map((x) => (x === g ? { ...x, place: { kind: "min", from: p } } : x)) };
 	if (p.kind === "min" && !on) return { ...l, groups: l.groups.map((x) => (x === g ? { ...x, place: p.from } : x)) };
 	return l;
 }
@@ -433,6 +488,7 @@ export function popIn(l: Layout, id: string, vp: Vp): Layout {
 	// 2.23.2), that is where it stays, not at the 720 px default
 	if (from.kind === "dock") return dock(addGroup(layout, id, { kind: "float", z: topZ(layout) + 1, ...newFloatGeo(layout, vp, id) }), id, from.side, vp, { size: from.size });
 	if (from.kind === "edge") return toEdge(addGroup(layout, id, { kind: "float", z: topZ(layout) + 1, ...newFloatGeo(layout, vp, id) }), id);
+	if (from.kind === "ear") return attachEar(addGroup(layout, id, { kind: "float", z: topZ(layout) + 1, ...newFloatGeo(layout, vp, id) }), id, from.host, from.side, from.offset);
 	return { ...layout, groups: [...layout.groups, { tabs: [id], active: id, place: { ...from, z: topZ(layout) + 1 } }], focused: id };
 }
 export const poppedOut = (l: Layout): string[] => l.groups.filter((g) => g.place.kind === "pop").flatMap((g) => g.tabs);
@@ -472,7 +528,11 @@ export function filterLayout(l: Layout, shown: (id: string) => boolean): Layout 
 
 // ---- drag targets ----
 
-export type DropTarget = { kind: "side"; side: Side } | { kind: "tabs"; targetId: string } | null;
+export type DropTarget =
+	| { kind: "side"; side: Side }
+	| { kind: "tabs"; targetId: string }
+	| { kind: "ear"; host: string; side: Side; offset: number; line: { x: number; y: number; w: number; h: number }; label: string }
+	| null;
 export const EDGE = 48;
 
 /** Which side a dragged window docks to when the pointer is within `edge` px of a screen edge (nearest edge in a corner). */
@@ -544,6 +604,37 @@ export function tabIndexAt(tabs: { x: number; w: number }[], x: number): number 
 	return i < 0 ? tabs.length : i;
 }
 
+/**
+ * Nearest edge of an in-app window or workspace within `snap` px when dragging the comment tools as a sticker / ear.
+ * Prefers a floating/docked window edge over the workspace edge when both are within reach. Returns null outside `snap`
+ * so normal floating drops anywhere else stay unaffected.
+ */
+export function earTarget(hosts: readonly EarHostRect[], x: number, y: number, snap = EAR_SNAP): Extract<DropTarget, { kind: "ear" }> | null {
+	type Hit = Extract<DropTarget, { kind: "ear" }> & { dist: number; inside: boolean };
+	const hits: Hit[] = [];
+	for (const h of hosts) {
+		if (h.w < 40 || h.h < 40) continue;
+		const alongY = y >= h.y - snap && y <= h.y + h.h + snap;
+		const alongX = x >= h.x - snap && x <= h.x + h.w + snap;
+		const ox = clampOffset((x - h.x) / h.w);
+		const oy = clampOffset((y - h.y) / h.h);
+		const candidates: [Side, number, boolean, number, { x: number; y: number; w: number; h: number }][] = [
+			["left", Math.abs(x - h.x), alongY, oy, { x: h.inside ? h.x : h.x - 2, y: h.y, w: 4, h: h.h }],
+			["right", Math.abs(x - (h.x + h.w)), alongY, oy, { x: h.inside ? h.x + h.w - 4 : h.x + h.w - 2, y: h.y, w: 4, h: h.h }],
+			["top", Math.abs(y - h.y), alongX, ox, { x: h.x, y: h.inside ? h.y : h.y - 2, w: h.w, h: 4 }],
+			["bottom", Math.abs(y - (h.y + h.h)), alongX, ox, { x: h.x, y: h.inside ? h.y + h.h - 4 : h.y + h.h - 2, w: h.w, h: 4 }],
+		];
+		for (const [side, dist, ok, offset, line] of candidates) {
+			if (ok && dist <= snap) hits.push({ kind: "ear", host: h.id, side, offset, line, label: h.label, dist, inside: !!h.inside });
+		}
+	}
+	if (!hits.length) return null;
+	const minDist = Math.min(...hits.map((c) => c.dist));
+	const win = hits.filter((c) => !c.inside && c.dist <= minDist + 6).sort((a, b) => a.dist - b.dist)[0];
+	const best = win ?? hits.sort((a, b) => a.dist - b.dist)[0];
+	return { kind: "ear", host: best.host, side: best.side, offset: best.offset, line: best.line, label: best.label };
+}
+
 // ---- repair: every invariant, applied to anything read from disk or after the window changed size ----
 
 export function normalize(raw: Layout, vp: Vp): Layout {
@@ -594,6 +685,33 @@ export function normalize(raw: Layout, vp: Vp): Layout {
 		const at = sizesIn?.[TOOLS] ?? { x: 120, y: 110, ...FLOAT_SIZE[TOOLS] };
 		groups.push({ tabs: [TOOLS], active: TOOLS, place: { kind: "float", z: Number.MAX_SAFE_INTEGER, ...clampGeo(at, vp, TOOLS_W) } });
 	}
+	// an edge column holding panels other than the comment tools blocks the tools' "home column" button: evict those panels to bottom dock
+	if (edge && edge.tabs.length && !toolsAlone(edge.tabs)) {
+		const bottom = sideTaken.get("bottom");
+		if (bottom && toolsAlone(bottom.tabs)) {
+			const at = sizesIn?.[TOOLS] ?? { x: 120, y: 110, ...FLOAT_SIZE[TOOLS] };
+			bottom.place = { kind: "float", z: Number.MAX_SAFE_INTEGER, ...clampGeo(at, vp, TOOLS_W) };
+			edge.place = { kind: "dock", side: "bottom", size: clampDock("bottom", DEFAULT_DOCK_H, vp), collapsed: false };
+			sideTaken.set("bottom", edge);
+		} else if (bottom) {
+			bottom.tabs.push(...edge.tabs);
+			const ei = groups.indexOf(edge);
+			if (ei >= 0) groups.splice(ei, 1);
+		} else {
+			edge.place = { kind: "dock", side: "bottom", size: clampDock("bottom", DEFAULT_DOCK_H, vp), collapsed: false };
+			sideTaken.set("bottom", edge);
+		}
+	}
+	// an ear placement belongs only to the comment tools alone, and only on a host present in the layout (or workspace)
+	for (const g of groups) {
+		const hostBad = (host: string) => host !== WORKSPACE_HOST && (host === TOOLS || !seen.has(host));
+		const fallbackGeo = () => clampGeo(sizesIn?.[g.active] ?? { x: 120, y: 110, ...(FLOAT_SIZE[g.active] ?? defaultFloat(vp)) }, vp, minWOf(g.tabs));
+		if (g.place.kind === "ear" && (!toolsAlone(g.tabs) || hostBad(g.place.host))) {
+			g.place = { kind: "float", z: Number.MAX_SAFE_INTEGER, ...fallbackGeo() };
+		} else if ((g.place.kind === "min" || g.place.kind === "pop") && g.place.from.kind === "ear" && (!toolsAlone(g.tabs) || hostBad(g.place.from.host))) {
+			g.place = { kind: g.place.kind, from: { kind: "float", z: 1, ...fallbackGeo() } } as Place;
+		}
+	}
 	// z: keep the order, make it 1..n
 	const floats = groups.filter((g) => g.place.kind === "float").sort((a, b) => (a.place as FloatPlace).z - (b.place as FloatPlace).z);
 	floats.forEach((g, i) => ((g.place as FloatPlace).z = i + 1));
@@ -634,6 +752,9 @@ function fixRestorable(p: unknown, vp: Vp, minW = MIN_W): Restorable | null {
 		}
 	if (o.kind === "dock" && (SIDES as readonly unknown[]).includes(o.side)) return { kind: "dock", side: o.side as Side, size: clampDock(o.side as Side, num(o.size, defaultSize(o.side as Side)), vp), collapsed: o.collapsed === true };
 	if (o.kind === "edge") return { kind: "edge" };
+	if (o.kind === "ear" && (SIDES as readonly unknown[]).includes(o.side) && (o.host === WORKSPACE_HOST || (isWindowId(o.host) && o.host !== TOOLS))) {
+		return { kind: "ear", host: o.host, side: o.side as Side, offset: clampOffset(num(o.offset, 0.5)) };
+	}
 	return null;
 }
 function fixPlace(p: unknown, vp: Vp, minW = MIN_W): Place | null {
@@ -757,6 +878,14 @@ export function problems(l: Layout): string[] {
 		if (g.place.kind === "edge") {
 			if (docks.has("edge")) out.push("two edge columns");
 			docks.add("edge");
+		}
+		if (g.place.kind === "ear") {
+			if (!toolsAlone(g.tabs)) out.push("ear with non-tools");
+			if (g.place.host !== WORKSPACE_HOST && (g.place.host === TOOLS || !groupOf(l, g.place.host))) out.push(`ear on missing host ${g.place.host}`);
+		}
+		if ((g.place.kind === "min" || g.place.kind === "pop") && g.place.from.kind === "ear") {
+			if (!toolsAlone(g.tabs)) out.push("ear with non-tools");
+			if (g.place.from.host !== WORKSPACE_HOST && (g.place.from.host === TOOLS || !groupOf(l, g.place.from.host))) out.push(`ear on missing host ${g.place.from.host}`);
 		}
 	}
 	if (!seen.has(CHAT)) out.push("no chat");

@@ -4,6 +4,8 @@
 // but the store floored the group at 280 px, so the next move made it 280 px wide. A docked and undocked window also came
 // back at the dock's size, not at its own.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import * as L from "../src/shared/layout.ts";
 
@@ -216,4 +218,116 @@ test("1.2: the tool bar docked alone (an older layout, or back from its own OS w
 	assert.deepEqual(L.dockGroup(p, "bottom")?.tabs, ["vers.models"]);
 	assert.equal(geo(p, L.TOOLS).w, L.TOOLS_W);
 	assert.deepEqual(L.problems(p), []);
+});
+
+test("2.25.0 red button (dockEdge): non-tools occupant in edge column is repaired on load and evicted on click, never blocking tools", () => {
+	// exact layout.json shape seen live on 2026-12-01: vers.models+vers.sheets sitting in "edge", tools floating at 165x115
+	const stuck: L.Layout = {
+		groups: [
+			{ tabs: [L.CHAT], active: L.CHAT, place: { kind: "dock", side: "left", size: 440, collapsed: false } },
+			{ tabs: ["vers.models", "vers.sheets"], active: "vers.models", place: { kind: "edge" } },
+			{ tabs: [L.TOOLS], active: L.TOOLS, place: { kind: "float", z: 1, x: 230, y: 375, w: 165, h: 115 } },
+		],
+		focused: L.TOOLS,
+		filters: {},
+		sizes: { tools: { x: 230, y: 375, w: 165, h: 115 } },
+	};
+	const norm = L.normalize(stuck, VP);
+	assert.equal(L.edgeGroup(norm), undefined, "normalize repairs non-tools out of the edge column");
+	assert.deepEqual(L.dockGroup(norm, "bottom")?.tabs, ["vers.models", "vers.sheets"]);
+	const afterNormEdge = L.toEdge(norm, L.TOOLS, { whole: true }, VP);
+	assert.deepEqual(L.edgeGroup(afterNormEdge)?.tabs, [L.TOOLS]);
+	assert.deepEqual(L.problems(afterNormEdge), []);
+
+	// even if non-tools somehow occupy edge in memory, clicking dockEdge for TOOLS evicts them to bottom (preserving active tab)
+	const clicked = L.toEdge(stuck, L.TOOLS, { whole: true }, VP);
+	assert.deepEqual(L.edgeGroup(clicked)?.tabs, [L.TOOLS]);
+	assert.deepEqual(L.dockGroup(clicked, "bottom")?.tabs, ["vers.models", "vers.sheets"]);
+	assert.equal(L.dockGroup(clicked, "bottom")?.active, "vers.models");
+	assert.deepEqual(L.problems(clicked), []);
+
+	// invariant kept: another window still cannot move into edge when TOOLS sit there
+	const refused = L.toEdge(clicked, "vers.models", { whole: true }, VP);
+	assert.deepEqual(L.edgeGroup(refused)?.tabs, [L.TOOLS]);
+});
+
+test("2.25.0 orange button (winPop) removed from all window strips", () => {
+	const src = readFileSync(join(import.meta.dirname, "..", "src", "renderer", "shell", "TabGroup.tsx"), "utf8");
+	assert.equal(/winPop|windows\.popOut/.test(src), false);
+});
+
+test("2.25.0 comment tools sticker / ear: snaps near window or workspace edge, ignores open middle / 30px bottom band, and keeps its remembered size", () => {
+	const hosts: L.EarHostRect[] = [
+		{ id: L.WORKSPACE_HOST, label: "Darba laukums", x: 500, y: 40, w: 1100, h: 860, inside: true },
+		{ id: "faili", label: "Faili", x: 650, y: 120, w: 420, h: 300 },
+		{ id: "avoti", label: "Avoti", x: 48, y: 40, w: 400, h: 860 },
+	];
+	// snaps within 24px of floating window edge, docked panel edge, and workspace edge
+	const onWin = L.earTarget(hosts, 650 + 420 + 10, 210);
+	assert.equal(onWin?.host, "faili");
+	assert.equal(onWin?.side, "right");
+	const onDock = L.earTarget(hosts, 448 + 8, 300);
+	assert.equal(onDock?.host, "avoti");
+	assert.equal(onDock?.side, "right");
+	const onWs = L.earTarget(hosts, 1590, 400);
+	assert.equal(onWs?.host, L.WORKSPACE_HOST);
+	assert.equal(onWs?.side, "right");
+	// when a floating window edge and workspace edge overlap closely, prefer the window edge
+	const nearBoth = L.earTarget(
+		[
+			{ id: L.WORKSPACE_HOST, label: "Darba laukums", x: 500, y: 40, w: 1100, h: 860, inside: true },
+			{ id: "faili", label: "Faili", x: 502, y: 150, w: 300, h: 240 },
+		],
+		505,
+		220,
+	);
+	assert.equal(nearBoth?.host, "faili");
+	// preserves 1.1: dropping at y=870 of 900 (30px from bottom edge) returns null (beyond 24px snap)
+	assert.equal(L.earTarget(hosts, 800, 870), null);
+
+	// layout lifecycle: custom floating size preserved across attachEar -> undock, collapse -> open, and host close
+	let l = L.open(L.emptyLayout(), "faili", VP);
+	l = L.open(l, "avoti", VP);
+	l = L.mergeInto(l, "avoti", "faili");
+	l = L.open(l, L.TOOLS, VP);
+	const t = geo(l, L.TOOLS);
+	l = L.resize(l, L.TOOLS, { x: t.x, y: t.y, w: 184, h: 92 }, VP);
+	l = L.attachEar(l, L.TOOLS, "faili", "right", 0.3);
+	assert.deepEqual(L.earGroup(l)?.place, { kind: "ear", host: "faili", side: "right", offset: 0.3 });
+	assert.deepEqual(L.problems(l), []);
+
+	// minimize and restore keeps ear placement
+	const min = L.collapse(l, L.TOOLS, true);
+	assert.equal(L.groupOf(min, L.TOOLS)?.place.kind, "min");
+	const reopened = L.open(min, L.TOOLS, VP);
+	assert.deepEqual(L.earGroup(reopened)?.place, { kind: "ear", host: "faili", side: "right", offset: 0.3 });
+
+	// closing one tab in the host group re-anchors ear to its remaining tab; closing the last tab floats TOOLS at its remembered size
+	const afterOneClosed = L.close(reopened, "faili");
+	assert.deepEqual(L.earGroup(afterOneClosed)?.place, { kind: "ear", host: "avoti", side: "right", offset: 0.3 });
+	assert.deepEqual(L.problems(afterOneClosed), []);
+	const afterAllClosed = L.close(afterOneClosed, "avoti");
+	assert.equal(L.earGroup(afterAllClosed), undefined);
+	assert.deepEqual([geo(afterAllClosed, L.TOOLS).w, geo(afterAllClosed, L.TOOLS).h], [184, 92]);
+	assert.deepEqual(L.problems(afterAllClosed), []);
+
+	// undocking directly from ear restores the exact remembered floating size
+	const undocked = L.undock(reopened, L.TOOLS, VP);
+	assert.deepEqual([geo(undocked, L.TOOLS).w, geo(undocked, L.TOOLS).h], [184, 92]);
+	assert.deepEqual(L.problems(undocked), []);
+
+	// normalize repairs an ear pointing at a missing host into a valid float
+	const broken: L.Layout = {
+		groups: [
+			{ tabs: [L.CHAT], active: L.CHAT, place: { kind: "dock", side: "left", size: 440, collapsed: false } },
+			{ tabs: [L.TOOLS], active: L.TOOLS, place: { kind: "ear", host: "grafiks", side: "bottom", offset: 0.5 } },
+		],
+		focused: L.TOOLS,
+		filters: {},
+		sizes: { tools: { x: 200, y: 200, w: 184, h: 92 } },
+	};
+	const repaired = L.normalize(broken, VP);
+	assert.equal(L.earGroup(repaired), undefined);
+	assert.deepEqual([geo(repaired, L.TOOLS).w, geo(repaired, L.TOOLS).h], [184, 92]);
+	assert.deepEqual(L.problems(repaired), []);
 });
