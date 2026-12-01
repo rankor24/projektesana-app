@@ -28,7 +28,7 @@ import { Holds } from "../core/holds.js";
 import { IncidentStore } from "../core/incidents.js";
 import { DEFAULT_AGENTS } from "./subagents.js";
 import { ThreadStore, knownProjects, threadsDir } from "../core/threads.js";
-import { Mailbox, mailDir } from "../core/messages.js";
+import { Mailbox, mailDir, type Message, type Topic } from "../core/messages.js";
 import { waitingQuestions } from "../core/notes.js";
 import { eksLastRun, waitingEksStarts, waitingEscalations, waitingGates } from "../core/process-waiting.js";
 import { ProjectStore } from "../core/store.js";
@@ -148,6 +148,12 @@ export class AgentSession {
 			this.mailboxes.set(id, m);
 		}
 		return m;
+	}
+
+	/** Read-only snapshot of agent-to-agent topics and messages in a project's mailbox. */
+	listMailbox(projectId: string | null): { topics: Topic[]; messages: Message[] } {
+		const mb = this.mailbox(projectId);
+		return { topics: mb.topics(), messages: mb.messages() };
 	}
 
 	private threads(projectId: string | null): ThreadStore {

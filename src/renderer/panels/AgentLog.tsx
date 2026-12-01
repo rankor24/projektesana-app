@@ -1,11 +1,11 @@
-// The agent log (Žurnāls): everything an agent run does and receives, as a verbose transcript in the way Claude Code shows one: the model and
-// tools it was given, the system text and the prompt, the reasoning, the answer, every tool call with its whole arguments and every
-// answer with how long it took, errors, retries and what each model turn cost. The runs are listed above (or beside, when the panel is
-// wide) and the transcript follows the run live. It opens as a tab in the right panel like the list pages; the split between the list
-// and the transcript is dragged like every split (the share is remembered). Filter by kind, search, open or close all, copy, save.
-// The text comes from main (core/agent-log.ts) with keys and passwords already masked. Log files older than 30 days are removed.
+// The agent log (Žurnāls): everything an agent run does and receives, compact and scannable:
+// - narrow dock: 1-line collapsible Runs picker; wide dock: side-by-side split
+// - single compact toolbar with search, kind chips, lanes filter, follow toggle, and ⋯ overflow menu
+// - paired tool call+result rows, grouped subagent lane blocks, directional mail badges, and collapsed Answer previews
+// - live heartbeat footer showing time since last event while a run is active
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clockMs, groupOf, LOG_GROUPS, logMarkdown, matches, spanText, type LogEntry, type LogGroup, type LogKind, type LogRun } from "../../shared/agent-log";
+import { buildLogItems, defaultEntryOpen, firstLine, heartbeatState, type LogViewItem } from "../../shared/log-view";
 import { fmtTokens } from "../../shared/tokens";
 import { call, errText, on } from "../bridge";
 import { tr } from "../i18n";
@@ -14,7 +14,6 @@ import { useUi } from "../state";
 import { Empty, Err } from "../ui";
 import "../agent-log.css";
 
-/** The words of each kind, in the app's language. */
 const KIND_LABEL: Record<LogKind, () => string> = {
 	run: () => tr("gājiens"),
 	system: () => tr("sistēma"),
@@ -44,10 +43,7 @@ const GROUP_LABEL: Record<LogGroup, () => string> = {
 
 const STATUS_LABEL = { running: () => tr("darbojas"), ok: () => tr("izdevās"), failed: () => tr("neizdevās"), stopped: () => tr("pārtraukts") } as const;
 
-/** A body longer than this is cut on screen until the user asks for all of it (it is all in the file and in Copy / Save). */
 const SHOW_MAX = 20_000;
-/** Opens by itself when it is not longer than this (a tool's arguments and answer, a prompt); a long one stays a line until clicked. */
-const OPEN_MAX = 700;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const dayClock = (at: number) => {
@@ -58,14 +54,6 @@ const dayClock = (at: number) => {
 };
 
 const costOf = (u: LogRun["usage"]) => (u.cost === null ? "" : ` · $${u.cost < 1 ? u.cost.toFixed(3) : u.cost.toFixed(2)}`);
-
-/** Does this entry show its body when nothing was clicked? */
-function defaultOpen(e: LogEntry): boolean {
-	if (!e.text) return false;
-	if (e.kind === "system") return false;
-	if (e.kind === "text" || e.kind === "thinking" || e.kind === "error" || e.kind === "retry") return true;
-	return e.text.length <= OPEN_MAX;
-}
 
 function save(fileName: string, mime: string, text: string) {
 	const url = URL.createObjectURL(new Blob([text], { type: `${mime};charset=utf-8` }));
@@ -123,11 +111,12 @@ function Body({ text }: { text: string }) {
 	);
 }
 
-const Entry = memo(function Entry({ e, t0, open, onToggle }: { e: LogEntry; t0: number; open: boolean; onToggle: (n: number, open: boolean) => void }) {
+const Entry = memo(function Entry({ e, t0, open, onToggle }: { e: LogEntry; t0: number; open: boolean; onToggle: (key: string, open: boolean) => void }) {
 	const [copied, setCopied] = useState(false);
 	const label = KIND_LABEL[e.kind]();
 	const bodyText = e.text ?? "";
 	const hasBody = bodyText.length > 0;
+	const preview = !open && hasBody ? firstLine(bodyText, 88) : "";
 	const lane = e.lane ? `${e.lane.agent ? `${e.lane.agent}: ` : ""}${e.lane.label}` : "";
 	const doCopy = async (ev: React.MouseEvent) => {
 		ev.stopPropagation();
@@ -136,16 +125,19 @@ const Entry = memo(function Entry({ e, t0, open, onToggle }: { e: LogEntry; t0: 
 		setTimeout(() => setCopied(false), 1200);
 	};
 	return (
-		<div className={`alog-e k-${e.kind} g-${groupOf(e.kind)} ${e.ok === false ? "failed" : ""} ${e.lane ? "lane" : ""}`}>
-			<div className={`alog-h ${hasBody ? "can" : ""}`} onClick={hasBody ? () => onToggle(e.n, open) : undefined}>
+		<div className={`alog-e k-${e.kind} g-${groupOf(e.kind)} ${e.ok === false ? "failed" : ""}`}>
+			<div className={`alog-h ${hasBody ? "can" : ""}`} onClick={hasBody ? () => onToggle(`e:${e.n}`, open) : undefined}>
 				<span className="alog-caret" aria-hidden>{hasBody ? (open ? "▾" : "▸") : ""}</span>
-				<span className="alog-t" title={new Date(e.at).toISOString()}>{clockMs(e.at)} <span className="dim">+{spanText(e.at - t0)}</span></span>
+				<span className="alog-t" title={new Date(e.at).toISOString()}>+{spanText(e.at - t0)}</span>
 				<span className={`alog-kind k-${e.kind}`}>{label}</span>
-				{lane && <span className="badge info alog-lane" title={lane}>{lane}</span>}
-				<span className="alog-title">{e.name && e.title === e.name ? <code>{e.name}</code> : e.title}</span>
+				<span className="alog-title">
+					{e.name && e.title === e.name ? <code>{e.name}</code> : e.title}
+					{preview && preview !== e.title ? <span className="alog-preview dim"> · {preview}</span> : null}
+				</span>
 				{e.kind === "result" && (e.ok === false ? <span className="bad-mark" aria-label={tr("neizdevās")}>✗</span> : <span className="ok-mark" aria-label={tr("izdevās")}>✓</span>)}
 				{e.ms !== undefined && <span className="badge dim" title={tr("Cik ilgi ilga")}>{spanText(e.ms)}</span>}
 				{e.chars !== undefined && e.chars > 0 && <span className="badge dim" title={tr("Visa atbilde rakstzīmēs")}>{e.chars.toLocaleString()} {tr("zīm.")}</span>}
+				{e.kind === "text" && e.chars === undefined && bodyText.length > 0 && <span className="badge dim">{bodyText.length.toLocaleString()} {tr("zīm.")}</span>}
 				{e.open && <span className="spin" aria-label={tr("darbojas")} />}
 				{hasBody && (
 					<button className="ghost small alog-copy" title={tr("Kopēt šo ierakstu")} onClick={doCopy}>
@@ -157,6 +149,129 @@ const Entry = memo(function Entry({ e, t0, open, onToggle }: { e: LogEntry; t0: 
 				<div className="alog-body">
 					<Body text={bodyText} />
 					{e.cut && <div className="dim small">{tr("Ieraksts nogriezts: žurnālā ir tikai pirmās rakstzīmes.")}</div>}
+				</div>
+			)}
+		</div>
+	);
+});
+
+const PairedToolRow = memo(function PairedToolRow({
+	item,
+	t0,
+	now,
+	open,
+	onToggle,
+}: {
+	item: Extract<LogViewItem, { kind: "paired-tool" }>;
+	t0: number;
+	now: number;
+	open: boolean;
+	onToggle: (key: string, open: boolean) => void;
+}) {
+	const [copied, setCopied] = useState(false);
+	const { call: c, result: r } = item;
+	const hasBody = !!(c.text || r?.text);
+	const toolName = c.name ?? c.title;
+	const doCopy = async (ev: React.MouseEvent) => {
+		ev.stopPropagation();
+		const text = [`[${clockMs(c.at)}] ${toolName}`, c.text ? `Input:\n${c.text}` : "", r?.text ? `Result:\n${r.text}` : ""].filter(Boolean).join("\n\n");
+		const ok = await copy(text);
+		setCopied(ok);
+		setTimeout(() => setCopied(false), 1200);
+	};
+	return (
+		<div className={`alog-e k-tool ${item.failed ? "failed" : ""} ${item.running ? "running" : ""}`}>
+			<div className={`alog-h ${hasBody ? "can" : ""}`} onClick={hasBody ? () => onToggle(item.key, open) : undefined}>
+				<span className="alog-caret" aria-hidden>{hasBody ? (open ? "▾" : "▸") : ""}</span>
+				<span className="alog-t" title={clockMs(c.at)}>+{spanText(c.at - t0)}</span>
+				{item.isMail ? (
+					<span className="alog-mail-badge" title={toolName}>→ {item.target ?? tr("ziņa")}</span>
+				) : item.isDelegate ? (
+					<span className="alog-del-badge" title={toolName}>↳ {item.target ?? tr("palīgs")}</span>
+				) : (
+					<span className="alog-gear" aria-hidden>⚙</span>
+				)}
+				<code className="alog-tool-name">{toolName}</code>
+				{item.summary && <span className="alog-title dim">{item.summary}</span>}
+				{!item.summary && <span className="alog-title" />}
+				{item.running ? (
+					<>
+						<span className="spin" aria-label={tr("darbojas")} />
+						<span className="badge dim">{spanText(Math.max(0, now - c.at))}</span>
+					</>
+				) : item.failed ? (
+					<span className="bad-mark" aria-label={tr("neizdevās")}>✗</span>
+				) : (
+					<span className="ok-mark" aria-label={tr("izdevās")}>✓</span>
+				)}
+				{r?.ms !== undefined && <span className="badge dim" title={tr("Cik ilgi ilga")}>{spanText(r.ms)}</span>}
+				{r?.chars !== undefined && r.chars > 0 && <span className="badge dim" title={tr("Visa atbilde rakstzīmēs")}>{r.chars.toLocaleString()} {tr("zīm.")}</span>}
+				{hasBody && (
+					<button className="ghost small alog-copy" title={tr("Kopēt šo ierakstu")} onClick={doCopy}>
+						{copied ? tr("Nokopēts") : tr("Kopēt")}
+					</button>
+				)}
+			</div>
+			{hasBody && open && (
+				<div className="alog-body">
+					{c.text && (
+						<div className="alog-pair-section">
+							<div className="dim small">{tr("Ievade")}</div>
+							<Body text={c.text} />
+						</div>
+					)}
+					{r?.text && (
+						<div className="alog-pair-section">
+							<div className="dim small">{tr("Atbilde")}</div>
+							<Body text={r.text} />
+							{r.cut && <div className="dim small">{tr("Ieraksts nogriezts: žurnālā ir tikai pirmās rakstzīmes.")}</div>}
+						</div>
+					)}
+				</div>
+			)}
+		</div>
+	);
+});
+
+const LaneGroupRow = memo(function LaneGroupRow({
+	group,
+	t0,
+	now,
+	isOpenKey,
+	onToggle,
+}: {
+	group: Extract<LogViewItem, { kind: "lane-group" }>;
+	t0: number;
+	now: number;
+	isOpenKey: (key: string, fallback: boolean) => boolean;
+	onToggle: (key: string, open: boolean) => void;
+}) {
+	const open = isOpenKey(group.key, group.running);
+	const who = group.lane.agent ? `${group.lane.agent} · ${group.lane.label}` : group.lane.label;
+	const span = (group.running ? Math.max(now, group.startedAt) : group.endedAt) - group.startedAt;
+	return (
+		<div className={`alog-lane-group ${group.errors > 0 ? "failed" : ""} ${group.running ? "running" : ""}`}>
+			<div className="alog-h can" onClick={() => onToggle(group.key, open)}>
+				<span className="alog-caret" aria-hidden>{open ? "▾" : "▸"}</span>
+				<span className="alog-t">+{spanText(group.startedAt - t0)}</span>
+				<span className="badge info alog-lane" title={who}>↳ {who}</span>
+				<span className="alog-title dim">
+					{tr("{t} rīki", { t: group.tools })}
+					{group.running && group.lastTitle ? ` · ${group.lastTitle}` : ""}
+				</span>
+				{group.errors > 0 && <span className="badge bad">{tr("{n} kļūdas", { n: group.errors })}</span>}
+				{group.running ? <span className="spin" aria-label={tr("darbojas")} /> : group.errors > 0 ? <span className="bad-mark">✗</span> : <span className="ok-mark">✓</span>}
+				<span className="badge dim">{spanText(span)}</span>
+			</div>
+			{open && (
+				<div className="alog-lane-items">
+					{group.items.map((sub) =>
+						sub.kind === "paired-tool" ? (
+							<PairedToolRow key={sub.key} item={sub} t0={t0} now={now} open={isOpenKey(sub.key, sub.failed)} onToggle={onToggle} />
+						) : sub.kind === "entry" ? (
+							<Entry key={sub.key} e={sub.entry} t0={t0} open={isOpenKey(sub.key, defaultEntryOpen(sub.entry))} onToggle={onToggle} />
+						) : null,
+					)}
 				</div>
 			)}
 		</div>
@@ -184,19 +299,23 @@ export function AgentLog({ filter }: { filter?: string }) {
 	const [runId, setRunId] = useState<string | null>(null);
 	const [entries, setEntries] = useState<LogEntry[]>([]);
 	const [groups, setGroups] = useState<Set<LogGroup>>(() => new Set(LOG_GROUPS));
+	const [lanesOnly, setLanesOnly] = useState(false);
 	const [query, setQuery] = useState("");
 	const [follow, setFollow] = useState(true);
 	const [mode, setMode] = useState<"default" | "all" | "none">("default");
-	const [flipped, setFlipped] = useState<Record<number, boolean>>({});
+	const [flipped, setFlipped] = useState<Record<string, boolean>>({});
+	const [runsOpen, setRunsOpen] = useState(false);
+	const [menuOpen, setMenuOpen] = useState(false);
 	const [note, setNote] = useState<string | null>(null);
+	const [now, setNow] = useState(() => Date.now());
 	const rootRef = useRef<HTMLDivElement>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const menuRef = useRef<HTMLDivElement>(null);
 	const [wide, setWide] = useState(false);
 	const split = useSplit("projektesana:alog-split", 34);
 	const selected = useRef<string | null>(null);
 	selected.current = runId;
 
-	// side by side when the panel is wide, one above the other in the narrow right panel
 	useEffect(() => {
 		const el = rootRef.current;
 		if (!el || typeof ResizeObserver === "undefined") return;
@@ -204,6 +323,22 @@ export function AgentLog({ filter }: { filter?: string }) {
 		ro.observe(el);
 		return () => ro.disconnect();
 	}, []);
+
+	useEffect(() => {
+		if (!menuOpen) return;
+		const down = (e: PointerEvent) => {
+			if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+		};
+		const key = (e: KeyboardEvent) => {
+			if (e.key === "Escape") setMenuOpen(false);
+		};
+		document.addEventListener("pointerdown", down);
+		document.addEventListener("keydown", key);
+		return () => {
+			document.removeEventListener("pointerdown", down);
+			document.removeEventListener("keydown", key);
+		};
+	}, [menuOpen]);
 
 	const loadRuns = useCallback(() => {
 		call("agentlog.runs")
@@ -213,7 +348,6 @@ export function AgentLog({ filter }: { filter?: string }) {
 	}, []);
 	useEffect(loadRuns, [loadRuns]);
 
-	// live: a changed run replaces its row; a new entry joins the open run
 	useEffect(
 		() =>
 			on("agentlog.entry", ({ run, entry }) => {
@@ -231,7 +365,6 @@ export function AgentLog({ filter }: { filter?: string }) {
 
 	const shown = useMemo(() => (scope === "all" ? runs : runs.filter((r) => r.projectId === projectId)), [runs, scope, projectId]);
 
-	// which run is open: the one asked for (once per ask: a later click on another run stays), else the one already open, else the running one, else the newest
 	const asked = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		if (!loaded) return;
@@ -249,14 +382,12 @@ export function AgentLog({ filter }: { filter?: string }) {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [loaded, filter, runs.length, scope, projectId]);
 
-	// the open run's whole log
 	useEffect(() => {
 		setEntries([]);
 		setFlipped({});
 		if (!runId) return;
 		let live = true;
 		call("agentlog.read", runId)
-			// lines that arrived while this was loading are kept (they are newer than the read)
 			.then((e) => live && (setEntries((cur) => [...new Map([...e, ...cur].map((x) => [x.n, x] as const)).values()].sort((a, b) => a.n - b.n)), setError(null)))
 			.catch((e) => live && setError(e));
 		return () => {
@@ -265,17 +396,47 @@ export function AgentLog({ filter }: { filter?: string }) {
 	}, [runId]);
 
 	const run = runs.find((r) => r.runId === runId) ?? null;
-	const t0 = run?.startedAt ?? entries[0]?.at ?? 0;
-	const visible = useMemo(() => entries.filter((e) => matches(e, groups, query) && !((e.kind === "text" || e.kind === "thinking") && !e.text && !e.open)), [entries, groups, query]);
-	const isOpen = (e: LogEntry) => flipped[e.n] ?? (mode === "all" ? !!e.text : mode === "none" ? false : defaultOpen(e));
+	const isRunActive = run?.status === "running";
 
-	// follow the newest entry while the user has not scrolled away
+	useEffect(() => {
+		if (!isRunActive) return;
+		setNow(Date.now());
+		const t = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(t);
+	}, [isRunActive]);
+
+	const t0 = run?.startedAt ?? entries[0]?.at ?? 0;
+	const hasLanes = useMemo(() => entries.some((e) => !!e.lane), [entries]);
+	const visible = useMemo(
+		() =>
+			entries.filter(
+				(e) =>
+					matches(e, groups, query) &&
+					(!lanesOnly || !!e.lane) &&
+					!((e.kind === "text" || e.kind === "thinking") && !e.text && !e.open),
+			),
+		[entries, groups, query, lanesOnly],
+	);
+	const items = useMemo(() => buildLogItems(visible), [visible]);
+	const runningTool = useMemo(() => {
+		for (let i = items.length - 1; i >= 0; i--) {
+			const it = items[i];
+			if (it.kind === "paired-tool" && it.running) return it;
+		}
+		return null;
+	}, [items]);
+
+	const isOpenKey = useCallback(
+		(key: string, fallback: boolean) => flipped[key] ?? (mode === "all" ? true : mode === "none" ? false : fallback),
+		[flipped, mode],
+	);
+
 	useEffect(() => {
 		const el = scrollRef.current;
 		if (follow && el) el.scrollTop = el.scrollHeight;
-	}, [entries, follow, visible.length]);
+	}, [entries, follow, items.length]);
 
-	const toggle = useCallback((n: number, now: boolean) => setFlipped((f) => ({ ...f, [n]: !now })), []);
+	const toggle = useCallback((key: string, cur: boolean) => setFlipped((f) => ({ ...f, [key]: !cur })), []);
 	const toggleGroup = (g: LogGroup) =>
 		setGroups((s) => {
 			const n = new Set(s);
@@ -315,10 +476,59 @@ export function AgentLog({ filter }: { filter?: string }) {
 		</div>
 	);
 
+	const narrowPicker = (
+		<div className="alog-picker-wrap">
+			<button className="alog-run-picker" onClick={() => setRunsOpen((o) => !o)} aria-expanded={runsOpen}>
+				{run ? (
+					<span className="alog-picker-summary">
+						{run.status === "running" ? <span className="spin" aria-label={STATUS_LABEL.running()} /> : <span className={`alog-dot st-${run.status}`} aria-label={STATUS_LABEL[run.status]()} />}
+						<b>{run.agent || "—"}</b>
+						<span className="dim">{dayClock(run.startedAt)}</span>
+						<span className="dim">{spanText((run.endedAt ?? now) - run.startedAt)}</span>
+						<span className="dim">{tr("{t} rīki", { t: run.tools })}</span>
+						{run.errors > 0 && <span className="alog-bad">{tr("{n} kļūdas", { n: run.errors })}</span>}
+					</span>
+				) : (
+					<span className="dim">{tr("Izvēlies gājienu")}</span>
+				)}
+				<span className="dim small alog-picker-count">{shown.length} {runsOpen ? "▴" : "▾"}</span>
+			</button>
+			{runsOpen && (
+				<div className="alog-runs-drawer">
+					<div className="alog-runs-head">
+						<b>{tr("Gājieni")}</b>
+						<select value={scope} onChange={(e) => setScope(e.target.value as "project" | "all")} aria-label={tr("Kuru projektu gājienus rādīt")}>
+							<option value="project">{tr("Šis projekts")}</option>
+							<option value="all">{tr("Visi projekti")}</option>
+						</select>
+					</div>
+					<div className="alog-runs-list">
+						{shown.length === 0 && loaded && <Empty title={tr("Nav neviena gājiena žurnāla")}>{tr("Uzdod aģentam kaut ko, un tas parādīsies šeit.")}</Empty>}
+						{shown.map((r) => (
+							<RunRow
+								key={r.runId}
+								r={r}
+								on={r.runId === runId}
+								onPick={() => {
+									setRunId(r.runId);
+									setRunsOpen(false);
+								}}
+							/>
+						))}
+					</div>
+				</div>
+			)}
+		</div>
+	);
+
+	const lastEventAt = entries.at(-1)?.at ?? run?.startedAt ?? now;
+	const hb = isRunActive ? heartbeatState(lastEventAt, now) : null;
+
 	const transcript = (
 		<div className="alog-main">
 			<Err error={error ? errText(error) : null} />
-			<div className="alog-bar">
+			{!wide && narrowPicker}
+			<div className="alog-toolbar">
 				<input className="alog-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("Meklēt žurnālā…")} aria-label={tr("Meklēt žurnālā…")} />
 				<div className="alog-groups" role="group" aria-label={tr("Ierakstu veidi")}>
 					{LOG_GROUPS.map((g) => (
@@ -326,42 +536,87 @@ export function AgentLog({ filter }: { filter?: string }) {
 							{GROUP_LABEL[g]()}
 						</button>
 					))}
+					{hasLanes && (
+						<button className={`chip alog-chip ${lanesOnly ? "on" : "off"}`} aria-pressed={lanesOnly} onClick={() => setLanesOnly((v) => !v)} title={tr("Rādīt tikai palīgu gājienus")}>
+							{tr("Palīgi")}
+						</button>
+					)}
 				</div>
-				<div className="alog-actions">
-					<label className="small alog-follow" title={tr("Ritina līdz jaunākajam ierakstam, kamēr gājiens notiek")}>
-						<input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> {tr("Sekot jaunākajam")}
-					</label>
-					<button className="small" onClick={() => (setMode("all"), setFlipped({}))}>{tr("Atvērt visu")}</button>
-					<button className="small" onClick={() => (setMode("none"), setFlipped({}))}>{tr("Aizvērt visu")}</button>
-					<button className="small" disabled={!run} onClick={copyAll} title={tr("Nokopē redzamos ierakstus kā Markdown")}>{tr("Kopēt visu")}</button>
-					<button className="small" disabled={!run} onClick={() => saveAs("md")}>{tr("Saglabāt .md")}</button>
-					<button className="small" disabled={!run} onClick={() => saveAs("jsonl")}>{tr("Saglabāt .jsonl")}</button>
-					{note && <span className="dim small">{note}</span>}
+				<button
+					className={`chip alog-chip ${follow ? "on" : "off"}`}
+					aria-pressed={follow}
+					onClick={() => setFollow((v) => !v)}
+					title={tr("Ritina līdz jaunākajam ierakstam, kamēr gājiens notiek")}
+				>
+					↓ {tr("Sekot")}
+				</button>
+				<div className="alog-menu-wrap" ref={menuRef}>
+					<button className="small" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)} title={tr("Darbības un gājiena detaļas")}>
+						⋯
+					</button>
+					{menuOpen && (
+						<div className="alog-menu-pop">
+							{run && (
+								<div className="alog-menu-meta dim small">
+									<div><b>{run.agent}</b> · {STATUS_LABEL[run.status]()} · {spanText((run.endedAt ?? now) - run.startedAt)}</div>
+									{run.model && <div>{run.model}{run.effort ? ` (${run.effort})` : ""}</div>}
+									<div>{tr("{shown} no {total} ierakstiem", { shown: visible.length, total: entries.length })}</div>
+									{run.usage.turns > 0 && <div>{tr("ievade {i} · izvade {o} · kešatmiņa {c}", { i: fmtTokens(run.usage.input), o: fmtTokens(run.usage.output), c: fmtTokens(run.usage.cacheRead) })}{costOf(run.usage)}</div>}
+								</div>
+							)}
+							<button className="small" onClick={() => (setMode("all"), setFlipped({}), setMenuOpen(false))}>{tr("Atvērt visu")}</button>
+							<button className="small" onClick={() => (setMode("none"), setFlipped({}), setMenuOpen(false))}>{tr("Aizvērt visu")}</button>
+							<button className="small" disabled={!run} onClick={() => (void copyAll(), setMenuOpen(false))}>{tr("Kopēt visu")}</button>
+							<button className="small" disabled={!run} onClick={() => (saveAs("md"), setMenuOpen(false))}>{tr("Saglabāt .md")}</button>
+							<button className="small" disabled={!run} onClick={() => (saveAs("jsonl"), setMenuOpen(false))}>{tr("Saglabāt .jsonl")}</button>
+						</div>
+					)}
 				</div>
+				{note && <span className="dim small">{note}</span>}
 			</div>
-			{run && (
-				<div className="alog-sub dim small">
-					<b>{run.agent}</b> · {STATUS_LABEL[run.status]()} · {new Date(run.startedAt).toLocaleString()} · {spanText((run.endedAt ?? Date.now()) - run.startedAt)}
-					{run.model ? ` · ${run.model}${run.effort ? ` (${run.effort})` : ""}` : ""} · {tr("{shown} no {total} ierakstiem", { shown: visible.length, total: entries.length })}
-					{run.usage.turns ? ` · ${tr("ievade {i} · izvade {o} · kešatmiņa {c}", { i: fmtTokens(run.usage.input), o: fmtTokens(run.usage.output), c: fmtTokens(run.usage.cacheRead) })}${costOf(run.usage)}` : ""}
-				</div>
-			)}
 			<div className="alog-scroll" ref={scrollRef} onWheel={(e) => e.deltaY < 0 && follow && setFollow(false)}>
 				{!run && loaded && <Empty title={tr("Izvēlies gājienu")} />}
 				{run && entries.length === 0 && <div className="dim small alog-pad">{tr("ielādē…")}</div>}
-				{visible.map((e) => (
-					<Entry key={e.n} e={e} t0={t0} open={isOpen(e)} onToggle={toggle} />
-				))}
+				{items.map((it) =>
+					it.kind === "paired-tool" ? (
+						<PairedToolRow key={it.key} item={it} t0={t0} now={now} open={isOpenKey(it.key, it.failed)} onToggle={toggle} />
+					) : it.kind === "lane-group" ? (
+						<LaneGroupRow key={it.key} group={it} t0={t0} now={now} isOpenKey={isOpenKey} onToggle={toggle} />
+					) : (
+						<Entry key={it.key} e={it.entry} t0={t0} open={isOpenKey(it.key, defaultEntryOpen(it.entry))} onToggle={toggle} />
+					),
+				)}
 				{run && entries.length > 0 && visible.length === 0 && <div className="dim small alog-pad">{tr("Nekas neatbilst filtram.")}</div>}
 			</div>
+			{hb && (
+				<div className={`alog-heartbeat ${hb.level}`}>
+					<span className="alog-hb-what">
+						<span className="pulse" />
+						{runningTool ? (
+							<>
+								{tr("Rīks:")} <code>{runningTool.call.name ?? runningTool.call.title}</code> · {spanText(Math.max(0, now - runningTool.call.at))}
+							</>
+						) : (
+							tr("Gaida modeli")
+						)}
+					</span>
+					<span className="alog-hb-quiet">
+						{hb.level === "ok"
+							? tr("aktīvs pirms {t}", { t: spanText(hb.quietMs) })
+							: hb.level === "warn"
+								? tr("klusums {t}", { t: spanText(hb.quietMs) })
+								: tr("klusums {t} · automātiska atkārtošana pie 5m", { t: spanText(hb.quietMs) })}
+					</span>
+				</div>
+			)}
 			<div className="dim small alog-foot">{tr("Atslēgas un paroles ir aizklātas ar [***]. Žurnāli, vecāki par 30 dienām, tiek dzēsti.")}</div>
 		</div>
 	);
 
 	return (
 		<div className={`alog ${wide ? "wide" : "narrow"}`} ref={rootRef}>
-			{list}
-			<SplitHandle split={split} dir={wide ? "row" : "col"} />
+			{wide && list}
+			{wide && <SplitHandle split={split} dir="row" />}
 			{transcript}
 		</div>
 	);

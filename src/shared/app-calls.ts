@@ -72,6 +72,7 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"threads.pin": "run",
 	"threads.reopen": "run",
 	"threads.seen": "run",
+	"mailbox.list": "read",
 	"pause.set": "confirm",
 	"incidents.retry": "confirm",
 	"incidents.dismiss": "confirm",

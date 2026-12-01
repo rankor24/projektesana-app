@@ -26,10 +26,11 @@ export function PlanBlock({ projectId, aside }: { projectId: string | null; asid
 	const todos = useLoad(() => (projectId ? call("todos.list", projectId) : Promise.resolve([] as Task[])), [projectId]);
 	const steps = plan.data?.steps ?? [];
 	const prog = planProgress(steps);
+	const blocked = steps.find((s) => s.state === "blocked");
 	const proposed = (todos.data ?? []).filter((t) => t.state === "proposed");
 	if (!projectId) return null;
 
-	const folded = fold ?? (steps.length === 0 && proposed.length === 0);
+	const folded = fold ?? true;
 	const fail = (e: unknown) => setErr(errText(e));
 	const save = (next: PlanStep[]) => {
 		setErr(null);
@@ -57,7 +58,8 @@ export function PlanBlock({ projectId, aside }: { projectId: string | null; asid
 							{prog.done}/{prog.total}
 						</span>
 					)}
-					{folded && prog.doing && <span className="tasks-doing">· {prog.doing.text}</span>}
+					{folded && blocked && <span className="tasks-blocked">· {tr("Bloķēts:")} {blocked.text}</span>}
+					{folded && !blocked && prog.doing && <span className="tasks-doing">· {prog.doing.text}</span>}
 					{proposed.length > 0 && <span className="chip">{tr("{length} gaida", { length: proposed.length })}</span>}
 				</button>
 				{aside}

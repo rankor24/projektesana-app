@@ -19,6 +19,7 @@ import type { Activity } from "./activity.js";
 import type { LogEntry, LogNotice, LogRun } from "./agent-log.js";
 import type { AppSettingChange, AppSettingEvent } from "./app-settings.js";
 import type { PauseTarget, QueueView, SteerView, Thread, WaitingItem } from "./thread-types.js";
+import type { Message, Topic } from "./message-types.js";
 import type { SearchKind, SearchResult, SearchStatus } from "./search-types.js";
 import type { ChecklistRow, CopyPlan, StageSheetsResult } from "./nodevums.js";
 import type { LayoutStore } from "./layout.js";
@@ -527,6 +528,8 @@ export interface ApiSpec {
 	"threads.reopen": (threadId: string, projectId: string | null) => Thread;
 	/** The user has the thread open: its unread messages count as read. Answers the thread with `unread` gone, and pushes it to the windows. */
 	"threads.seen": (threadId: string, projectId: string | null) => Thread;
+	/** Read-only snapshot of agent-to-agent topics and messages in a project's mailbox. */
+	"mailbox.list": (projectId: string | null) => { topics: Topic[]; messages: Message[] };
 	/** Pauses or resumes an agent, a department or everything (a full stop). Pausing stops what the held agents are doing and the work they handed out; they start nothing new until resumed. Answers how many runs it stopped. */
 	"pause.set": (target: PauseTarget, paused: boolean) => { stopped: number };
 	/** Retry an incident (a run that failed, stalled or could not start): its thread carries on where it stopped. Refused after two retries in an hour. */
@@ -867,6 +870,7 @@ export const API_NAMES = [
 	"threads.pin",
 	"threads.reopen",
 	"threads.seen",
+	"mailbox.list",
 	"pause.set",
 	"incidents.retry",
 	"incidents.dismiss",
