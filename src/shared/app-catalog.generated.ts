@@ -1492,6 +1492,117 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		],
 		"doc": "the days a project's routines (and the whole app's) run, from \"from\" to \"to\", for the calendar"
 	},
+	"asana.status": {
+		"sig": "() => AsanaStatus",
+		"params": [],
+		"doc": "the Asana worker: keys present (never their values), the identity, the last and next look, the counts"
+	},
+	"asana.testBot": {
+		"sig": "(token?: string) => AsanaBotTest",
+		"params": [
+			"token"
+		],
+		"doc": "Pārbaudīt: a pasted bot key (saved only when it passes) or the saved one; who it is, its workspaces, how many projects it sees"
+	},
+	"asana.saveConfig": {
+		"sig": "(patch: AsanaSettingsPatch) => AsanaStatus",
+		"params": [
+			"patch"
+		],
+		"doc": "the Asana page's settings; refused when the bot would be the person (identity check)"
+	},
+	"asana.setHumanToken": {
+		"sig": "(token: string) => AsanaStatus",
+		"params": [
+			"token"
+		],
+		"doc": "Lane 1 (Mani uzdevumi) with the person's own personal access token"
+	},
+	"asana.setHuman": {
+		"sig": "(idOrEmail: string) => AsanaStatus",
+		"params": [
+			"idOrEmail"
+		],
+		"doc": "the person by Asana e-mail or id, looked up with the bot key (for the requester rule)"
+	},
+	"asana.setOauthSecret": {
+		"sig": "(secret: string) => AsanaStatus",
+		"params": [
+			"secret"
+		],
+		"doc": "the office Asana app's client secret for OAuth (kept encrypted); empty clears it"
+	},
+	"asana.oauthStart": {
+		"sig": "() => AsanaStatus",
+		"params": [],
+		"doc": "Lane 1 sign-in with OAuth + PKCE in the browser"
+	},
+	"asana.disconnect": {
+		"sig": "(which: \"bot\" | \"human\") => AsanaStatus",
+		"params": [
+			"which"
+		],
+		"doc": "forgets the bot key (the worker stops) or the person's own"
+	},
+	"asana.checkNow": {
+		"sig": "() => AsanaStatus",
+		"params": [],
+		"doc": "one look at Asana now (the button, Ctrl+K)"
+	},
+	"asana.setPaused": {
+		"sig": "(paused: boolean) => AsanaStatus",
+		"params": [
+			"paused"
+		],
+		"doc": "Pauzēt / Turpināt: nothing new is fetched or started while paused"
+	},
+	"asana.queue": {
+		"sig": "() => AsanaQueueRow[]",
+		"params": [],
+		"doc": "Aģenta rinda: the bot's tasks on this PC and their state"
+	},
+	"asana.personalTasks": {
+		"sig": "(refresh?: boolean) => AsanaPersonalTask[]",
+		"params": [
+			"refresh"
+		],
+		"doc": "Mani uzdevumi: the person's own open Asana tasks (shown only, never run)"
+	},
+	"asana.assignToAgent": {
+		"sig": "(taskGid: string) => AsanaQueueRow[]",
+		"params": [
+			"taskGid"
+		],
+		"doc": "Uzdot aģentam: a task of Lane 1 is assigned to the bot in Asana and taken without the requester check"
+	},
+	"asana.approve": {
+		"sig": "(taskGid: string) => AsanaQueueRow[]",
+		"params": [
+			"taskGid"
+		],
+		"doc": "Atļaut: a task from a requester the rule does not take may run"
+	},
+	"asana.ignore": {
+		"sig": "(taskGid: string) => AsanaQueueRow[]",
+		"params": [
+			"taskGid"
+		],
+		"doc": "Ignorēt: the task is left alone on this PC"
+	},
+	"asana.retry": {
+		"sig": "(taskGid: string) => AsanaQueueRow[]",
+		"params": [
+			"taskGid"
+		],
+		"doc": "Sākt no jauna: a failed, ignored or newly matched task is queued again"
+	},
+	"asana.projects": {
+		"sig": "(refresh?: boolean) => AsanaProjectRow[]",
+		"params": [
+			"refresh"
+		],
+		"doc": "the Asana projects the bot sees, with the BD project each is matched to (Projektu sasaiste)"
+	},
 	"memoryMd.list": {
 		"sig": "() => MemoryFileInfo[]",
 		"params": [],
