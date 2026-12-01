@@ -172,6 +172,12 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	{ marker: ".fleet-setup-15", tools: {}, needs: [], confirm: false, skills: { ar: ["revit-demolition-plan"], tam: ["revit-demolition-plan"] } },
 ];
 
+/** The skills an addition names that the library does not hold (yet): setupFleet then leaves the step and its marker for the next start, so a skill that
+ *  arrives later is still given once (the 2026-12-01 review: a marker written without the skill would never retry). */
+export function missingFleetSkills(add: Readonly<Record<string, readonly string[]>> | undefined, have: { skills: ReadonlySet<string> }): string[] {
+	return [...new Set(Object.values(add ?? {}).flat())].filter((n) => !have.skills.has(n));
+}
+
 /** The spec with the skills of one addition: only skills the library has, appended to the agent's own, no repeats. */
 export function withFleetSkills<T extends { id: string; skills?: string[] }>(spec: T, add: Readonly<Record<string, readonly string[]>> | undefined, have: { skills: ReadonlySet<string> }): T {
 	const more = (add?.[spec.id] ?? []).filter((n) => have.skills.has(n) && !(spec.skills ?? []).includes(n));

@@ -222,6 +222,10 @@ test("2026-12-01: an existing AR and TAM get revit-demolition-plan once (step 15
 	assert.equal(apply(spec("bk", { tools: ["operate_element"], skills: [] })).skills?.length, 0, "BK does not get it");
 	assert.deepEqual(apply({ ...ar, skills: ["revit-demolition-plan"] }).skills, ["revit-demolition-plan"], "no repeats");
 	assert.deepEqual(apply(ar, { tools: have.tools, skills: new Set() }).skills, ["own"], "a library without the skill adds nothing");
+	const { missingFleetSkills } = await import("../src/shared/fleet-defaults.ts");
+	assert.deepEqual(missingFleetSkills(step.skills, have), [], "the library has it: the step runs and writes its marker");
+	assert.deepEqual(missingFleetSkills(step.skills, { skills: new Set() }), ["revit-demolition-plan"], "not yet: the step waits for the next start");
+	assert.deepEqual(missingFleetSkills(undefined, { skills: new Set() }), [], "a tools-only step never waits");
 });
 
 test("2.14.4: a fleet set up before gets delete_element once, only the modelling roles with the confirm cap; step 2 runs once", async () => {

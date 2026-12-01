@@ -4,7 +4,7 @@
 // shared rules the Aģenti page edits.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
-import { FLEET_ADDITIONS, withFleetAddition, withFleetDefaults, withFleetSkills } from "../../shared/fleet-defaults.js";
+import { FLEET_ADDITIONS, missingFleetSkills, withFleetAddition, withFleetDefaults, withFleetSkills } from "../../shared/fleet-defaults.js";
 import { PROCESS_OWN_TOOLS } from "../../core/process-def.js";
 import { appLevels, allTools } from "../../agent/tools/defs.js";
 import { REVIT_LEVELS } from "../../agent/tools/revit-levels.js";
@@ -242,14 +242,17 @@ export function agentHandlers(d: { settings: AppSettings; /** the synced skills 
 export function setupFleet(d: { settings: AppSettings; skillsDir?: string }): { applied: string[]; skipped: { id: string; why: string }[] } | null {
 	const dir = join(d.settings.dir, "agents");
 	const first = join(dir, ".fleet-setup-1");
-	const pending = [{ marker: first, apply: (s: AgentSpec, have: Have) => withFleetDefaults(s, have) }, ...FLEET_ADDITIONS.map((a) => ({ marker: join(dir, a.marker), apply: (s: AgentSpec, have: Have) => withFleetSkills(withFleetAddition(s, a.tools, have, a), a.skills, have) }))].filter((x) => !existsSync(x.marker));
-	if (!pending.length) return null;
+	const open: { marker: string; apply: (s: AgentSpec, have: Have) => AgentSpec; skills?: Readonly<Record<string, readonly string[]>> }[] = [{ marker: first, apply: (s: AgentSpec, have: Have) => withFleetDefaults(s, have) }, ...FLEET_ADDITIONS.map((a) => ({ marker: join(dir, a.marker), skills: a.skills, apply: (s: AgentSpec, have: Have) => withFleetSkills(withFleetAddition(s, a.tools, have, a), a.skills, have) }))].filter((x) => !existsSync(x.marker));
+	if (!open.length) return null;
 	if (d.settings.agentSpecs().shipped || !d.settings.agentSpecs().specs.length) return null;
-	const save = agentHandlers(d)["agents.save"] as (list: AgentSpec[]) => unknown;
 	const have: Have = {
 		tools: new Set([...allTools().map((t) => t.name), ...Object.keys(REVIT_LEVELS)]),
 		skills: new Set(listSkills(d.skillsDir ?? "", officeSkillsDir(d.settings.dir)).map((x) => x.name)),
 	};
+	// a step that gives skills waits (no marker, nothing to do now) until the library holds every one of them
+	const pending = open.filter((x) => !missingFleetSkills(x.skills, have).length);
+	if (!pending.length) return null;
+	const save = agentHandlers(d)["agents.save"] as (list: AgentSpec[]) => unknown;
 	const report: { applied: string[]; skipped: { id: string; why: string }[] } = { applied: [], skipped: [] };
 	for (const step of pending) {
 		const specs = d.settings.agentSpecs().specs;
