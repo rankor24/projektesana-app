@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const SKILLS = ["revit-modeling", "revit-drafting", "revit-dimensioning", "revit-api", "revit-room-dimension-chains", "revit-ifc-export-classes", "revit-shared-coordinates-z", "ifc-property-set-txt"];
+export const SKILLS = ["revit-modeling", "revit-drafting", "revit-dimensioning", "revit-api", "revit-room-dimension-chains", "revit-demolition-plan", "revit-ifc-export-classes", "revit-shared-coordinates-z", "ifc-property-set-txt"];
 const source = process.env.PROJEKTESANA_SKILLS_SOURCE ?? join(homedir(), ".claude", "skills");
 const target = join(import.meta.dirname, "..", "resources", "skills");
 

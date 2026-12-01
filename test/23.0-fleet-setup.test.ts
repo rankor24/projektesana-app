@@ -19,7 +19,7 @@ import { tmp } from "./helpers.ts";
 
 const levelOf = makeLevelOf(MAIN_TOOL_LEVELS, appLevels(allTools()), REVIT_LEVELS);
 const known = [...allTools().map((t) => t.name), ...Object.keys(REVIT_LEVELS)];
-const have = { tools: new Set(known), skills: new Set(["revit-room-dimension-chains", "revit-shared-coordinates-z", "revit-ifc-export-classes", "ifc-property-set-txt", "revit-api"]) };
+const have = { tools: new Set(known), skills: new Set(["revit-room-dimension-chains", "revit-demolition-plan", "revit-shared-coordinates-z", "revit-ifc-export-classes", "ifc-property-set-txt", "revit-api"]) };
 const spec = (id: string, extra: Partial<AgentSpec> = {}): AgentSpec => ({ id, name: id.toUpperCase(), description: "", prompt: "", tools: [], ...extra });
 
 test("every BD role has a default, none of them empty", () => {
@@ -96,6 +96,9 @@ test("withFleetDefaults: fills an empty list and raises the cap; keeps a list th
 	assert.ok(empty.tools.includes("create_room"));
 	assert.deepEqual(empty.skills?.slice(0, 1), ["own-skill"]);
 	assert.ok(empty.skills?.includes("revit-room-dimension-chains"));
+	assert.ok(empty.skills?.includes("revit-demolition-plan"), "AR makes the demolition plans (2026-12-01)");
+	assert.ok(withFleetDefaults(spec("tam"), have).skills?.includes("revit-demolition-plan"), "the cost estimator checks the demolition volumes");
+	assert.ok(!withFleetDefaults(spec("bk"), have).skills?.includes("revit-demolition-plan"));
 	assert.ok(!empty.skills?.includes("revit-api"), "revit-api teaches send_code_to_revit, which agents do not have");
 	const own = withFleetDefaults(spec("ar", { tools: ["write_note"] }), have);
 	assert.deepEqual(own.tools, ["write_note"], "a list the user made is theirs");
@@ -204,6 +207,21 @@ test("setupFleet: once, an empty tool list is set up by role and a list the user
 	settings.saveAgentSpecs(after.map((s) => (s.id === "mel" ? { ...s, tools: [] } : s)));
 	assert.equal(setupFleet({ settings }), null);
 	assert.deepEqual(settings.agentSpecs().specs.find((s) => s.id === "mel")!.tools, []);
+});
+
+test("2026-12-01: an existing AR and TAM get revit-demolition-plan once (step 15), only when the library has it, without repeats; other roles and tools untouched", async () => {
+	const { withFleetSkills, withFleetAddition, FLEET_ADDITIONS } = await import("../src/shared/fleet-defaults.ts");
+	const step = FLEET_ADDITIONS.find((a) => a.marker === ".fleet-setup-15")!;
+	assert.ok(step, "step 15 exists");
+	assert.equal(new Set(FLEET_ADDITIONS.map((a) => a.marker)).size, FLEET_ADDITIONS.length, "markers differ");
+	const apply = (s: AgentSpec, h = have) => withFleetSkills(withFleetAddition(s, step.tools, h, step), step.skills, h);
+	const ar = spec("ar", { tools: ["operate_element"], maxLevel: "confirm", skills: ["own"] });
+	assert.deepEqual(apply(ar).skills, ["own", "revit-demolition-plan"]);
+	assert.deepEqual(apply(ar).tools, ["operate_element"], "no tools added");
+	assert.deepEqual(apply(spec("tam", { tools: ["revit_set_schedule_filter"] })).skills, ["revit-demolition-plan"], "no tool or level condition for a skill");
+	assert.equal(apply(spec("bk", { tools: ["operate_element"], skills: [] })).skills?.length, 0, "BK does not get it");
+	assert.deepEqual(apply({ ...ar, skills: ["revit-demolition-plan"] }).skills, ["revit-demolition-plan"], "no repeats");
+	assert.deepEqual(apply(ar, { tools: have.tools, skills: new Set() }).skills, ["own"], "a library without the skill adds nothing");
 });
 
 test("2.14.4: a fleet set up before gets delete_element once, only the modelling roles with the confirm cap; step 2 runs once", async () => {

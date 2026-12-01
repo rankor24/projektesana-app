@@ -86,7 +86,8 @@ export const FLEET_DEFAULTS: Readonly<Record<string, FleetDefault>> = {
 	ar: {
 		tools: uniq(COMMON, REVIT_READ, REVIT_WORK, ["create_level", "create_grid", "create_room", "tag_all_rooms", "tag_all_walls", "revit_create_elevations", ...FRAME_AR, "set_inventory_rooms", "edit_inventory_room", "stage_revit_sheets", "stage_ifc", "rename_staged"]),
 		confirm: true,
-		skills: uniq(["revit-room-dimension-chains", "revit-shared-coordinates-z"], SYNCED_IFC),
+		// revit-demolition-plan (the user's request of 2026-12-01): the office's demolition package (phases, e-marks, kārtas, volume schedules, audit script)
+		skills: uniq(["revit-room-dimension-chains", "revit-demolition-plan", "revit-shared-coordinates-z"], SYNCED_IFC),
 	},
 	// structures: levels and grids of the structure, framing, the structural model
 	bk: {
@@ -103,7 +104,8 @@ export const FLEET_DEFAULTS: Readonly<Record<string, FleetDefault>> = {
 	// fire safety: marks and colours compartments, writes the fire parameters, filters schedules, exports the fire plans
 	ud: { tools: uniq(COMMON, REVIT_READ, ["color_elements", "operate_element", "revit_set_parameter", "revit_set_view_settings", "revit_set_schedule_filter", "revit_set_schedule_formatting", "revit_export_pdf", "revit_save_copy"]), confirm: true, skills: [] },
 	// cost estimator: quantities and schedules from the model (filters and formats a schedule), the delivery's documents
-	tam: { tools: uniq(COMMON, REVIT_READ, ["revit_set_schedule_filter", "revit_set_schedule_formatting", "revit_save_copy"]), confirm: true, skills: [] },
+	// revit-demolition-plan: its demolition-volume schedule rules (Phase Demolished + Phase Created + mark prefix) are the cost estimator's check
+	tam: { tools: uniq(COMMON, REVIT_READ, ["revit_set_schedule_filter", "revit_set_schedule_formatting", "revit_save_copy"]), confirm: true, skills: ["revit-demolition-plan"] },
 	// the independent expert: reads, never changes a model, facts or tasks
 	eks: { tools: uniq(EXPERT, REVIT_READ), confirm: false, skills: [] },
 	// the specialists that read the model for areas, volumes, levels and quantities and write their part as documents
@@ -138,6 +140,8 @@ export interface FleetAddition {
 	tools: Readonly<Record<string, readonly string[]>>;
 	needs: readonly string[];
 	confirm: boolean;
+	/** synced skills an existing agent of the role gets once (only those the library has; no tool, level or `needs` condition: a skill is text the agent may read) */
+	skills?: Readonly<Record<string, readonly string[]>>;
 }
 const MODELLERS = ["ar", "bk", "uk", "avk", "ga", "el", "ess"];
 export const FLEET_ADDITIONS: FleetAddition[] = [
@@ -164,7 +168,15 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	// 2.28.0: schedule formatting/totals (Calculate totals, Grand totals "Kopā") for every role that edits schedules; diagonal-aware room dimensions for modellers
 	{ marker: ".fleet-setup-13", tools: Object.fromEntries([...MODELLERS, "ud", "tam"].map((id) => [id, ["revit_set_schedule_formatting"]])), needs: ["revit_set_schedule_filter"], confirm: true },
 	{ marker: ".fleet-setup-14", tools: Object.fromEntries(MODELLERS.map((id) => [id, ["revit_dimension_rooms"]])), needs: ["operate_element"], confirm: true },
+	// the user's request of 2026-12-01: the demolition-plan skill (revit-demolition-plan) for the existing AR and TAM agents, as FLEET_DEFAULTS gives it to new ones
+	{ marker: ".fleet-setup-15", tools: {}, needs: [], confirm: false, skills: { ar: ["revit-demolition-plan"], tam: ["revit-demolition-plan"] } },
 ];
+
+/** The spec with the skills of one addition: only skills the library has, appended to the agent's own, no repeats. */
+export function withFleetSkills<T extends { id: string; skills?: string[] }>(spec: T, add: Readonly<Record<string, readonly string[]>> | undefined, have: { skills: ReadonlySet<string> }): T {
+	const more = (add?.[spec.id] ?? []).filter((n) => have.skills.has(n) && !(spec.skills ?? []).includes(n));
+	return more.length ? { ...spec, skills: [...(spec.skills ?? []), ...more] } : spec;
+}
 
 /** The spec with the tools of one addition: only an agent that holds one of `needs` (and the level cap `confirm` when the addition says so), only tools that exist, no repeats. */
 export function withFleetAddition<T extends { id: string; tools: string[]; maxLevel?: "run" | "confirm" }>(spec: T, add: Readonly<Record<string, readonly string[]>>, have: { tools: ReadonlySet<string> }, rule: Pick<FleetAddition, "needs" | "confirm"> = { needs: ["operate_element"], confirm: true }): T {
