@@ -13,6 +13,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { join, relative, isAbsolute, resolve } from "node:path";
 import { nextRun, parseCron, DEFAULT_TZ } from "../core/cron.js";
+import { readJson } from "../core/safe-file.js";
 import { AsanaClient, AsanaError, type AsanaStory, type AsanaTask } from "../asana/client.js";
 import { signIn, refreshTokens } from "../asana/oauth.js";
 import {
@@ -203,7 +204,10 @@ export class AsanaWorkerService {
 	 *  folder (the delivery draft, exports, the working families). Never the rest of the app folder: keys, sign-ins, settings, the ledger, runs. */
 	private insideData(p: string, projectId: string | null): boolean {
 		if (!isAbsolute(p)) return false;
-		const roots = [join(this.d.appDir, "agent-work", projectId ?? "general"), ...(projectId ? [join(this.d.appDir, "projects", projectId)] : [])];
+		// the project's exports, its work folder and its delivery drafts' staging folders; never threads, mail, notes or the project's records
+		const proj = projectId ? join(this.d.appDir, "projects", projectId) : null;
+		const staging = proj ? (readJson<{ draft?: { stagingDir?: string } }[]>(join(proj, "deliveries.json"), Array.isArray) ?? []).map((x) => x.draft?.stagingDir).filter((x): x is string => typeof x === "string" && isAbsolute(x)) : [];
+		const roots = [join(this.d.appDir, "agent-work", projectId ?? "general"), ...(proj ? [join(proj, "exports"), join(proj, "work")] : []), ...staging];
 		try {
 			const real = realpathSync(resolve(p));
 			return roots.some((r) => {
@@ -320,6 +324,7 @@ export class AsanaWorkerService {
 		if (clash) throw new Error(clash);
 		this.d.setSecret(ASANA_KEYS.human, t);
 		this.d.setSecret(ASANA_KEYS.humanRefresh, null);
+		this.cache.clear();
 		const ws = s.workspaceGid || (me.workspaces?.length === 1 ? me.workspaces[0].gid : "");
 		this.d.saveSettings(cleanAsanaSettings({ humanUserGid: me.gid, humanName: me.name, ...(ws && !s.workspaceGid ? { workspaceGid: ws, workspaceName: me.workspaces?.[0]?.name ?? "" } : {}) }, s));
 		this.d.changed();
@@ -355,6 +360,7 @@ export class AsanaWorkerService {
 		if (clash) throw new Error(clash);
 		this.d.setSecret(ASANA_KEYS.human, JSON.stringify({ accessToken: tokens.accessToken, expiresAt: tokens.expiresAt }));
 		this.d.setSecret(ASANA_KEYS.humanRefresh, tokens.refreshToken || null);
+		this.cache.clear();
 		this.d.saveSettings(cleanAsanaSettings({ humanUserGid: me.gid, humanName: me.name }, this.d.settings()));
 		this.d.changed();
 		return this.status();
@@ -368,6 +374,7 @@ export class AsanaWorkerService {
 		} else {
 			this.d.setSecret(ASANA_KEYS.human, null);
 			this.d.setSecret(ASANA_KEYS.humanRefresh, null);
+			this.cache.clear();
 		}
 		this.d.changed();
 		return this.status();
@@ -567,7 +574,9 @@ export class AsanaWorkerService {
 			tasks = await c.myTasks(s.workspaceGid);
 		} catch (e) {
 			// no network just after start-up or wake: the next look comes in 5 minutes, not in an hour
-			if (s.pollMinutes > 0) this.lastPollAt = this.now() - Math.max(0, s.pollMinutes * 60_000 - 5 * 60_000);
+			// a refused key (401/403) is not a passing problem: it waits for the hour (or the user), not 12 tries an hour
+			const refused = e instanceof AsanaError && (e.status === 401 || e.status === 403);
+			if (s.pollMinutes > 0 && !refused) this.lastPollAt = this.now() - Math.max(0, s.pollMinutes * 60_000 - 5 * 60_000);
 			throw e;
 		}
 		const assigned = new Set(tasks.map((t) => t.gid));
@@ -626,7 +635,6 @@ export class AsanaWorkerService {
 		const now = this.now();
 		const iso = new Date(now).toISOString();
 		// a task that left the bot and came back is taken like one handed back and given again
-		if (e?.state === "ignored" && e.left) e.handedBack = true;
 		if (e && !["skipped_unmatched", "done", "failed"].includes(e.state) && !(e.state === "ignored" && e.left)) {
 			if (e.name !== t.name || e.due !== (t.due_on ?? null)) this.update((x) => void Object.assign(x.tasks[t.gid], { name: t.name, due: t.due_on ?? null }));
 			return;
@@ -777,20 +785,15 @@ export class AsanaWorkerService {
 			e.runs++;
 			e.confirmNoticed = false;
 			delete e.retryAt;
+			// a new instruction is not an answer to an old question: its summary is not threaded under it
+			if (!resume) delete e.askCommentGid;
 			const day = dayKey(now);
 			l.runsByDay[day] = (l.runsByDay[day] ?? 0) + 1;
 		});
 		const e = readLedger(this.file).tasks[gid];
 		try {
 			const c = this.botClient();
-			// 2. the thread: the task's own while it is open, else a new one
-			let threadId = e.threadId;
-			const open = threadId ? this.d.session.listThreads(e.projectId).find((t) => t.id === threadId && t.state !== "closed") : undefined;
-			if (!open) {
-				threadId = this.d.session.openThread(e.projectId, e.agent, `Asana · ${e.name}`.slice(0, 80)).id;
-				this.update((l) => void (l.tasks[gid].threadId = threadId));
-			}
-			// 3. the task must still be the bot's and open: someone may have taken it back since the last look
+			// 2. the task must still be the bot's and open: someone may have taken it back since the last look
 			const task = await c.task(gid);
 			if (task.completed || (task.assignee?.gid && task.assignee.gid !== s.botUserGid)) {
 				this.update((l) => {
@@ -803,6 +806,13 @@ export class AsanaWorkerService {
 					l.runsByDay[day] = Math.max(0, (l.runsByDay[day] ?? 1) - 1);
 				});
 				return;
+			}
+			// 3. the thread: the task's own while it is open, else a new one
+			let threadId = e.threadId;
+			const open = threadId ? this.d.session.listThreads(e.projectId).find((t) => t.id === threadId && t.state !== "closed") : undefined;
+			if (!open) {
+				threadId = this.d.session.openThread(e.projectId, e.agent, `Asana · ${e.name}`.slice(0, 80)).id;
+				this.update((l) => void (l.tasks[gid].threadId = threadId));
 			}
 			// 4. the message
 			let text: string;
