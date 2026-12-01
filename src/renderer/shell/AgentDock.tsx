@@ -449,6 +449,11 @@ export function AgentDock() {
 					<b>{tr("Aģents")}</b>
 					<span className="badge dim" title={tr("Revit MCP")}>{tr("Revit:")} {st?.revit ?? "…"}</span>
 					<span className="grow" />
+					{/* Auto adds what is open in the viewer to every message; Manuāli sends only pinned Fokuss chips */}
+					<div className="view-toggle mini" title={tr("Auto: katrai ziņai līdzi iet atvērtais fails, lapa, iezīmētie elementi un kamera (3D). Manuāli: tikai Fokuss, ko tu esi izvēlējies.")}>
+						<button className={mode === "auto" ? "on" : ""} onClick={() => ui.setViewMode("auto")}>{tr("Auto")}</button>
+						<button className={mode === "manual" ? "on" : ""} onClick={() => ui.setViewMode("manual")}>{tr("Manuāli")}</button>
+					</div>
 					<AutoMode />
 					<button className="icon-btn" title={tr("Atvērt aģenta žurnālu: viss, ko aģents dara un saņem")} aria-label={tr("Žurnāls")} onClick={() => windows.openLog(viewId ? `thread:${viewId}` : undefined)}>
 						<Icon name="terminal" />
@@ -471,27 +476,18 @@ export function AgentDock() {
 						</button>
 					)}
 				</div>
-				<div className="focus-head">
-					<span className="dim">{tr("Fokuss:")}</span>
-					{/* Auto adds what is open in the viewer to every message; Manuāli sends only the chips here */}
-					<div className="view-toggle mini" title={tr("Auto: katrai ziņai līdzi iet atvērtais fails, lapa, iezīmētie elementi un kamera (3D). Manuāli: tikai Fokuss, ko tu esi izvēlējies.")}>
-						<button className={mode === "auto" ? "on" : ""} onClick={() => ui.setViewMode("auto")}>{tr("Auto")}</button>
-						<button className={mode === "manual" ? "on" : ""} onClick={() => ui.setViewMode("manual")}>{tr("Manuāli")}</button>
+				{focus.length > 0 && (
+					<div className="focus-head">
+						<span className="dim">{tr("Fokuss:")}</span>
+						{focus.map((f) => (
+							<span key={`${f.kind}:${f.id}`} className="chip" title={JSON.stringify(f.data ?? {})}>
+								{f.label}
+								<button className="x" onClick={() => ui.focusRemove(f.kind, f.id)}>×</button>
+							</span>
+						))}
+						<button className="ghost small" onClick={() => ui.focusClear()}>{tr("notīrīt")}</button>
 					</div>
-					{focus.length === 0 ? (
-						<span className="dim">{tr("nekas")}</span>
-					) : (
-						<>
-							{focus.map((f) => (
-								<span key={`${f.kind}:${f.id}`} className="chip" title={JSON.stringify(f.data ?? {})}>
-									{f.label}
-									<button className="x" onClick={() => ui.focusRemove(f.kind, f.id)}>×</button>
-								</span>
-							))}
-							<button className="ghost small" onClick={() => ui.focusClear()}>{tr("notīrīt")}</button>
-						</>
-					)}
-				</div>
+				)}
 				{/* the lead's chat needs no name line (its name is on every run card); another agent's thread says whose it is */}
 				{viewThread && viewThread.agent !== "lead" && <ThreadPanel threads={T.threads} specs={T.specs} queue={T.queue} current={viewId} />}
 			</div>

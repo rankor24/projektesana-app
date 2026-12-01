@@ -3,10 +3,13 @@
 // Steps and the run box follow konkurss-app src/renderer/screens/ActivityPanel.tsx (Run, Step).
 import { useEffect, useRef, useState } from "react";
 import { changesText, isRunning, KIND_LABEL, type ActKind, type Activity, type RunSummary } from "../../shared/activity";
+import { spanText } from "../../shared/agent-log";
+import { heartbeatState } from "../../shared/log-view";
 import { fmtTokens, usageText } from "../../shared/tokens";
 import type { UndoRow } from "../../core/undo-types";
 import { call, errText } from "../bridge";
 import { ui } from "../state";
+import { windows } from "../windows";
 import { runViewerAction } from "../run-ui";
 import { viewerChips } from "../../shared/ui-instruction";
 import { useLoad } from "../ui";
@@ -155,21 +158,22 @@ function Changes({ project, run }: { project: string; run: string }) {
 	);
 }
 
-/** Lines of one run. `latest` = the newest run of the conversation, open by default. */
-export function RunCard({ lines, latest }: { lines: Activity[]; latest: boolean }) {
+/** Lines of one run. Stays open while running, then collapses to a compact 1-line summary on completion unless manually toggled. */
+export function RunCard({ lines }: { lines: Activity[]; latest?: boolean }) {
 	const start = lines.find((l) => l.kind === "start");
 	const end = lines.find((l) => l.kind === "done" || l.kind === "error");
 	const running = isRunning(lines);
 	const summary = summaryOf(lines);
 	const steps = lines.filter((l) => l.kind === "tool" || l.kind === "thinking" || l.kind === "note" || l.kind === "confirm" || (l.kind === "error" && !!l.text));
 	const lastStep = steps[steps.length - 1];
+	const lanesCount = new Set(lines.filter((l) => l.lane).map((l) => l.lane!.id)).size;
 
-	// open while it runs and for the newest run; the person's own open/close wins from then on
-	const [open, setOpen] = useState(latest || running);
+	// open while it runs, auto-collapse once finished; the person's own open/close wins from then on
+	const [open, setOpen] = useState(running);
 	const touched = useRef(false);
 	useEffect(() => {
-		if (!touched.current) setOpen(latest || running);
-	}, [latest, running]);
+		if (!touched.current) setOpen(running);
+	}, [running]);
 
 	// the clock moves while the run is going, even when no line arrives (a long tool call, a long thought)
 	const [, setTick] = useState(0);
@@ -181,6 +185,8 @@ export function RunCard({ lines, latest }: { lines: Activity[]; latest: boolean 
 	const now = Date.now();
 	const began = start ? Date.parse(start.at) : Date.parse(lines[0].at);
 	const took = (end ? Date.parse(end.at) : now) - began;
+	const lastAt = lines.length ? Date.parse(lines[lines.length - 1].at) : began;
+	const hb = running ? heartbeatState(lastAt, now) : null;
 
 	// the step list follows its newest line unless the person scrolled up
 	const box = useRef<HTMLDivElement>(null);
@@ -207,13 +213,31 @@ export function RunCard({ lines, latest }: { lines: Activity[]; latest: boolean 
 				{running ? <span className="pulse" /> : end?.kind === "error" ? <span className="bad-mark">✗</span> : <span className="ok-mark">✓</span>}
 				{/* the person's own words are the message bubble above the card: the card is titled with a template's label, else "Uzdevums" (the words stay under "Uzdevums aģentam") */}
 				<span className="run-title">{start?.template ? start.text : tr("Uzdevums")}</span>
+				{lanesCount > 0 && <span className="badge info">{tr("{n} palīgi", { n: lanesCount })}</span>}
+				{hb && (
+					<span className={`run-hb ${hb.level}`} title={tr("Laiks kopš pēdējās aģenta darbības")}>
+						{hb.level === "ok" ? tr("aktīvs {t}", { t: spanText(hb.quietMs) }) : tr("klusums {t}", { t: spanText(hb.quietMs) })}
+					</span>
+				)}
 				<span className="dim small run-meta">
-					{clock(lines[0].at).slice(0, 5)} · {summary?.steps ?? 0} {tr("soļi · {took}", { took: duration(took) })}</span>
+					{clock(lines[0].at).slice(0, 5)} · {summary?.steps ?? 0} {tr("soļi · {took}", { took: duration(took) })}
+				</span>
 				{summary?.usage && (
 					<span className="dim small run-meta" title={tr("{turns} modeļa piegājieni; kešatmiņā lasīti {cacheRead}, ierakstīti {cacheWrite}", { turns: summary.usage.turns, cacheRead: fmtTokens(summary.usage.cacheRead), cacheWrite: fmtTokens(summary.usage.cacheWrite) })}>
 						{usageText(summary.usage)}
 					</span>
 				)}
+				<button
+					className="ghost small run-log-btn"
+					title={tr("Atvērt žurnālā")}
+					onClick={(e) => {
+						e.preventDefault();
+						e.stopPropagation();
+						windows.openLog(start?.run ?? lines[0].run);
+					}}
+				>
+					{tr("Žurnāls")} ↗
+				</button>
 			</summary>
 			{start?.detail && (
 				<details className="run-task">
