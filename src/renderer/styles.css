@@ -794,6 +794,8 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 
 /* B1: the comment tools' column beside the chat: a narrow strip with two buttons, no tab names */
 .dock-edge { border-right: 1px solid var(--border); }
+/* the comment tools alone on a side: as big as their icons, no resize edge (2.23.2) */
+.dock-fit .dock-main { flex: none; }
 .tg-edge .tg-strip { min-height: 30px; }
 .tg-edge .tg-tabs { display: none; }
 .tg-edge .tg-buttons { flex: 1; justify-content: center; border-left: none; padding: 0 2px; }

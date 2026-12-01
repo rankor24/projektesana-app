@@ -3,7 +3,7 @@
 // BIM Crew's App ResizeHandle for the single right-hand dock, here for four sides and a group each.
 import { useRef, type ReactNode } from "react";
 import { followMouse } from "./drag";
-import { clampDock, dockGroup, EDGE_SIZE, edgeGroup, type DockPlace, type Side } from "../../shared/layout";
+import { clampDock, dockGroup, EDGE_SIZE, edgeGroup, toolsAlone, type DockPlace, type Side } from "../../shared/layout";
 import { WINDOW_TITLE, windows } from "../windows";
 import { TabGroup } from "./TabGroup";
 import { useShownLayout } from "./visible";
@@ -33,6 +33,10 @@ export function DockArea({ side, render }: { side: Side; render: (id: string, fi
 	if (!g) return null;
 	const p = g.place as DockPlace;
 	const vertical = side === "left" || side === "right";
+	// the comment tools alone on a side are as big as their icons (2.23.2): a column as wide as the edge column, or a bar as
+	// high as its rows of icons; never the dock size a panel had there (it showed as an empty 320 px box)
+	const fit = toolsAlone(g.tabs);
+	const sized = p.collapsed ? undefined : fit ? (vertical ? { width: EDGE_SIZE } : undefined) : vertical ? { width: p.size } : { height: p.size };
 
 	// the size is written to the element while the edge is dragged and committed once on release: the canvas (a model viewer)
 	// beside the dock is not rendered again for every pixel
@@ -63,7 +67,7 @@ export function DockArea({ side, render }: { side: Side; render: (id: string, fi
 
 	// one structure for both states, so the group (and the chat in it) stays mounted when the side is collapsed
 	return (
-		<div ref={box} className={`dock dock-${side} ${p.collapsed ? "dock-strip" : ""}`} style={p.collapsed ? undefined : vertical ? { width: p.size } : { height: p.size }}>
+		<div ref={box} className={`dock dock-${side} ${p.collapsed ? "dock-strip" : ""} ${fit ? "dock-fit" : ""}`} style={sized}>
 			{p.collapsed && (
 				<div className="dock-strip-btns">
 					{g.tabs.map((id) => (
@@ -76,7 +80,7 @@ export function DockArea({ side, render }: { side: Side; render: (id: string, fi
 			<div className="dock-main" style={p.collapsed ? { display: "none" } : undefined}>
 				<TabGroup group={g} render={render} mode="dock" />
 			</div>
-			{!p.collapsed && <div className={`dock-resize dock-resize-${side}`} onMouseDown={startResize} />}
+			{!p.collapsed && !fit && <div className={`dock-resize dock-resize-${side}`} onMouseDown={startResize} />}
 		</div>
 	);
 }

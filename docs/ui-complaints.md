@@ -1010,3 +1010,26 @@ What the user sent: a screenshot of a run that failed at once in 2.23.0, then "c
 | Checked for the same kind of bug: no name is shared between the app's tools, the offered Revit tools and the main process's own tools; every tool a role list or a one-time addition names exists; every app tool's input converts to a JSON schema; every name the bundled Revit MCP serves that the app also has stays out of the Revit table. No other clash was found. | `test/29.1-tool-names.test.ts` |
 
 **Test:** `test/29.1-tool-names.test.ts` (4, one against the real bundled server), with `29.0`, `28.0`, `17.2`, `23.0`, `6.3-6.5`, `0.5`, `27.2`: all pass; `npm run typecheck`.
+
+## 2026-12-01: the comment tool bar changes size when moved, and docks to the bottom as an empty box (version 2.23.2)
+
+His words, first report of the day: "I asked like 5 times to fix re-location of resized Comment Tool bar and any other window - MUST KEEP SET FORM AND SIZE!!!!!!" Screenshots: the tools as a slim column (about 60 px), then, after a move, 280 px wide with one colour dot alone on a second row.
+
+Second report, same day: "1. Fix all stupid behavior of windows and moving and resize. 1.1 now small even horizontal resized Comment tool bar attaches to bottom to maximum size for no reason. 1.2 All must be as compact as posible and keep set from resize dimensions. 2. Or propose other unique behavior for Comment Tool bar: similar to sticker on a paper page, maybe it can be attached to any in-app-window side like a leaf/ear." Screenshot: the tools docked across the bottom, one row of icons in a 320 px high empty box. His ruling: ship the fix in 2.23.2; the sticker / ear idea is a written proposal for later, not built.
+
+**Cause, first report.** His `layout.json` had the comment tools as a tab of one group with `vers.models` and `vers.sheets`. On a page where those are hidden the group is drawn as the tools alone, so the window let him drag it to 60 px, but the store floored the width by every tab of the group, hidden ones too: 280 px. The screen kept the 60 px until the next move wrote 280.
+
+**Cause, 1.1.** A dragged window docks when the pointer is let go in a dock zone, a band 110 to 260 px deep at each side of the work area. Let go anywhere in the bottom band, the tool bar docked into the bottom group, which held `vers.models` and `vers.sheets` at 320 px; it became a third tab there and, on a page where those two are hidden, was drawn alone at their 320 px. Proven on the real drag code (`shell/drag.ts`, stand-in DOM): the 2.23.1 tracker returns "dock bottom" for the tools let go at y = 870 of 900, the 2.23.2 one returns nothing.
+
+| Change | Where |
+|---|---|
+| The tool bar is never a tab of another window: a dock onto a side that holds others, a drop on a tab strip and the edge column are refused for it (the layout is left exactly as it was), no window can be dropped onto its strip, and a panel that docks on the side where the bar is docked floats the bar off at its own size. | `shared/layout.ts` (`mixesTools`, `dock`, `toEdge`, `mergeInto`), `shell/drag.ts` (`stripRects`) |
+| A drag of the tool bar only moves it: no dock zones are drawn or hit, no drag label, nothing to drop on. Other windows keep the highlighted dock zones he asked for. | `shell/drag.ts` (`track`, `free`), `shell/WindowLayer.tsx` |
+| A saved layout that has the tools as a tab of a group (his has them with `vers.models` + `vers.sheets` at the bottom) is repaired on load: the tools leave it and float alone, at their remembered size, else as the 60 px column. | `shared/layout.ts` (`normalize`) |
+| Docked alone (an older layout, or back from its own OS window) the tool bar is as big as its icons: as wide as the edge column on the left / right, as high as its rows of icons on the top / bottom, no resize edge, never a panel's 320 px. Back from its OS window onto a taken side it floats at its own size, not at 720 × 520. | `shell/DockArea.tsx` (`toolsAlone`), `styles.css` (`.dock-fit`), `shared/layout.ts` (`popIn`) |
+| Any window: a move changes the place only; maximize and back gives the tools their slim width; the window always shows what the store holds (written from the store after every change, the end of a drag written at once). | `shared/layout.ts` (`move`, `toggleMaximize`), `FloatingWindow.tsx` |
+| Any window remembers its last floating size: docked, put in the edge column, made a tab or closed, it floats again at that size, kept across restarts (`sizes` in the layout file). | `shared/layout.ts` (`sizes`, `remember`, `floatPlace`, `open`) |
+
+**Proposal for later (not built):** the tool bar as a sticker / ear attached to a side of any in-app window, three variants with sketches: `C:\Users\BD30\.claude\work\comment-toolbar-ear-proposal.md`.
+
+**Test:** `test/9.17-window-size-kept.test.ts` (8: the tools never become a tab, 60 px kept through resize, move and restart; a move never changes any window's size; dock, edge column, tab, close and back; maximize and back; his saved layout split on load; no dock / tab / edge join; 1.1 on the real drag tracker; 1.2 docked alone and back from its OS window), with `9.0-layout`, `9.12-ui-review`, `9.16-final2`: 15 of 15 pass; `npm run typecheck`. **Not checked in his running app** (his rule).

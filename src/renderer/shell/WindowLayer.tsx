@@ -19,7 +19,7 @@ const SIDE_TEXT: Record<Side, string> = {
 function DragHintLayer() {
 	const hint = useDragHint();
 	// while a window is dragged, every place it can dock in is drawn; the one under the pointer is lit
-	const zone = hint ? workZone() : undefined;
+	const zone = hint && !hint.free ? workZone() : undefined;
 	const lit = hint?.target?.kind === "side" ? hint.target.side : null;
 	return (
 		<>
@@ -30,7 +30,7 @@ function DragHintLayer() {
 					</div>
 				))}
 			{hint?.target?.kind === "tabs" && <div className="drop-tabs-note" style={{ left: hint.x + 14, top: hint.y + 14 }}>{tr("kļūs par cilni")}</div>}
-			{hint && <div className="drag-ghost" style={{ left: hint.x + 12, top: hint.y + 12 }}>{hint.label}</div>}
+			{hint && !hint.free && <div className="drag-ghost" style={{ left: hint.x + 12, top: hint.y + 12 }}>{hint.label}</div>}
 		</>
 	);
 }

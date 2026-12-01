@@ -16,8 +16,13 @@ export const VIEWER_PANEL_IDS = ["viewer.props", "viewer.tree", "viewer.ifcmeta"
 export const COORD_PANEL_IDS = ["coord.matrix", "coord.reference", "coord.lines"] as const;
 export const VERS_PANEL_IDS = ["vers.list", "vers.models", "vers.sheets", "vers.revit"] as const;
 export const TELPAS_PANEL_IDS = ["telpas.diffs", "telpas.inventory", "telpas.inv"] as const;
-/** The comment tool bar (9.4): a window like any other, so it can float, dock on any side, join a tab group or pop out. */
+/**
+ * The comment tool bar (9.4): it floats, sits in the edge column beside the chat or pops out. Since 2.23.2 it is always alone
+ * in its group (never a tab of another window, never docked by a drag): a drag only moves it.
+ */
 export const TOOLS = "tools";
+/** The group is the comment tools alone: drawn as slim as their icons, floating or docked. */
+export const toolsAlone = (tabs: readonly string[]): boolean => tabs.length === 1 && tabs[0] === TOOLS;
 /** The conversation list (BIM Crew: "Chat history", a panel of its own, never inside the chat): a window like the others. */
 export const THREADS = "threads";
 export const WINDOW_IDS: readonly string[] = ["chat", TOOLS, THREADS, ...PANEL_IDS, ...VIEWER_PANEL_IDS, ...COORD_PANEL_IDS, ...VERS_PANEL_IDS, ...TELPAS_PANEL_IDS];
@@ -73,7 +78,7 @@ export const TOOLS_W = 60;
  */
 export const minWOf = (tabs: readonly string[]): number => (tabs.includes(TOOLS) ? TOOLS_W : MIN_W);
 /** The narrowest a floating group is drawn with the tabs shown on this page: only the comment tools alone are slim. */
-export const drawMinWOf = (tabs: readonly string[]): number => (tabs.length === 1 && tabs[0] === TOOLS ? TOOLS_W : MIN_W);
+export const drawMinWOf = (tabs: readonly string[]): number => (toolsAlone(tabs) ? TOOLS_W : MIN_W);
 export const MIN_H = 200;
 /** The floating comment tools window is as tall as its contents (CSS, one row of icons under a one-row header is 67 px); the stored
  *  height only records that, so its floor is below any real contents. */
@@ -168,6 +173,16 @@ function dockedGeo(d: DockPlace, vp: Vp): Geo {
 	return { x: d.side === "right" ? vp.w - w - 24 : d.side === "left" ? 24 : Math.round((vp.w - w) / 2), y: d.side === "bottom" ? vp.h - h - 24 : d.side === "top" ? 24 : 80, w, h };
 }
 
+/**
+ * True when joining `b` to `a` would put the comment tools in one group with other windows. They never share a group: on a page
+ * where the others are hidden the group is drawn as the tools alone, and its size then belonged to windows not on screen (the
+ * cause of the tools growing to 280 px, and to the bottom dock's 320 px, in his reports of 2026-12-01).
+ */
+export function mixesTools(a: readonly string[], b: readonly string[]): boolean {
+	const all = [...a, ...b];
+	return all.includes(TOOLS) && all.some((t) => t !== TOOLS) && a.length > 0 && b.length > 0;
+}
+
 /** The geometry a floating group was given by the user (its size before a maximize), remembered for each of its windows. */
 function remember(l: Layout, g: Group | undefined): Layout {
 	if (!g || g.place.kind !== "float") return l;
@@ -253,9 +268,17 @@ export function resizeDock(l: Layout, side: Side, size: number, vp: Vp): Layout 
 
 /** Docks a window on a side: it joins that side's group as a tab, or starts it. `whole` moves its whole group. */
 export function dock(l: Layout, id: string, side: Side, vp: Vp, opts: { whole?: boolean; size?: number } = {}): Layout {
-	l = remember(l, groupOf(l, id));
-	const g = groupOf(l, id);
-	if (!g) return l;
+	const g0 = groupOf(l, id);
+	if (!g0) return l;
+	// the comment tools are never a tab of another window (2.23.2): they do not join a side that holds others (the layout is
+	// left exactly as it was), and a window docked on the side where they are floats them off first, at their own size
+	const there = dockGroup(l, side);
+	if (there && there !== g0 && mixesTools(there.tabs, opts.whole ? g0.tabs : [id])) {
+		if ((opts.whole ? g0.tabs : [id]).includes(TOOLS)) return l;
+		return dock(undock(l, TOOLS, vp), id, side, vp, opts);
+	}
+	l = remember(l, g0);
+	const g = groupOf(l, id)!;
 	const ids = opts.whole ? [...g.tabs] : [id];
 	if (g.place.kind === "dock" && g.place.side === side && ids.length === g.tabs.length) return focus(l, id);
 	const keep = g.place.kind === "dock" && g.place.side === side ? undefined : g.place;
@@ -278,9 +301,13 @@ export function dock(l: Layout, id: string, side: Side, vp: Vp, opts: { whole?: 
  * whole group (the same rule as `dock`).
  */
 export function toEdge(l: Layout, id: string, opts: { whole?: boolean } = {}): Layout {
-	l = remember(l, groupOf(l, id));
-	const g = groupOf(l, id);
-	if (!g) return l;
+	const g0 = groupOf(l, id);
+	if (!g0) return l;
+	// the comment tools never share the column with another window (2.23.2): the layout is left exactly as it was
+	const there = edgeGroup(l);
+	if (there && there !== g0 && mixesTools(there.tabs, opts.whole ? g0.tabs : [id])) return l;
+	l = remember(l, g0);
+	const g = groupOf(l, id)!;
 	const ids = opts.whole ? [...g.tabs] : [id];
 	if (g.place.kind === "edge" && ids.length === g.tabs.length) return focus(l, id);
 	let next = l;
@@ -315,11 +342,13 @@ export function pullOut(l: Layout, id: string, vp: Vp, at?: { x: number; y: numb
 /** Drops a window onto another window's tab strip: they become one group. `index` is the tab position (default: last). */
 export function mergeInto(l: Layout, id: string, targetId: string, index?: number): Layout {
 	if (id === targetId) return l;
-	l = remember(l, groupOf(l, id));
 	const mine = groupOf(l, id);
 	const target = groupOf(l, targetId);
 	if (!mine || !target) return l;
+	// the comment tools are never a tab of another window, nor take one in (2.23.2): the layout is left exactly as it was
+	if (mixesTools(target.tabs.filter((t) => t !== id), [id])) return l;
 	if (target.place.kind === "min" || target.place.kind === "pop") return l;
+	l = remember(l, mine);
 	const { layout } = detach(l, id);
 	// id !== targetId, so the target group still exists after the detach
 	const t = layout.groups.find((x) => x.tabs.includes(targetId))!;
@@ -400,8 +429,10 @@ export function popIn(l: Layout, id: string, vp: Vp): Layout {
 	if (!g || g.place.kind !== "pop") return l;
 	const from = clampPlace(g.place.from, vp, minWOf([id]));
 	const { layout } = detach(l, id);
-	if (from.kind === "dock") return dock(addGroup(layout, id, { kind: "float", z: topZ(layout) + 1, ...cascade(layout, vp) }), id, from.side, vp, { size: from.size });
-	if (from.kind === "edge") return toEdge(addGroup(layout, id, { kind: "float", z: topZ(layout) + 1, ...cascade(layout, vp) }), id);
+	// it floats at its own last size first: if the side or the column refuses it (the comment tools never join another window,
+	// 2.23.2), that is where it stays, not at the 720 px default
+	if (from.kind === "dock") return dock(addGroup(layout, id, { kind: "float", z: topZ(layout) + 1, ...newFloatGeo(layout, vp, id) }), id, from.side, vp, { size: from.size });
+	if (from.kind === "edge") return toEdge(addGroup(layout, id, { kind: "float", z: topZ(layout) + 1, ...newFloatGeo(layout, vp, id) }), id);
 	return { ...layout, groups: [...layout.groups, { tabs: [id], active: id, place: { ...from, z: topZ(layout) + 1 } }], focused: id };
 }
 export const poppedOut = (l: Layout): string[] => l.groups.filter((g) => g.place.kind === "pop").flatMap((g) => g.tabs);
@@ -553,10 +584,20 @@ export function normalize(raw: Layout, vp: Vp): Layout {
 		}
 		groups.push({ tabs, active, place });
 	}
+	// the comment tools never share a group (a layout saved before 2.23.2 may have them as a tab of a docked group): they
+	// leave it and float on their own, at their remembered size, else as the slim column
+	const sizesIn = cleanSizes(raw?.sizes);
+	const mixed = groups.find((g) => g.tabs.includes(TOOLS) && g.tabs.length > 1);
+	if (mixed) {
+		mixed.tabs = mixed.tabs.filter((t) => t !== TOOLS);
+		if (mixed.active === TOOLS) mixed.active = mixed.tabs[0];
+		const at = sizesIn?.[TOOLS] ?? { x: 120, y: 110, ...FLOAT_SIZE[TOOLS] };
+		groups.push({ tabs: [TOOLS], active: TOOLS, place: { kind: "float", z: Number.MAX_SAFE_INTEGER, ...clampGeo(at, vp, TOOLS_W) } });
+	}
 	// z: keep the order, make it 1..n
 	const floats = groups.filter((g) => g.place.kind === "float").sort((a, b) => (a.place as FloatPlace).z - (b.place as FloatPlace).z);
 	floats.forEach((g, i) => ((g.place as FloatPlace).z = i + 1));
-	const sizes = cleanSizes(raw?.sizes);
+	const sizes = sizesIn;
 	let out: Layout = { groups, focused: raw?.focused && seen.has(raw.focused) ? raw.focused : null, filters: cleanFilters(raw?.filters, seen), ...(sizes ? { sizes } : {}) };
 	if (!seen.has(CHAT)) {
 		const left = dockGroup(out, "left");

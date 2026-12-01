@@ -1,13 +1,15 @@
 // Dragging a window: one pointer tracker for tabs and floating windows, and the drop hint the layer draws while a window
 // is over a screen edge (it will dock there) or over another window's tab strip (it will join that group).
 import { useSyncExternalStore } from "react";
-import { dropTarget, type DropTarget, type StripRect, type Zone } from "../../shared/layout";
+import { dropTarget, TOOLS, type DropTarget, type StripRect, type Zone } from "../../shared/layout";
 
 export interface DragHint {
 	label: string;
 	x: number;
 	y: number;
 	target: DropTarget;
+	/** a free move (the comment tools): no dock zones, no tab strips, nothing to drop on */
+	free?: boolean;
 }
 let hint: DragHint | null = null;
 const listeners = new Set<() => void>();
@@ -31,7 +33,8 @@ export function workZone(): Zone | undefined {
 /** Every tab strip on screen as a rectangle, with a tab id of its group (the strips mark themselves data-strip). */
 export function stripRects(except?: string): StripRect[] {
 	return [...document.querySelectorAll<HTMLElement>("[data-strip]")]
-		.filter((el) => el.dataset.strip !== except && !(except && el.dataset.tabs?.split(",").includes(except)))
+		// the comment tools never become a tab of another window, nor take one in (2.23.2)
+		.filter((el) => el.dataset.strip !== except && !(except && el.dataset.tabs?.split(",").includes(except)) && !el.dataset.tabs?.split(",").includes(TOOLS))
 		.map((el) => {
 			const r = el.getBoundingClientRect();
 			return { id: el.dataset.strip!, x: r.left, y: r.top, w: r.width, h: r.height };
@@ -107,12 +110,15 @@ export interface Tracker {
 	onEnd(x: number, y: number, moved: boolean, target: DropTarget): void;
 }
 
-/** Follows the pointer from a mouse-down until the button is released. `id` is the window being dragged. */
-export function track(e: { clientX: number; clientY: number }, id: string, label: string, t: Tracker, threshold = 5) {
+/**
+ * Follows the pointer from a mouse-down until the button is released. `id` is the window being dragged. `free`: the window
+ * only moves (the comment tools): no dock zone is drawn or hit, no tab strip joined.
+ */
+export function track(e: { clientX: number; clientY: number }, id: string, label: string, t: Tracker, threshold = 5, free = id === TOOLS) {
 	const sx = e.clientX;
 	const sy = e.clientY;
 	let moved = false;
-	const target = (x: number, y: number) => dropTarget({ w: window.innerWidth, h: window.innerHeight }, stripRects(id), x, y, id, workZone());
+	const target = (x: number, y: number): DropTarget => free ? null : dropTarget({ w: window.innerWidth, h: window.innerHeight }, stripRects(id), x, y, id, workZone());
 	const onMove = (ev: MouseEvent) => {
 		if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < threshold) return;
 		if (!moved) {
@@ -121,7 +127,7 @@ export function track(e: { clientX: number; clientY: number }, id: string, label
 			t.onStart?.();
 		}
 		const tg = target(ev.clientX, ev.clientY);
-		set({ label, x: ev.clientX, y: ev.clientY, target: tg });
+		set({ label, x: ev.clientX, y: ev.clientY, target: tg, ...(free ? { free } : {}) });
 		t.onMove(ev.clientX, ev.clientY, ev.clientX - sx, ev.clientY - sy, tg);
 	};
 	const onUp = (ev: { clientX: number; clientY: number }) => {
