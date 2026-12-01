@@ -166,7 +166,17 @@ export interface LaneDeps {
 	deny?: (tool: string, args: unknown) => string | null;
 	/** a confirm call that needs no click (a note in the agent's own work folder), as in the parent run's gate */
 	free?: (tool: string, args: unknown) => boolean;
+	/** the parent run's working-copy check (thread-runner.ts): null when the active Revit document is this project's working copy, else what the agent is told.
+	 *  A lane's batch that changes the Revit model (a revit_* tool, a Revit MCP tool, send_code_to_revit) runs only after it says null; without it such a
+	 *  batch is refused. The 2026-11-30 review found Auto-mode helpers changing whatever model was active, an office one included (since 2.20.0). */
+	revitWork?: () => Promise<string | null>;
 }
+
+/** What a lane is told when its Revit change cannot be checked against the working copy (a run without the check). */
+export const LANE_REVIT_UNCHECKED = "Revit izmaiņa NAV izpildīta, un lietotājs to NENORAIDĪJA: palīgs Revit modeli maina tikai tad, ja lietotne var pārbaudīt, ka aktīvais dokuments ir projekta darba kopija, bet šajā darbā šīs pārbaudes nav. Atstāj Revit izmaiņas galvenajam aģentam.";
+
+/** A call of a lane's batch that changes the Revit model: the Revit MCP's own tools (listed in `revitTools`), the app's revit_* tools, and code. */
+export const changesRevit = (tool: string, revitTools: ReadonlySet<string>): boolean => revitTools.has(tool) || tool.startsWith("revit_") || tool === "send_code_to_revit";
 
 export interface Job {
 	id: string;
@@ -212,7 +222,17 @@ async function runLane(deps: LaneDeps, job: Job, signal: AbortSignal): Promise<L
 	const owner = `${deps.ownerPrefix ? `${deps.ownerPrefix}/` : ""}lane:${job.id}`;
 	const allowed = new Set(job.allowed);
 	// the lane's own gate: the same levels, but only its tools. Outside Auto mode a confirm tool cannot be reached (the cap kept them out); in Auto mode its card goes to the parent's `ask`
-	const ask = deps.full && deps.ask ? deps.ask : async () => false;
+	// and a batch that changes the Revit model runs only on the project's working copy, checked as the parent run checks its own (the gate asks only for
+	// confirm calls, which every Revit change is)
+	const parentAsk = deps.full && deps.ask ? deps.ask : null;
+	const ask = async (req: ConfirmRequest): Promise<boolean | string> => {
+		if (!parentAsk) return false;
+		if (req.batch.some((b) => changesRevit(b.tool, deps.revitTools))) {
+			const refused = deps.revitWork ? await deps.revitWork() : LANE_REVIT_UNCHECKED;
+			if (refused) return refused;
+		}
+		return parentAsk(req);
+	};
 	const gate = new Gate((n) => (allowed.has(n) ? deps.levelOf(n) : "never"), ask, deps.free, deps.deny);
 	const before = async (ctx: BeforeToolCallContext, sig?: AbortSignal): Promise<BeforeToolCallResult | undefined> => {
 		const refused = deps.refuse?.(ctx.toolCall.name);

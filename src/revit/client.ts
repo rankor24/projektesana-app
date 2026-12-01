@@ -66,6 +66,20 @@ export function launchSpec(l: RevitLaunch, electronNode: string): { command: str
 	return l.node ? { command: l.node, args: [l.serverJs], env: {} } : { command: electronNode, args: [l.serverJs], env: { ELECTRON_RUN_AS_NODE: "1" } };
 }
 
+/** What the user and the agent are told when the Revit add-in does not know a command: seen 2026-11-30 after an update made while Revit was open (Revit keeps
+ *  the add-in it loaded at start, so every command added since answers "Method not found" until Revit restarts). The Revit MCP server words it the same way
+ *  for the agent's own calls (revit-mcp server/src/utils/SocketClient.ts addinTooOld). */
+export const ADDIN_TOO_OLD =
+	"Revit spraudnis ir vecāks par lietotni: Revit bija atvērts, kad lietotne un tās Revit spraudnis tika atjaunināti, un Revit tur veco spraudni līdz restartam. Lūdz lietotāju saglabāt darbu un restartēt Revit, tad atkārto. Neapej to ar citiem rīkiem vai kodu.";
+
+/** The add-in's "Method not found" (its JSON-RPC -32601, or the server's rewording of it) in a reply: the line above with the command named, else null. */
+export function addinTooOld(text: string): string | null {
+	const m = /Revit add-in is older than this tool[^"]*"([^"]+)"|Method '([^']+)' not found|Method not found: '([^']+)'|未找到方法: '([^']+)'/.exec(text);
+	if (!m) return null;
+	const command = m[1] ?? m[2] ?? m[3] ?? m[4];
+	return `${ADDIN_TOO_OLD} (Spraudnis nezina komandu «${command}».)`;
+}
+
 export class RevitClient implements RevitCaller {
 	private client: Promise<Client> | null = null;
 	/** Run before every call: it puts this connection on the right Revit session (target.ts). Null: calls go as they are. */
@@ -126,6 +140,8 @@ export class RevitClient implements RevitCaller {
 		const c = await this.connect();
 		const res = (await c.callTool({ name: tool, arguments: args }, undefined, { timeout: this.timeoutMs })) as { content?: { type: string; text?: string }[]; isError?: boolean };
 		const text = (res.content ?? []).map((x) => (x.type === "text" ? (x.text ?? "") : "")).join("\n");
+		const old = addinTooOld(text);
+		if (old) throw new Error(old);
 		if (res.isError) throw new Error(text || `Revit rīks ${tool} atgrieza kļūdu.`);
 		return text;
 	}

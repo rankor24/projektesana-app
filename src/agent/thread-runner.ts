@@ -41,7 +41,7 @@ import { freeWrite, officeBlock } from "./tools/project-write.js";
 import { choiceFile, pickSession, readChoice } from "../revit/target.js";
 import { DIALOG_NOTICES_TOOL, dialogNoticesTool, Notices, ownPathOf, startRevitDialogWatch } from "./dialog-watch.js";
 import { pinsText } from "./tools/pins.js";
-import { lockKeyOf, type LockRegistry } from "./locks.js";
+import { lockKeyOf, type LockOwnerMeta, type LockRegistry } from "./locks.js";
 import { DEFAULT_AGENTS, LEVEL_RANK, MAIN_TOOLS, MAIN_TOOL_LEVELS, RULES, capOf, fullOwnTools, laneTools, ownTools, runLanes, subagentTools, type Job, type LaneDeps } from "./subagents.js";
 import { autoFullText } from "./auto-full.js";
 import { agentMcpRun } from "./agent-mcp.js";
@@ -315,10 +315,12 @@ export class ThreadRunner {
 		const projectId = thread.projectId;
 		const emit = i.emit;
 		const owner = `run:${runId}`;
-		// two conversations of one agent run side by side: the label says which one holds Revit or a write lock
+		// two conversations of one agent run side by side: the label names the agent, project and chat when two runs contend on the same Revit session
 		const opened = new Date(thread.createdAt);
 		const label = spec ? spec.name : "galvenais aģents";
-		const holder = `${label} (saruna «${thread.title}»${Number.isNaN(opened.getTime()) ? "" : ` ${opened.toLocaleTimeString("lv-LV", { hour: "2-digit", minute: "2-digit" })}`})`;
+		const holder = `${label}${projectId ? ` · ${projectId}` : ""} (saruna «${thread.title}»${Number.isNaN(opened.getTime()) ? "" : ` ${opened.toLocaleTimeString("lv-LV", { hour: "2-digit", minute: "2-digit" })}`})`;
+		// clear any stale locks left behind by a previous stopped/winding-down run of this same thread so a thread never mistakes itself for another chat
+		this.d.locks.releaseThread(thread.id);
 		let answer = "";
 		let confirmedBatches = 0;
 		// The Revit session the agent chose with select_revit_instance (its arguments as it gave them), kept per conversation: the agent chooses once and goes on in later messages, but every
@@ -326,6 +328,9 @@ export class ThreadRunner {
 		// by the same rules (revit/target.ts): this choice while that session runs, else the one that holds the project's working copy.
 		const choicePath = choiceFile(this.d.ctx.appDir, thread.id);
 		let revitChoice = readChoice(choicePath);
+		let revitPid: number | null = typeof revitChoice?.pid === "number" ? revitChoice.pid : null;
+		const agentIdForLock = spec ? spec.id : LEAD_ID;
+		const lockMeta = (): LockOwnerMeta => ({ threadId: thread.id, agentId: agentIdForLock, projectId, revitPid });
 		let failed = false;
 		let heldDone = false;
 		// the lane dependencies of the latest attempt (its model, its tools, its locks): what a check turn runs with
@@ -365,19 +370,24 @@ export class ThreadRunner {
 					const own = spec ? new Set(full ? fullOwnTools(listed, levelOf, revitTools, spec) : ownTools(listed, levelOf, revitTools, spec, minLevel(capOf(spec) as CapLevel, i.levelCap) ?? capOf(spec))) : null;
 					return { revit: rv, levelOf, revitTools, listed, own };
 				};
-				let plan = planFor(this.d.revit());
-				// One Revit takes one MCP connection: a run that would be offered a Revit tool takes the seat, and with it gets the Revit server. Without it
-				// the run has no Revit server and no Revit tool, and its prompt says who has Revit. The run's finally frees the seat.
-				let seatLine = "";
-				if (plan.revit && (plan.own ? [...plan.own] : plan.listed).some((n) => plan.revitTools.has(n)) && !this.d.locks.takeSeat(owner, holder)) {
-					seatLine = `Revit šobrīd lieto ${this.d.locks.seatLabel() ?? "cits aģents"}; Revit darbu atstāj vai jautā lietotājam.`;
-					plan = planFor(null);
-				}
+				const plan = planFor(this.d.revit());
+				// Multi-Revit: every run keeps its Revit tools and binds to its own Revit PID via pickSession; write/batch locks are per-PID (locks.ts), never one global seat.
 				const { revit, levelOf, revitTools, listed, own } = plan;
 				const mcp: Record<string, McpLaunchSpec & { allow: readonly string[] }> = {};
+				// The working-copy check of a batch that changes the Revit model: null = the active document is this project's working copy, else what the agent is told.
+				// The run's own gate and its lanes (helpers, delegated specialists in Auto mode) use the same one: the 2026-11-30 review found lanes skipping it.
+				const revitWorkRefusal = async (): Promise<string | null> => {
+					if (!this.d.revitWork) return null;
+					const w = await this.d.revitWork(projectId, revitChoice).catch((e: Error) => ({ ok: false, title: e.message, pid: null as number | null, hint: undefined as string | undefined }));
+					if (w.pid != null) revitPid = w.pid;
+					if (w.ok) return null;
+					// Not an `error` event: that ends the run in the window (card, chat, activity) while the run goes on. A text line tells the user; the agent gets the real reason, never "the user refused".
+					emit({ type: "text", text: w.hint ? "\n\n[lietotne] Revit izmaiņa nav izpildīta: darbojas vairākas Revit sesijas, un lietotne nevar droši pateikt, kurā strādāt. Aģents zina, kuras sesijas ir atvērtas.\n\n" :`\n\n[lietotne] Revit izmaiņa nav izpildīta: aktīvais Revit dokuments (${w.title}) nav šī projekta darba kopija. Izveido to: Versijas → Revit → Darba kopija.\n\n` });
+					return w.hint ?? workCopyRefusal(w.title);
+				};
 				// the agent's own Revit server is put on its session before each of its tools, by the same rules as the app's check, so both mean one session
 				const isWork = this.d.isWorkCopyPath;
-				const pick = isWork ? pickSession(() => ({ choice: revitChoice, isWork: (p) => isWork(projectId, p) })) : undefined;
+				const pick = isWork ? pickSession(() => ({ choice: revitChoice, isWork: (p) => isWork(projectId, p) }), (pid) => (revitPid = pid)) : undefined;
 				if (own) {
 					const mine = [...own].filter((n) => appSet.has(n));
 					if (mine.length) mcp["projektesana-tools"] = { ...this.d.toolsServer(env), allow: mine };
@@ -411,13 +421,9 @@ export class ThreadRunner {
 						emit({ type: "text", text: "\n\n[lietotne] Revit partija nav izpildīta: open_document jāizsauc atsevišķi, bez citām Revit izmaiņām tajā pašā ziņā.\n\n" });
 						return OPEN_ALONE;
 					}
-					if (hasRevit && !onlyOpens && this.d.revitWork) {
-						const w = await this.d.revitWork(projectId, revitChoice).catch((e: Error) => ({ ok: false, title: e.message, hint: undefined as string | undefined }));
-						if (!w.ok) {
-							// Not an `error` event: that ends the run in the window (card, chat, activity) while the run goes on. A text line tells the user; the agent gets the real reason, never "the user refused".
-							emit({ type: "text", text: w.hint ? "\n\n[lietotne] Revit izmaiņa nav izpildīta: darbojas vairākas Revit sesijas, un lietotne nevar droši pateikt, kurā strādāt. Aģents zina, kuras sesijas ir atvērtas.\n\n" :`\n\n[lietotne] Revit izmaiņa nav izpildīta: aktīvais Revit dokuments (${w.title}) nav šī projekta darba kopija. Izveido to: Versijas → Revit → Darba kopija.\n\n` });
-							return w.hint ?? workCopyRefusal(w.title);
-						}
+					if (hasRevit && !onlyOpens) {
+						const refused = await revitWorkRefusal();
+						if (refused) return refused;
 					}
 					// No click for a change of the project's working copy (2.15.0, the user's ruling of 2026-11-26: the agents work on their own where they touch only their own copy). The checks above
 					// are the hard rules and stay: not the working copy, never the office file; open_document alone; the seat. An open_document of any file but the working copy still asks (it
@@ -431,10 +437,10 @@ export class ThreadRunner {
 					};
 					const ok = req.batch.some(needsClick) ? await i.ask(req) : true;
 					if (ok) {
-						// a confirmed Revit batch stays whole: other agents' Revit calls wait until it ends
+						// a confirmed Revit batch stays whole on its Revit session: other agents targeting the same Revit PID wait until it ends; other Revit PIDs run in parallel
 						if (hasRevit) {
 							try {
-								this.d.locks.beginBatch(owner, holder);
+								this.d.locks.beginBatch(owner, holder, revitPid, lockMeta());
 								batchOpen = true;
 							} catch (e) {
 								emit({ type: "text", text: `\n\n[lietotne] Revit izmaiņa nav izpildīta: ${(e as Error).message}\n\n` });
@@ -482,13 +488,14 @@ export class ThreadRunner {
 					if (!MAIN_TOOLS.has(ctx.toolCall.name)) {
 						const key = lockKeyOf(ctx.toolCall.name, levelOf(ctx.toolCall.name), revitTools);
 						if (key) {
-							const got = await locks.acquire(projectId, key, owner, ctx.toolCall.id, sig ?? signal, holder);
+							const got = await locks.acquire(projectId, key, owner, ctx.toolCall.id, sig ?? signal, holder, revitPid, lockMeta());
 							if (!got.ok) return { block: true, reason: got.reason };
 						}
 					}
 					// remembered only for a choice that is going to run: a refused one never moved the agent's session
 					if (selects) {
 						revitChoice = (ctx.args ?? ctx.toolCall.arguments ?? null) as Record<string, unknown> | null;
+						revitPid = typeof revitChoice?.pid === "number" ? revitChoice.pid : null;
 						// the revit_* tools run in the tools server, another process: it reads the choice from the conversation's file before each Revit call
 						try {
 							mkdirSync(dirname(choicePath), { recursive: true });
@@ -540,7 +547,7 @@ export class ThreadRunner {
 				// this project's mailbox: the thread's open topics go into every prompt, and the mail tools write into it
 				const mailbox = this.d.mail?.(projectId);
 				const topics = mailbox ? topicsLine(openTopicsOf(thread, mailbox.topics(), mailbox.messages())) : "";
-				let prompt = [buildPrompt(this.pinsOf(projectId), focus, [text.trim(), files.text].filter(Boolean).join("\n\n"), spec ? "" : this.planOf(projectId, true), topics), seatLine].filter(Boolean).join("\n\n");
+				let prompt = buildPrompt(this.pinsOf(projectId), focus, [text.trim(), files.text].filter(Boolean).join("\n\n"), spec ? "" : this.planOf(projectId, true), topics);
 				let promptTokens = estimateTextTokens(prompt) + files.images.length * IMAGE_TOKENS;
 				// the images go with the first turn only (a fix turn after a check has none)
 				let turnImages = files.images;
@@ -711,7 +718,7 @@ ${autoFullText(claudeEngine)}` : "");
 						refuse: s5Refusal,
 						listed,
 						revitTools,
-						locks: locks.forProject(projectId),
+						locks: locks.forProject(projectId, () => revitPid, { threadId: thread.id, agentId: agentIdForLock, projectId }),
 						ownerPrefix: owner,
 						emit: handle,
 						log: this.d.agentLog ? { start: (lane, info) => this.d.agentLog!.start(runId, logMeta, info, lane), event: (lane, e) => this.d.agentLog!.event(runId, e, undefined, lane) } : undefined,
@@ -722,6 +729,8 @@ ${autoFullText(claudeEngine)}` : "");
 						held: (agentId) => this.d.held?.(agentId) ?? null,
 						// Auto mode: lanes get every tool; their cards go where this run's go (the coordinator answers yes, except what stays with the user), after the same hard refusals
 						...(full ? { full: true, ask: i.ask, deny: (tool: string, args: unknown) => officeBlock({ ...this.d.ctx, projectId }, tool, args), free: (tool: string, args: unknown) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) } : {}),
+						// and a lane's Revit change is held to the working copy by the same check as this run's own (without the check a lane's Revit change is refused)
+						...(this.d.revitWork ? { revitWork: revitWorkRefusal } : {}),
 					};
 					// the check turns of a run with `check` use the same lane machinery, with their own event sink
 					lastLaneDeps = laneDeps;
@@ -961,14 +970,28 @@ ${autoFullText(claudeEngine)}` : "");
 			} finally {
 				this.remember(thread, "assistant", answer);
 			}
+			// the agent's model edits are done: end the batch hold before afterBatch (revision capture only reads Revit and can wait on a popup)
+			if (batchOpen) {
+				this.d.locks.endBatch(owner);
+				batchOpen = false;
+			}
 			// after a batch the user confirmed: the app captures a revision and runs the room check (6.2, 6.5)
-			if (confirmedBatches > 0 && projectId && this.d.afterBatch) {
+			// skipped when stopped, and raced against signal so Stop never hangs behind a blocked Revit call
+			if (!signal.aborted && confirmedBatches > 0 && projectId && this.d.afterBatch) {
 				try {
 					emit({ type: "text", text: "\n\n[lietotne] Fiksē revīziju un pārbauda telpas…" });
-					const r = await this.d.afterBatch(projectId, answer.slice(0, 500), revitChoice);
-					emit({ type: "text", text: `\n[lietotne] ${r}` });
+					let onAbort: (() => void) | null = null;
+					const aborted = new Promise<never>((_, rej) => {
+						onAbort = () => rej(new Error("aborted"));
+						if (signal.aborted) onAbort();
+						else signal.addEventListener("abort", onAbort, { once: true });
+					});
+					const r = await Promise.race([this.d.afterBatch(projectId, answer.slice(0, 500), revitChoice, signal), aborted]).finally(() => {
+						if (onAbort) signal.removeEventListener("abort", onAbort);
+					});
+					if (!signal.aborted) emit({ type: "text", text: `\n[lietotne] ${r}` });
 				} catch (e) {
-					emit({ type: "error", engine: "pi", message: `Revīzija netika fiksēta: ${(e as Error).message}` });
+					if (!signal.aborted) emit({ type: "error", engine: "pi", message: `Revīzija netika fiksēta: ${(e as Error).message}` });
 				}
 			}
 		} finally {

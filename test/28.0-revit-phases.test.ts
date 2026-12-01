@@ -1,7 +1,7 @@
 // 28.0 Phases and types (2.22.0). Seen 2026-11-30: the agent modelled interior walls on floors 2–5 of a reconstruction model; the create tool put every wall in Revit's default phase
 // ("New Construction"), so the walls were missing on the "Existing" plans, and no tool could move an element to another phase. Now the create tools take `phase`,
 // `list_phases` shows the phases (and, per category, where the elements are), `set_element_phase` moves existing elements in one batch.
-// The same day the agent asked the user to duplicate wall type AS-01 into 300/400/500/750 mm and to load a concrete column family: no tool could make a type. Now duplicate_type,
+// The same day the agent asked the user to duplicate a wall type into 300/400/500/750 mm and to load a concrete column family: no tool could make a type. Now duplicate_type,
 // get_type_info, set_type_layers, find_family_files, load_family and change_element_type do. A third report: walls stayed at the type's thickness whatever was given, plans stuck
 // on phase Existing, no column family on the PC (Revit 2026 keeps its standard families online): walls now honour thickness and Location Line, a view's phase is set with
 // revit_set_view_settings (and revit_set_parameter takes id-type values by name), create_column_family builds a column from Revit's own template.

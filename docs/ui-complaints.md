@@ -957,7 +957,7 @@ What the user sent (a report from the in-app agent): the Revit MCP's create tool
 | Several Revits: the new tools are Revit MCP tools like the others, so the app picks the session whose active document is the working copy before each call, and changes run only on the working copy. | `src/agent/tools/revit-levels.ts` (`list_phases` read, `set_element_phase` confirm) |
 | Who has them: every role that reads Revit gets `list_phases`, the roles that model (AR, BK, UK, AVK, GA, EL, ESS) also `set_element_phase`; a fleet saved before gets them once (markers `.fleet-setup-4`, `.fleet-setup-5`). | `src/shared/fleet-defaults.ts` |
 | Agent rule 12: list phases first in a reconstruction, give `phase` on create, move built elements with `set_element_phase` (dry run first), make a room again for another phase. The shell refusal names the phase tools. | `src/agent/tools/revit.ts`, `src/agent/tools/levels.ts` |
-| **Types.** Same day, second report: the agent asked the user to duplicate wall type AS-01 into 300, 400, 500 and 750 mm and to load a rectangular concrete column with types 400×700, 900×900, 600×600, 400×400; his question: "Why it cant create new element types?" No tool could. | |
+| **Types.** Same day, second report: the agent asked the user to duplicate a wall type into 300, 400, 500 and 750 mm and to load a rectangular concrete column with types 400×700, 900×900, 600×600, 400×400; his question: "Why it cant create new element types?" No tool could. | |
 | `duplicate_type` (change): per item a source type (id, or name + category / family), `newName`, `thicknessMm` for a wall / floor / roof / ceiling type (the thickest structural layer takes the difference), `parameters` { name: value } for any type (column `b`, `h`; door `Width`, `Height`; a material by name; lengths as typed in Revit). A type of that name already in the model is shown and never changed. Max 100, one undo step. | revit-mcp `commandset/Services/ModelAccess/TypeOps.cs`, `server/src/tools/types.ts` |
 | `get_type_info` (read): a type's thickness, layers and parameters. `set_type_layers` (change): width, material, function per layer, checked by Revit before it is saved. | same |
 | `find_family_files` (read): .rfa files in Revit's library folders by words of the name. `load_family` (change): loads one .rfa into the working copy (once), activates its types and lists them with their lengths, so `duplicate_type` can make the sizes needed. | same |
@@ -1010,6 +1010,49 @@ What the user sent: a screenshot of a run that failed at once in 2.23.0, then "c
 | Checked for the same kind of bug: no name is shared between the app's tools, the offered Revit tools and the main process's own tools; every tool a role list or a one-time addition names exists; every app tool's input converts to a JSON schema; every name the bundled Revit MCP serves that the app also has stays out of the Revit table. No other clash was found. | `test/29.1-tool-names.test.ts` |
 
 **Test:** `test/29.1-tool-names.test.ts` (4, one against the real bundled server), with `29.0`, `28.0`, `17.2`, `23.0`, `6.3-6.5`, `0.5`, `27.2`: all pass; `npm run typecheck`.
+## 2026-11-30: independent review of 2.20.1 – 2.23.1 (not yet released)
+
+**What the review found** (a separate thread, read-only on the working copy): `send_code_to_revit` could write and delete files on B:, save another open model, sync to central, save to the cloud and start programs (the app's check caught only Save As); Auto-mode helpers changed the Revit model without the working-copy check; grid / level / element renaming used a temporary name with `~`, which Revit refuses; `wallLocationLine` never moved a wall (Revit keeps a wall's location curve on its centreline); a wall thickness could pick any type of that thickness whatever its build-up, and a failed copy stayed behind; after an update made while Revit was open, new tools answered "Method not found"; no text notes, detail lines or view filters; stairs, railings and openings took no phase; a real wall type code was in this file and a test comment.
+
+**Fixed** (uncommitted, waiting for review):
+
+| Change | Where |
+|---|---|
+| An agent's code is checked by the add-in on its compiled symbols before it runs (no files, processes, network, reflection, `dynamic`, Revit UI, events, saves, syncs, opens, exports, prints), and while it runs every save, sync, open, close, export and print is refused and a change of any document but the active one is rolled back. The app's own snippets go by `run_app_snippet`, which no model is offered. The app's text check refuses the same before the call. | revit-mcp `CodeSandbox.cs`, `CodeCallGuard.cs`, `ExecuteCodeEventHandler.cs`, `server/src/tools/run_app_snippet.ts`; `src/agent/tools/levels.ts`, `src/revit/exports.ts` |
+| Helpers and delegated specialists in Auto mode: a Revit change runs only after the same working-copy check as the run's own. | `src/agent/subagents.ts`, `src/agent/thread-runner.ts` |
+| Temporary names without `~`. | `src/agent/tools/revit-edit.ts` |
+| Location Line: the wall is moved across by the type's layers onto the drawn line. | revit-mcp `WallMath.cs`, `TypeOps.cs` |
+| Thickness: only a type with the same build-up (layers, functions, materials, core) is reused; a copy whose thickness cannot be set is deleted. | revit-mcp `TypeOps.cs` |
+| "Method not found" → the agent is told to ask the user to restart Revit. | revit-mcp `SocketClient.ts`; `src/revit/client.ts` |
+| `revit_text_notes`, `revit_detail_lines`, `revit_list_view_filters`, `revit_view_filters`; `phase` / `phaseDemolished` on `revit_create_opening`, `revit_create_stairs`, `revit_create_railing`. Modellers and BPV get the new tools (one-time additions `.fleet-setup-9`, `-10`). | `src/agent/tools/revit-edit.ts`, `src/shared/fleet-defaults.ts` |
+| The wall type code removed from this file and the test comment. | here, `test/28.0-revit-phases.test.ts` |
+
+**Test:** `test/29.2-revit-review-fixes.test.ts` (10, one runs revit-mcp `tests/pure`: 55 cases), with `29.0`, `29.1`, `28.0`, `27.2`, `6.3-6.5`, `6.1`, `0.5`, `21.2`; `npm run typecheck`; `npm run check:revit-snippets` (all compile). Not run live in Revit. Ships only with a rebuilt Revit MCP bundle (add-in and server).
+
+**Re-review, same day** (the checking thread, read-only): fixed as well, uncommitted.
+
+| Change | Where |
+|---|---|
+| Agent code may not write a part atom (`ExtractPartAtom`), register anything globally (updaters, failure processors, external services), set library paths, use macros, reach another open document (`Application.Documents`, a link's document, `EditFamily`), declare a type of its own, close the wrapper's braces or use preprocessor directives. Both checks: the add-in's on the compiled code, the app's on the text (strings and comments left out). | revit-mcp `CodeSandbox.cs`; `src/agent/tools/levels.ts` |
+| A change in another document seen during the call fails the call (and rolls back the active document's change in transactionMode auto), also when Revit raises no warning for it. | revit-mcp `CodeCallGuard.cs` |
+| The room-area write (`rooms.writeInvArea`, which Auto mode may approve alone) runs only on the working copy. | `src/revit/revision.ts` `onWorkCopy`, `src/main/handlers/revit.ts` |
+| The stair tool's transactions are named "MCP: …", so the add-in answers their warnings and errors; under "Projektesana: …" a stair error window stayed open in Revit. | `src/agent/tools/revit-edit.ts` |
+| Location Line moves a wall across only, never along its length. | revit-mcp `WallMath.cs` `Across`, `TypeOps.cs` |
+
+Held for the user: whether the user's own Claude Code and Codex may skip the sandbox (it applies to every `send_code_to_revit` call through this server).
+
+**Test:** `test/29.2-revit-review-fixes.test.ts` (12) and revit-mcp `tests/pure` (70), with `29.0`, `29.1`, `28.0`, `27.2`, `6.1`–`6.5`, `3.3`, `0.5`, `21.2`, `23.0`, `12.2`, `15.2`: 82 of 82 pass; `npm run typecheck`; all 46 snippets compile. Not run live in Revit.
+
+**Third review, same day:** fixed as well, uncommitted.
+
+| Change | Where |
+|---|---|
+| `PublishCoordinates` (shared coordinates into a linked model, saved into its file later) and `RequestSystemsAnalysis` (writes to a folder) refused in both checks. | revit-mcp `CodeSandbox.cs`; `src/agent/tools/levels.ts` |
+| An agent's code goes to a new add-in command, `send_code_sandboxed`, always sandboxed. A Revit still holding the add-in from before the sandbox answers "Method not found" for it, so the agent is told to ask for a Revit restart and no code runs. A Revit MCP server from before the sandbox (no `run_app_snippet`) gets no `send_code_to_revit` at all. The app's own snippets keep `send_code_to_revit` (trusted). | revit-mcp `ExecuteSandboxedCodeCommand.cs`, `command.json`, `server/src/tools/send_code_to_revit.ts`; `src/agent/tools/revit-levels.ts` `revitLevelsFor`, `src/main/main.ts` |
+| The app's text check reads the code without its strings and comments (`Save/* */()` is caught, a string "SaveAs(" is not code) and no longer takes a counter such as `wallsClosed += 1` for an event. | `src/agent/tools/levels.ts` `codeOnly` |
+| The stair tool checks that Revit did not roll back its runs (the stair is then not made, and the tool says why), that the stair and all its runs exist after the commit, and that its railings and phase were not rolled back. | `src/agent/tools/revit-edit.ts` |
+
+**Test:** `test/29.2-revit-review-fixes.test.ts` (15) and revit-mcp `tests/pure` (74), with the focused set: 91 of 91 pass; `npm run typecheck`; all 46 snippets compile. Not run live in Revit.
 
 ## 2026-12-01: the comment tool bar changes size when moved, and docks to the bottom as an empty box (version 2.23.2)
 

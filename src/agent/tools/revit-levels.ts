@@ -74,3 +74,19 @@ export const REVIT_LEVELS: Record<string, Level> = {
 };
 
 export const REVIT_TOOLS = Object.keys(REVIT_LEVELS);
+
+/** The Revit MCP server's own tool file that shows it sends an agent's code to the add-in's sandboxed command (`send_code_sandboxed`): built from revit-mcp
+ *  after the 2026-11-30 review, together with run_app_snippet. */
+export const SANDBOXED_SERVER_MARK = ["tools", "run_app_snippet.js"] as const;
+
+/**
+ * The levels for the server the app will start. send_code_to_revit is offered only by a server that sends code to the add-in's sandboxed command; an older
+ * server (an older bundle, or a path set in Iestatījumi) sends it to the old command, which runs it unchecked: the tool is then `never` (the third review of
+ * 2026-11-30: the app's text check alone was got past). The add-in's side: an add-in older than the server answers "Method not found" for the sandboxed
+ * command, so no agent code runs until Revit restarts with the new add-in.
+ */
+export function revitLevelsFor(serverJs: string | null, exists: (path: string) => boolean): Record<string, Level> {
+	const dir = serverJs ? serverJs.replace(/[\\/][^\\/]+$/, "") : "";
+	const sandboxed = !!dir && exists([dir, ...SANDBOXED_SERVER_MARK].join("/"));
+	return sandboxed ? REVIT_LEVELS : { ...REVIT_LEVELS, send_code_to_revit: "never" };
+}

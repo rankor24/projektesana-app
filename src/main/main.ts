@@ -37,7 +37,7 @@ import { revitRead } from "../revit/commands.js";
 import { SessionRefused, pickSession } from "../revit/target.js";
 import { revitExport } from "../revit/exports.js";
 import { captureRevision, isWorkCopy, projectSession } from "../revit/revision.js";
-import { REVIT_LEVELS, REVIT_TOOLS } from "../agent/tools/revit-levels.js";
+import { REVIT_LEVELS, REVIT_TOOLS, revitLevelsFor } from "../agent/tools/revit-levels.js";
 import { Ocr } from "../sources/text/ocr.js";
 import { officeText } from "../sources/text/office-com.js";
 import { ocrHook } from "./ocr-hook.js";
@@ -262,7 +262,8 @@ const session = new AgentSession({
 	},
 	revit: () => {
 		const l = resolveRevitLaunch(settings.get());
-		return l ? { ...launchSpec(l, process.execPath), tools: REVIT_TOOLS, levels: REVIT_LEVELS } : null;
+		// send_code_to_revit only through a server that sends code to the add-in's sandbox (revit-levels.ts revitLevelsFor)
+		return l ? { ...launchSpec(l, process.execPath), tools: REVIT_TOOLS, levels: revitLevelsFor(l.serverJs, existsSync) } : null;
 	},
 	ctx: { projectsDir: settings.projectsDir(), dataDir, appDir, skillsDir },
 	revitWork: async (projectId, choice) => {
@@ -270,8 +271,9 @@ const session = new AgentSession({
 		try {
 			// the same rules as the agent's own Revit server and the tools server: the check reads the session the change will go to
 			const store = registry.store(projectId);
-			const doc = await revit.session((r) => revitExport.docInfo(r), projectSession(store, choice));
-			return { ok: isWorkCopy(store, doc.path), title: doc.title };
+			let pickedPid: number | null = null;
+			const doc = await revit.session((r) => revitExport.docInfo(r), projectSession(store, choice, (pid) => (pickedPid = pid)));
+			return { ok: isWorkCopy(store, doc.path), title: doc.title, pid: pickedPid };
 		} catch (e) {
 			if (!(e instanceof SessionRefused)) throw e;
 			return { ok: false, title: "vairākas Revit sesijas", hint: `Revit izmaiņa NAV izpildīta, un lietotājs partiju NENORAIDĪJA. ${e.message}` };
@@ -284,9 +286,11 @@ const session = new AgentSession({
 			return false;
 		}
 	},
-	afterBatch: async (projectId, summary, choice) => {
+	afterBatch: async (projectId, summary, choice, signal) => {
+		if (signal?.aborted) throw new Error("aborted");
 		const store = registry.store(projectId);
 		const rev = await revit.session((r) => captureRevision(store, r, { trigger: "agentBatch", summary, bimcraftApp: join(resourcesDir, "bimcraft", "app") }), projectSession(store, choice));
+		if (signal?.aborted) throw new Error("aborted");
 		const r = await engine.afterChange(store, "rooms");
 		emit("data.changed", { projectId, what: ["revisions", "findings"] });
 		return `revīzija ${rev.id}${rev.diffFromPrev ? ` (+${rev.diffFromPrev.added} −${rev.diffFromPrev.removed} ~${rev.diffFromPrev.changed})` : ""}; atvērtie atradumi: ${r.open}`;

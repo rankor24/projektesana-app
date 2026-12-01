@@ -34,12 +34,14 @@ export const REVIT_READ = [
 	"list_revit_instances", "select_revit_instance", "get_current_view_info", "get_current_view_elements", "get_selected_elements", "get_available_family_types",
 	"export_room_data", "analyze_model_statistics", "get_material_quantities", "ai_element_filter", "query_stored_data",
 	"revit_list_views", "revit_list_models", "revit_get_view_settings", "revit_get_schedule", "revit_read_parameters", "revit_view_geometry", "revit_open_view", "export_room_table", "list_phases", "get_type_info", "find_family_files", "list_family_templates",
-	"revit_list_grids_levels", "revit_list_materials", "revit_list_worksets",
+	"revit_list_grids_levels", "revit_list_materials", "revit_list_worksets", "revit_list_view_filters",
 ];
 
 /** 2.23.0 (the user's request of 2026-11-30: agents model freely): editing tools every modelling role gets (agent/tools/revit-edit.ts), and the grid, level, stair and boundary tools of
  *  the roles that own the building's frame (AR, BK). */
-const EDIT_WORK = ["revit_rename_elements", "revit_transform_elements", "revit_align_elements", "revit_join_geometry", "revit_create_opening", "revit_tag_elements", "revit_create_view", "revit_place_views", "revit_edit_material", "revit_set_workset", "revit_link_model", "revit_groups"];
+/** 2.23.2 (the 2026-11-30 review): text notes, detail lines and view filters, for every role that models and for BPV, who lays out the sheets. */
+const ANNOTATE = ["revit_text_notes", "revit_detail_lines", "revit_view_filters"];
+const EDIT_WORK = ["revit_rename_elements", "revit_transform_elements", "revit_align_elements", "revit_join_geometry", "revit_create_opening", "revit_tag_elements", "revit_create_view", "revit_place_views", "revit_edit_material", "revit_set_workset", "revit_link_model", "revit_groups", ...ANNOTATE];
 const FRAME_AR = ["revit_create_grids", "revit_renumber_grids", "revit_edit_levels", "revit_create_stairs", "revit_create_railing", "revit_draw_boundaries"];
 const FRAME_BK = ["revit_create_grids", "revit_renumber_grids", "revit_edit_levels", "revit_create_stairs"];
 const EDIT_READ = ["revit_list_grids_levels", "revit_list_materials", "revit_list_worksets"];
@@ -72,7 +74,7 @@ export const FLEET_DEFAULTS: Readonly<Record<string, FleetDefault>> = {
 	bpv: {
 		tools: uniq(COMMON, REVIT_READ, ["app_change", "app_confirm", "app_settings", "plan_delivery", "set_stage_dates", "set_clock", "set_source_role", "set_inventory_rooms", "edit_inventory_room",
 			"stage_revit_sheets", "stage_ifc", "rename_staged", "start_delivery", "unstage_file",
-			"open_document", "reload_links", "revit_save_copy", "revit_export_pdf", "revit_export_ifc", "revit_create_sheet", ...BPV_EDIT]),
+			"open_document", "reload_links", "revit_save_copy", "revit_export_pdf", "revit_export_ifc", "revit_create_sheet", ...BPV_EDIT, ...ANNOTATE]),
 		confirm: true,
 		skills: uniq(["revit-shared-coordinates-z"], SYNCED_IFC),
 	},
@@ -148,6 +150,9 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	{ marker: ".fleet-setup-6", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, EDIT_READ])), needs: ["get_current_view_info"], confirm: false },
 	{ marker: ".fleet-setup-7", tools: { ...Object.fromEntries(MODELLERS.map((id) => [id, [...EDIT_WORK, "send_code_to_revit"]])), ar: [...EDIT_WORK, ...FRAME_AR, "send_code_to_revit"], bk: [...EDIT_WORK, ...FRAME_BK, "send_code_to_revit"] }, needs: ["operate_element"], confirm: true },
 	{ marker: ".fleet-setup-8", tools: { bpv: BPV_EDIT }, needs: ["get_current_view_info"], confirm: true },
+	// 2.23.2 (the 2026-11-30 review): every role that reads Revit lists view filters; the modellers and BPV write text notes, draw detail lines and make view filters
+	{ marker: ".fleet-setup-9", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, ["revit_list_view_filters"]])), needs: ["get_current_view_info"], confirm: false },
+	{ marker: ".fleet-setup-10", tools: Object.fromEntries([...MODELLERS, "bpv"].map((id) => [id, ANNOTATE])), needs: ["get_current_view_info"], confirm: true },
 ];
 
 /** The spec with the tools of one addition: only an agent that holds one of `needs` (and the level cap `confirm` when the addition says so), only tools that exist, no repeats. */

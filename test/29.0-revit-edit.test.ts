@@ -90,7 +90,7 @@ test("the tools: reads are run, changes confirm (no click, working copy only); e
 		assert.ok(ACTIVITY[t.name], `${t.name}: activity words`);
 		if (t.level === "confirm") assert.match(t.description, /only on the working copy/, t.name);
 	}
-	assert.deepEqual(REVIT_EDIT_READ.sort(), ["revit_list_grids_levels", "revit_list_materials", "revit_list_worksets"]);
+	assert.deepEqual(REVIT_EDIT_READ.sort(), ["revit_list_grids_levels", "revit_list_materials", "revit_list_view_filters", "revit_list_worksets"]);
 	for (const t of REVIT_EDIT_WORK) assert.ok(REVIT_INSTEAD.includes(t), `${t} in the shell refusal`);
 	for (const t of [...REVIT_EDIT_READ, ...REVIT_EDIT_WORK]) assert.ok(REVIT_RULES.includes(t), `${t} in the rule`);
 	assert.match(REVIT_RULES, /14\. Asis un līmeņi/);

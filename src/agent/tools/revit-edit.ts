@@ -38,7 +38,26 @@ Func<IEnumerable<ElementId>, BoundingBoxXYZ> boxOf = list => {
   if (ax > bx) throw new Exception("Elementiem nav ģeometrijas (bounding box).");
   var res = new BoundingBoxXYZ(); res.Min = new XYZ(ax, ay, az); res.Max = new XYZ(bx, by, bz); return res;
 };
-Func<string, string> tempTag = t => "~pj" + Guid.NewGuid().ToString("N").Substring(0, 6) + t;`;
+Func<string, string> tempTag = t => "pjtmp" + Guid.NewGuid().ToString("N").Substring(0, 6) + t;
+Func<string, ElementId> phaseId = t => {
+  if (t.Length == 0) return null;
+  if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase)) return ElementId.InvalidElementId;
+  long pid; bool isId = long.TryParse(t, out pid);
+  foreach (Phase p in document.Phases) if ((isId && p.Id.Value == pid) || string.Equals(p.Name, t, StringComparison.OrdinalIgnoreCase)) return p.Id;
+  throw new Exception("Nav fāzes " + t + " (list_phases).");
+};
+Func<Element, string, string, string> setPhase = (el, created, demolished) => {
+  var c = phaseId(created); var d = phaseId(demolished); var notes = new List<string>();
+  if (c != null && c != ElementId.InvalidElementId) { var pc = el.get_Parameter(BuiltInParameter.PHASE_CREATED); if (pc == null || pc.IsReadOnly) notes.Add("Phase Created nav maināma"); else pc.Set(c); }
+  if (d != null) { var pd = el.get_Parameter(BuiltInParameter.PHASE_DEMOLISHED); if (pd == null || pd.IsReadOnly) notes.Add("Phase Demolished nav maināma"); else pd.Set(d); }
+  return notes.Count == 0 ? null : el.Id + ": " + string.Join(", ", notes);
+};
+Func<string, View> viewOf = t => {
+  var vv = t.Length > 0 ? document.GetElement(new ElementId(long.Parse(t))) as View : document.ActiveView;
+  if (vv == null) throw new Exception("Skats nav atrasts (revit_list_views).");
+  return vv;
+};
+Func<View, double, double, XYZ> onView = (vv, x, y) => vv is ViewPlan ? new XYZ(x / 304.8, y / 304.8, vv.Origin.Z) : vv.Origin + vv.RightDirection * (x / 304.8) + vv.UpDirection * (y / 304.8);`;
 
 export const EDIT_SNIPPETS = {
 	// no parameters: every grid (direction, position, ends) and every level (elevation, story)
@@ -275,7 +294,7 @@ foreach (var bid in others) {
 }
 return new { op = op, element = a.Id.ToString(), done = done, skipped = skipped };`,
 
-	// parameters: [kind wall|host|shaft, host id, offsetMm along the wall from its start, widthMm, sillMm, heightMm, polygon records x y, base level, top level]
+	// parameters: [kind wall|host|shaft, host id, offsetMm along the wall from its start, widthMm, sillMm, heightMm, polygon records x y, base level, top level, phase, phase demolished]
 	createOpening: `${PRE}
 var kind = (string)parameters[0];
 Func<string, double, CurveArray> poly = (txt, zz) => {
@@ -303,19 +322,23 @@ else {
   var lv = document.GetElement(h.LevelId) as Level;
   o = document.Create.NewOpening(h, poly((string)parameters[6], lv != null ? lv.Elevation : 0), true);
 }
-return new { kind = kind, id = o.Id.ToString() };`,
+var phaseNote = setPhase(o, (string)parameters[9], (string)parameters[10]);
+return new { kind = kind, id = o.Id.ToString(), phaseNote = phaseNote };`,
 
-	// transactionMode none (its own edit scope and transactions). parameters: [base level, top level, runs records x1 y1 x2 y2, widthMm, stairs type name, railings (true|""), railing type name, risers]
+	// Its own transactions are named "MCP: …": the add-in's DialogGuard handles the warnings and errors of a transaction by that prefix; "Projektesana: …" left a stair error
+	// window open in Revit on 2026-11-30 (the re-review).
+	// transactionMode none (its own edit scope and transactions). parameters: [base level, top level, runs records x1 y1 x2 y2, widthMm, stairs type name, railings (true|""), railing type name, risers, phase, phase demolished]
 	createStairs: `${PRE}
 var b = lvl((string)parameters[0]); var t = lvl((string)parameters[1]);
+phaseId((string)parameters[8]); phaseId((string)parameters[9]);
 if (t.Elevation <= b.Elevation) throw new Exception("Augšējam līmenim jābūt virs apakšējā.");
 var fpType = AppDomain.CurrentDomain.GetAssemblies().Select(asm => asm.GetType("RevitMCPCommandSet.Utils.DeleteWarningSuperUtils", false)).FirstOrDefault(x => x != null);
 if (fpType == null) throw new Exception("Revit MCP spraudnī nav kļūdu apstrādātāja kāpnēm; lieto send_code_to_revit.");
 var fp = (IFailuresPreprocessor)Activator.CreateInstance(fpType);
 ElementId sid; var runIds = new List<string>(); var landings = 0;
-using (var scope = new StairsEditScope(document, "Projektesana: kāpnes")) {
+using (var scope = new StairsEditScope(document, "MCP: kāpnes")) {
   sid = scope.Start(b.Id, t.Id);
-  using (var tr = new Transaction(document, "Projektesana: kāpņu gaitas")) {
+  using (var tr = new Transaction(document, "MCP: kāpņu gaitas")) {
     tr.Start();
     var typeName = (string)parameters[4];
     if (typeName.Length > 0) {
@@ -334,13 +357,20 @@ using (var scope = new StairsEditScope(document, "Projektesana: kāpnes")) {
       prev = run; zz = b.Elevation + run.TopElevation; runIds.Add(run.Id.ToString());
     }
     if (prev == null) throw new Exception("Dod vismaz vienu gaitu (runs).");
-    tr.Commit();
+    // Revit may roll the step back on an error (the add-in's DialogGuard answers it by the "MCP" name): then the stair is not made, and the scope is cancelled
+    var runStatus = tr.Commit();
+    if (runStatus != TransactionStatus.Committed) throw new Exception("Revit atcēla kāpņu gaitas (" + runStatus + "): to kļūdas vai brīdinājumi neļāva tās izveidot. Kāpnes netika izveidotas, modelī nekas nepalika; maini gaitas (garums, platums, pakāpienu skaits, līmeņi) un mēģini vēlreiz (get_dialog_state rāda Revit kļūdu).");
   }
   scope.Commit(fp);
 }
+// checked after the commit too: a rollback there leaves no stair, or a stair without some of its runs
+var madeCheck = document.GetElement(sid) as Autodesk.Revit.DB.Architecture.Stairs;
+if (madeCheck == null) throw new Exception("Revit atcēla kāpnes, tās apstiprinot (kļūdas dēļ): modelī to nav. Maini gaitas vai līmeņus un mēģini vēlreiz (get_dialog_state rāda Revit kļūdu).");
+var lostRuns = runIds.Where(x => document.GetElement(new ElementId(long.Parse(x))) == null).ToList();
+if (lostRuns.Count > 0) throw new Exception("Revit atcēla " + lostRuns.Count + " no " + runIds.Count + " gaitām: kāpnes " + sid + " ir modelī, bet ne visas gaitas. Pārbaudi tās vai izdzēs šīs kāpnes (delete_element) un mēģini vēlreiz.");
 var rails = new List<string>(); string railNote = null;
 if ((string)parameters[5] == "true") {
-  using (var tr = new Transaction(document, "Projektesana: margas")) {
+  using (var tr = new Transaction(document, "MCP: margas")) {
     tr.Start();
     var rtName = (string)parameters[6];
     var rt = new FilteredElementCollector(document).OfClass(typeof(Autodesk.Revit.DB.Architecture.RailingType)).FirstOrDefault(x => rtName.Length == 0 || string.Equals(x.Name, rtName, StringComparison.OrdinalIgnoreCase));
@@ -349,13 +379,27 @@ if ((string)parameters[5] == "true") {
       try { rails = Autodesk.Revit.DB.Architecture.Railing.Create(document, sid, rt.Id, Autodesk.Revit.DB.Architecture.RailingPlacementPosition.Treads).Select(x => x.ToString()).ToList(); }
       catch (Exception ex) { railNote = ex.Message; }
     }
-    tr.Commit();
+    var railStatus = tr.Commit();
+    if (railStatus != TransactionStatus.Committed) { railNote = "Revit atcēla margas (" + railStatus + ")"; rails = new List<string>(); }
   }
 }
 var made = (Autodesk.Revit.DB.Architecture.Stairs)document.GetElement(sid);
-return new { stairsId = sid.ToString(), runs = runIds, landings = landings, risers = made.ActualRisersNumber, riserMm = outMm(made.ActualRiserHeight), treadMm = outMm(made.ActualTreadDepth), railings = rails, railingNote = railNote };`,
+var phaseNotes = new List<string>();
+if (((string)parameters[8]).Length > 0 || ((string)parameters[9]).Length > 0) {
+  using (var tr = new Transaction(document, "MCP: kāpņu fāze")) {
+    tr.Start();
+    // the stair, its runs and landings, and its railings: each carries its own phase
+    var parts = new List<ElementId> { sid };
+    parts.AddRange(made.GetStairsRuns()); parts.AddRange(made.GetStairsLandings());
+    parts.AddRange(rails.Select(x => new ElementId(long.Parse(x))));
+    foreach (var pid in parts) { var pe = document.GetElement(pid); if (pe == null) continue; var n = setPhase(pe, (string)parameters[8], (string)parameters[9]); if (n != null && pid == sid) phaseNotes.Add(n); }
+    var phaseStatus = tr.Commit();
+    if (phaseStatus != TransactionStatus.Committed) phaseNotes.Add("Revit atcēla fāzes maiņu (" + phaseStatus + "): kāpnes palika noklusējuma fāzē; maini to ar set_element_phase");
+  }
+}
+return new { stairsId = sid.ToString(), runs = runIds, landings = landings, risers = made.ActualRisersNumber, riserMm = outMm(made.ActualRiserHeight), treadMm = outMm(made.ActualTreadDepth), railings = rails, railingNote = railNote, phaseNotes = phaseNotes };`,
 
-	// parameters: [path records x y, level, railing type name, closed (true|"")]
+	// parameters: [path records x y, level, railing type name, closed (true|""), phase, phase demolished]
 	createRailing: `${PRE}
 var lv = lvl((string)parameters[1]);
 var pts = recs((string)parameters[0]).Select(r => new XYZ(mm(r[0]), mm(r[1]), lv.Elevation)).ToList();
@@ -368,7 +412,8 @@ var rt = new FilteredElementCollector(document).OfClass(typeof(Autodesk.Revit.DB
 if (rt == null) throw new Exception("Nav margu tipa " + rtName + ".");
 var rail = Autodesk.Revit.DB.Architecture.Railing.Create(document, loop, rt.Id, lv.Id);
 if (rail == null) throw new Exception("Revit margas neizveidoja.");
-return new { id = rail.Id.ToString(), type = rt.Name };`,
+var phaseNote = setPhase(rail, (string)parameters[4], (string)parameters[5]);
+return new { id = rail.Id.ToString(), type = rt.Name, phaseNote = phaseNote };`,
 
 	// parameters: [view id or "" (active), ids csv, leader (true|""), orientation horizontal|vertical, tag type name, offset x mm, offset y mm]
 	tagElements: `${PRE}
@@ -547,6 +592,175 @@ if (op == "place") {
   return new { op = op, groupId = g.Id.ToString(), type = gt.Name };
 }
 throw new Exception("Nezināma darbība: " + op);`,
+
+	// parameters: [view id or "" (active), records x y text rotationDeg, text type name]. x, y in mm: model coordinates in a plan, along the view from its origin elsewhere.
+	textNotes: `${PRE}
+var v = viewOf((string)parameters[0]);
+var typeName = (string)parameters[2];
+ElementId tid;
+if (typeName.Length > 0) {
+  var tt = new FilteredElementCollector(document).OfClass(typeof(TextNoteType)).FirstOrDefault(x => string.Equals(x.Name, typeName, StringComparison.OrdinalIgnoreCase));
+  if (tt == null) throw new Exception("Nav teksta tipa " + typeName + " (ir: " + string.Join(", ", new FilteredElementCollector(document).OfClass(typeof(TextNoteType)).Select(x => x.Name).OrderBy(x => x).Take(40)) + ").");
+  tid = tt.Id;
+} else tid = document.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType);
+var made = new List<string>();
+foreach (var r in recs((string)parameters[1])) {
+  var o = new TextNoteOptions(tid);
+  if (r.Length > 3 && r[3].Length > 0) o.Rotation = num(r[3]) * Math.PI / 180;
+  made.Add(TextNote.Create(document, v.Id, onView(v, num(r[0]), num(r[1])), r[2], o).Id.ToString());
+}
+return new { view = v.Name, notes = made, type = document.GetElement(tid).Name };`,
+
+	// parameters: [view id or "" (active), records x1 y1 x2 y2, line style name]. Coordinates as textNotes.
+	detailLines: `${PRE}
+var v = viewOf((string)parameters[0]);
+if (v is View3D) throw new Exception("3D skatā detaļu līnijas zīmēt nevar: dod plānu, griezumu, fasādi, rasējuma skatu vai lapu.");
+var styleName = ((string)parameters[2]).Trim('<', '>', ' ');
+GraphicsStyle gs = null;
+if (styleName.Length > 0) {
+  var linesCat = document.Settings.Categories.get_Item(BuiltInCategory.OST_Lines);
+  var sub = linesCat.SubCategories.Cast<Category>().FirstOrDefault(x => string.Equals(x.Name.Trim('<', '>'), styleName, StringComparison.OrdinalIgnoreCase));
+  if (sub == null) throw new Exception("Nav līniju stila " + styleName + " (ir: " + string.Join(", ", linesCat.SubCategories.Cast<Category>().Select(x => x.Name).OrderBy(x => x).Take(60)) + ").");
+  gs = sub.GetGraphicsStyle(GraphicsStyleType.Projection);
+}
+var made = new List<string>(); var skipped = new List<string>();
+foreach (var r in recs((string)parameters[1])) {
+  var p1 = onView(v, num(r[0]), num(r[1])); var p2 = onView(v, num(r[2]), num(r[3]));
+  if (p1.DistanceTo(p2) < 0.003) { skipped.Add(string.Join(" ", r) + ": par īsu"); continue; }
+  var dc = document.Create.NewDetailCurve(v, Line.CreateBound(p1, p2));
+  if (gs != null) dc.LineStyle = gs;
+  made.Add(dc.Id.ToString());
+}
+return new { view = v.Name, lines = made, style = gs != null ? gs.Name : null, skipped = skipped };`,
+
+	// parameters: [view id or "" (active)]. Every rule-based view filter of the model, and the ones applied to the view with their visibility.
+	listViewFilters: `${PRE}
+var all = new FilteredElementCollector(document).OfClass(typeof(ParameterFilterElement)).Cast<ParameterFilterElement>().OrderBy(f => f.Name)
+  .Select(f => new { id = f.Id.ToString(), name = f.Name, categories = f.GetCategories().Select(cid => { var cat = Category.GetCategory(document, cid); return cat != null ? cat.Name : cid.ToString(); }).ToList() }).ToList();
+var v = viewOf((string)parameters[0]);
+var tpl = document.GetElement(v.ViewTemplateId) as View;
+object applied = v.AreGraphicsOverridesAllowed() ? v.GetFilters().Select(fid => (object)new { id = fid.ToString(), name = document.GetElement(fid).Name, visible = v.GetFilterVisibility(fid), enabled = v.GetIsFilterEnabled(fid) }).ToList() : null;
+return new { filters = all, view = v.Name, viewTemplate = tpl != null ? tpl.Name : null, applied = applied };`,
+
+	// parameters: [name, categories joined by | (names after OST_), rules records parameter operator value, logic and|or, view ids csv or "active" or "", visible true|false|"",
+	// colour #RRGGBB or "", halftone true|"", transparency 0..100 or ""]. Creates the filter (or updates the categories and rules of the one of that name) and applies it to the views.
+	viewFilters: `${PRE}
+var name = (string)parameters[0];
+var catIds = new List<ElementId>();
+foreach (var cn in ((string)parameters[1]).Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries)) {
+  BuiltInCategory bic;
+  if (!Enum.TryParse("OST_" + cn.Trim(), true, out bic)) throw new Exception("Nezināma kategorija: " + cn + " (vārds pēc OST_, piem. Walls, Doors, Rooms, PipeCurves).");
+  catIds.Add(new ElementId(bic));
+}
+var rows = recs((string)parameters[2]);
+var pfe = new FilteredElementCollector(document).OfClass(typeof(ParameterFilterElement)).Cast<ParameterFilterElement>().FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+string made = "existing";
+if (catIds.Count > 0 || rows.Length > 0) {
+  if (catIds.Count == 0) throw new Exception("Dod categories.");
+  var filterable = ParameterFilterUtilities.GetFilterableParametersInCommon(document, catIds).ToList();
+  Func<ElementId, string> pname = pid => pid.Value < 0 ? LabelUtils.GetLabelFor((BuiltInParameter)pid.Value) : (document.GetElement(pid) != null ? document.GetElement(pid).Name : pid.ToString());
+  Func<ElementId, Parameter> sample = pid => {
+    foreach (var e in new FilteredElementCollector(document).WherePasses(new ElementMulticategoryFilter(catIds)).Take(300)) {
+      foreach (Parameter q in e.Parameters) if (q.Id == pid) return q;
+      var et = document.GetElement(e.GetTypeId());
+      if (et != null) foreach (Parameter q in et.Parameters) if (q.Id == pid) return q;
+    }
+    return null;
+  };
+  var rules = new List<FilterRule>();
+  foreach (var r in rows) {
+    var want = r[0]; var op = r[1]; var val = r.Length > 2 ? r[2] : "";
+    var pid = filterable.FirstOrDefault(x => string.Equals(pname(x), want, StringComparison.OrdinalIgnoreCase));
+    if (pid == null) throw new Exception("Parametru " + want + " šo kategoriju filtrā lietot nevar (var: " + string.Join(", ", filterable.Select(pname).OrderBy(x => x).Take(80)) + ").");
+    if (op == "hasValue") { rules.Add(ParameterFilterRuleFactory.CreateHasValueParameterRule(pid)); continue; }
+    if (op == "hasNoValue") { rules.Add(ParameterFilterRuleFactory.CreateHasNoValueParameterRule(pid)); continue; }
+    var sp = sample(pid);
+    var st = sp != null ? sp.StorageType : StorageType.String;
+    FilterRule rule = null;
+    if (st == StorageType.Integer) {
+      int iv; var low = val.Trim().ToLowerInvariant();
+      if (!int.TryParse(val, out iv)) { if (low == "true" || low == "yes" || low == "jā") iv = 1; else if (low == "false" || low == "no" || low == "nē") iv = 0; else throw new Exception(want + ": vajag veselu skaitli vai jā/nē, ne " + val); }
+      if (op == "equals") rule = ParameterFilterRuleFactory.CreateEqualsRule(pid, iv); else if (op == "notEquals") rule = ParameterFilterRuleFactory.CreateNotEqualsRule(pid, iv);
+      else if (op == "greater") rule = ParameterFilterRuleFactory.CreateGreaterRule(pid, iv); else if (op == "greaterOrEqual") rule = ParameterFilterRuleFactory.CreateGreaterOrEqualRule(pid, iv);
+      else if (op == "less") rule = ParameterFilterRuleFactory.CreateLessRule(pid, iv); else if (op == "lessOrEqual") rule = ParameterFilterRuleFactory.CreateLessOrEqualRule(pid, iv);
+    } else if (st == StorageType.Double) {
+      // the value as the user reads it in Revit (project units), stored in Revit's internal units
+      double dv = num(val.Trim().Replace(',', '.'));
+      try { dv = UnitUtils.ConvertToInternalUnits(dv, sp.GetUnitTypeId()); } catch (Exception) { }
+      const double eps = 1e-4;
+      if (op == "equals") rule = ParameterFilterRuleFactory.CreateEqualsRule(pid, dv, eps); else if (op == "notEquals") rule = ParameterFilterRuleFactory.CreateNotEqualsRule(pid, dv, eps);
+      else if (op == "greater") rule = ParameterFilterRuleFactory.CreateGreaterRule(pid, dv, eps); else if (op == "greaterOrEqual") rule = ParameterFilterRuleFactory.CreateGreaterOrEqualRule(pid, dv, eps);
+      else if (op == "less") rule = ParameterFilterRuleFactory.CreateLessRule(pid, dv, eps); else if (op == "lessOrEqual") rule = ParameterFilterRuleFactory.CreateLessOrEqualRule(pid, dv, eps);
+    } else if (st == StorageType.ElementId) {
+      long eid; ElementId target = long.TryParse(val, out eid) ? new ElementId(eid) : null;
+      if (target == null) {
+        foreach (Phase ph in document.Phases) if (string.Equals(ph.Name, val, StringComparison.OrdinalIgnoreCase)) target = ph.Id;
+        foreach (var cls in new[] { typeof(Level), typeof(Material), typeof(ElementType) }) {
+          if (target != null) break;
+          var hit = new FilteredElementCollector(document).OfClass(cls).FirstOrDefault(x => string.Equals(x.Name, val, StringComparison.OrdinalIgnoreCase));
+          if (hit != null) target = hit.Id;
+        }
+      }
+      if (target == null) throw new Exception(want + ": nav elementa " + val + " (līmenis, fāze, materiāls vai tips pēc nosaukuma, vai id).");
+      if (op == "equals") rule = ParameterFilterRuleFactory.CreateEqualsRule(pid, target); else if (op == "notEquals") rule = ParameterFilterRuleFactory.CreateNotEqualsRule(pid, target);
+    } else {
+      if (op == "equals") rule = ParameterFilterRuleFactory.CreateEqualsRule(pid, val); else if (op == "notEquals") rule = ParameterFilterRuleFactory.CreateNotEqualsRule(pid, val);
+      else if (op == "contains") rule = ParameterFilterRuleFactory.CreateContainsRule(pid, val); else if (op == "notContains") rule = ParameterFilterRuleFactory.CreateNotContainsRule(pid, val);
+      else if (op == "beginsWith") rule = ParameterFilterRuleFactory.CreateBeginsWithRule(pid, val); else if (op == "notBeginsWith") rule = ParameterFilterRuleFactory.CreateNotBeginsWithRule(pid, val);
+      else if (op == "endsWith") rule = ParameterFilterRuleFactory.CreateEndsWithRule(pid, val); else if (op == "notEndsWith") rule = ParameterFilterRuleFactory.CreateNotEndsWithRule(pid, val);
+      else if (op == "greater") rule = ParameterFilterRuleFactory.CreateGreaterRule(pid, val); else if (op == "less") rule = ParameterFilterRuleFactory.CreateLessRule(pid, val);
+    }
+    if (rule == null) throw new Exception(want + ": operatoru " + op + " šim parametram (" + st + ") lietot nevar.");
+    rules.Add(rule);
+  }
+  ElementFilter ef = null;
+  if (rules.Count > 0) {
+    var parts = rules.Select(x => (ElementFilter)new ElementParameterFilter(x)).ToList();
+    ef = parts.Count == 1 ? parts[0] : (string)parameters[3] == "or" ? (ElementFilter)new LogicalOrFilter(parts) : new LogicalAndFilter(parts);
+    if (!ParameterFilterElement.ElementFilterIsAcceptableForParameterFilterElement(document, new HashSet<ElementId>(catIds), ef)) throw new Exception("Revit šos noteikumus šīm kategorijām filtrā nepieņem.");
+  }
+  if (pfe == null) {
+    if (!ParameterFilterElement.IsNameUnique(document, name)) throw new Exception("Nosaukums " + name + " jau aizņemts.");
+    pfe = ef != null ? ParameterFilterElement.Create(document, name, catIds, ef) : ParameterFilterElement.Create(document, name, catIds);
+    made = "created";
+  } else {
+    pfe.SetCategories(catIds);
+    if (ef != null) pfe.SetElementFilter(ef);
+    made = "updated";
+  }
+}
+if (pfe == null) throw new Exception("Nav filtra " + name + " (revit_list_view_filters); jaunam dod categories un rules.");
+var views = new List<View>(); var skipped = new List<string>();
+var vids = (string)parameters[4];
+if (vids == "active") views.Add(document.ActiveView);
+else foreach (var id in idList(vids)) { var vv = document.GetElement(id) as View; if (vv == null) skipped.Add(id + ": nav skats"); else views.Add(vv); }
+var vis = (string)parameters[5]; var col = ((string)parameters[6]).TrimStart('#'); bool half = (string)parameters[7] == "true"; var transp = (string)parameters[8];
+OverrideGraphicSettings ogs = null;
+if (col.Length == 6 || half || transp.Length > 0) {
+  ogs = new OverrideGraphicSettings();
+  if (col.Length == 6) {
+    var cc = new Color(Convert.ToByte(col.Substring(0, 2), 16), Convert.ToByte(col.Substring(2, 2), 16), Convert.ToByte(col.Substring(4, 2), 16));
+    ogs.SetProjectionLineColor(cc); ogs.SetCutLineColor(cc);
+    var solid = new FilteredElementCollector(document).OfClass(typeof(FillPatternElement)).Cast<FillPatternElement>().FirstOrDefault(f => f.GetFillPattern().IsSolidFill);
+    if (solid != null) { ogs.SetSurfaceForegroundPatternId(solid.Id); ogs.SetSurfaceForegroundPatternColor(cc); ogs.SetCutForegroundPatternId(solid.Id); ogs.SetCutForegroundPatternColor(cc); }
+  }
+  if (half) ogs.SetHalftone(true);
+  if (transp.Length > 0) ogs.SetSurfaceTransparency(int.Parse(transp));
+}
+var applied = new List<string>();
+foreach (var vw in views) {
+  try {
+    if (!vw.AreGraphicsOverridesAllowed()) { skipped.Add(vw.Name + ": šim skatam filtrus likt nevar"); continue; }
+    if (!vw.IsFilterApplied(pfe.Id)) vw.AddFilter(pfe.Id);
+    if (vis.Length > 0) vw.SetFilterVisibility(pfe.Id, vis == "true");
+    if (ogs != null) vw.SetFilterOverrides(pfe.Id, ogs);
+    applied.Add(vw.Name);
+  } catch (Exception ex) {
+    var tv = document.GetElement(vw.ViewTemplateId) as View;
+    skipped.Add(vw.Name + ": " + ex.Message + (tv != null ? " (filtrus nosaka skata veidne " + tv.Name + ": dod veidnes id vai noņem veidni ar revit_set_view_settings removeTemplate)" : ""));
+  }
+}
+return new { filter = pfe.Name, id = pfe.Id.ToString(), made = made, rules = rows.Length, views = applied, skipped = skipped };`,
 } as const;
 
 const s = (v: number | undefined) => (v === undefined ? "" : String(v));
@@ -555,6 +769,12 @@ const ID = z.string().regex(/^\d+$/);
 const PT = z.object({ x: z.number(), y: z.number() });
 const run = (code: string, params: string[], mode: "auto" | "none" = "auto") => runSnippet(revit(), code, params, mode);
 const WORK = "Runs without a click; only on the working copy.";
+/** Phase Created / Phase Demolished of what a tool makes (the add-in's create tools take the same since 2.22.0: revit-mcp server/src/utils/phaseSchema.ts). */
+const PHASE = z
+	.string()
+	.optional()
+	.describe('Phase Created: a phase name or id from list_phases (e.g. "Existing"). Leave it out only when Revit\'s default phase is right (usually the last phase, New Construction).');
+const PHASE_DEMOLISHED = z.string().optional().describe('Phase Demolished: a phase name or id from list_phases; "none" clears it. Leave it out for an element that stays.');
 
 export const revitEditTools: ToolDef[] = [
 	tool({
@@ -660,7 +880,7 @@ export const revitEditTools: ToolDef[] = [
 	tool({
 		name: "revit_create_opening",
 		level: "confirm",
-		description: `Cut an opening: \`kind\` wall (rectangular in a straight wall: offsetMm from the wall's start along it, widthMm, sillMm from the wall's base, heightMm) | host (a floor, roof or ceiling hostId, outline \`polygon\` [{x,y}] mm) | shaft (through every floor, roof and ceiling between baseLevel and topLevel, outline \`polygon\`). Doors and windows are families: create_point_based_element. ${WORK}`,
+		description: `Cut an opening: \`kind\` wall (rectangular in a straight wall: offsetMm from the wall's start along it, widthMm, sillMm from the wall's base, heightMm) | host (a floor, roof or ceiling hostId, outline \`polygon\` [{x,y}] mm) | shaft (through every floor, roof and ceiling between baseLevel and topLevel, outline \`polygon\`). Doors and windows are families: create_point_based_element. phase / phaseDemolished as in the create tools ("Existing" for an opening that is there already). ${WORK}`,
 		input: {
 			kind: z.enum(["wall", "host", "shaft"]),
 			hostId: ID.optional(),
@@ -671,18 +891,20 @@ export const revitEditTools: ToolDef[] = [
 			polygon: z.array(PT).min(3).max(200).optional(),
 			baseLevel: z.string().optional(),
 			topLevel: z.string().optional(),
+			phase: PHASE,
+			phaseDemolished: PHASE_DEMOLISHED,
 		},
 		run: async (_c, a) => {
 			if (a.kind === "wall" && (!a.hostId || a.offsetMm === undefined || !a.widthMm || !a.heightMm)) throw new Error("wall: dod hostId, offsetMm, widthMm, heightMm (sillMm, ja nav 0).");
 			if (a.kind === "host" && (!a.hostId || !a.polygon)) throw new Error("host: dod hostId un polygon.");
 			if (a.kind === "shaft" && (!a.baseLevel || !a.topLevel || !a.polygon)) throw new Error("shaft: dod baseLevel, topLevel un polygon.");
-			return run(EDIT_SNIPPETS.createOpening, [a.kind, a.hostId ?? "", s(a.offsetMm), s(a.widthMm), s(a.sillMm ?? 0), s(a.heightMm), records((a.polygon ?? []).map((p) => [p.x, p.y])), a.baseLevel ?? "", a.topLevel ?? ""]);
+			return run(EDIT_SNIPPETS.createOpening, [a.kind, a.hostId ?? "", s(a.offsetMm), s(a.widthMm), s(a.sillMm ?? 0), s(a.heightMm), records((a.polygon ?? []).map((p) => [p.x, p.y])), a.baseLevel ?? "", a.topLevel ?? "", a.phase ?? "", a.phaseDemolished ?? ""]);
 		},
 	}),
 	tool({
 		name: "revit_create_stairs",
 		level: "confirm",
-		description: `Create a stair from baseLevel to topLevel by its straight runs: \`runs\` [{ x1, y1, x2, y2 }] (mm, each run's walking line from its first to its last step, in order; landings between runs are made by Revit), widthMm, stairsType (a name; default the model's), risers (default from the height and the type). \`railings\` true puts railings on both sides (railingType by name, default the first). Returns risers, riser height and tread depth: check them against the brief. ${WORK}`,
+		description: `Create a stair from baseLevel to topLevel by its straight runs: \`runs\` [{ x1, y1, x2, y2 }] (mm, each run's walking line from its first to its last step, in order; landings between runs are made by Revit), widthMm, stairsType (a name; default the model's), risers (default from the height and the type). \`railings\` true puts railings on both sides (railingType by name, default the first). Returns risers, riser height and tread depth: check them against the brief. phase / phaseDemolished go on the stair, its runs, landings and railings. ${WORK}`,
 		input: {
 			baseLevel: z.string(),
 			topLevel: z.string(),
@@ -692,15 +914,17 @@ export const revitEditTools: ToolDef[] = [
 			risers: z.number().int().positive().optional(),
 			railings: z.boolean().default(true),
 			railingType: z.string().optional(),
+			phase: PHASE,
+			phaseDemolished: PHASE_DEMOLISHED,
 		},
-		run: async (_c, a) => run(EDIT_SNIPPETS.createStairs, [a.baseLevel, a.topLevel, records(a.runs.map((r) => [r.x1, r.y1, r.x2, r.y2])), s(a.widthMm), a.stairsType ?? "", a.railings ? "true" : "", a.railingType ?? "", s(a.risers)], "none"),
+		run: async (_c, a) => run(EDIT_SNIPPETS.createStairs, [a.baseLevel, a.topLevel, records(a.runs.map((r) => [r.x1, r.y1, r.x2, r.y2])), s(a.widthMm), a.stairsType ?? "", a.railings ? "true" : "", a.railingType ?? "", s(a.risers), a.phase ?? "", a.phaseDemolished ?? ""], "none"),
 	}),
 	tool({
 		name: "revit_create_railing",
 		level: "confirm",
-		description: `A railing along a path on a level (balcony, ramp, edge): \`path\` [{x,y}] mm, \`level\` (id or name), railingType by name (default the first), closed. Railings of a stair: revit_create_stairs railings. ${WORK}`,
-		input: { path: z.array(PT).min(2).max(200), level: z.string(), railingType: z.string().optional(), closed: z.boolean().default(false) },
-		run: async (_c, a) => run(EDIT_SNIPPETS.createRailing, [records(a.path.map((p) => [p.x, p.y])), a.level, a.railingType ?? "", a.closed ? "true" : ""]),
+		description: `A railing along a path on a level (balcony, ramp, edge): \`path\` [{x,y}] mm, \`level\` (id or name), railingType by name (default the first), closed. Railings of a stair: revit_create_stairs railings. phase / phaseDemolished as in the create tools. ${WORK}`,
+		input: { path: z.array(PT).min(2).max(200), level: z.string(), railingType: z.string().optional(), closed: z.boolean().default(false), phase: PHASE, phaseDemolished: PHASE_DEMOLISHED },
+		run: async (_c, a) => run(EDIT_SNIPPETS.createRailing, [records(a.path.map((p) => [p.x, p.y])), a.level, a.railingType ?? "", a.closed ? "true" : "", a.phase ?? "", a.phaseDemolished ?? ""]),
 	}),
 	tool({
 		name: "revit_tag_elements",
@@ -813,6 +1037,61 @@ export const revitEditTools: ToolDef[] = [
 			if (a.op === "ungroup" && !a.groupId) throw new Error("ungroup: dod groupId.");
 			if (a.op === "place" && (!a.name || a.x === undefined || a.y === undefined)) throw new Error("place: dod name, x, y.");
 			return run(EDIT_SNIPPETS.groups, [a.op, ids(a.elementIds), a.name ?? "", a.groupId ?? "", s(a.x), s(a.y), a.level ?? ""]);
+		},
+	}),
+	// 2.23.2 (the 2026-11-30 review: "no text notes, detail lines or view filters")
+	tool({
+		name: "revit_text_notes",
+		level: "confirm",
+		description: `Write text notes in a view (viewId, default the active view; not 3D): \`notes\` [{ x, y, text, rotationDeg? }] in mm — model coordinates in a plan, mm along the view from its origin in a section, elevation, drafting view or sheet. textType by name (default the model's default text type; a wrong name lists the types). ${WORK}`,
+		input: {
+			viewId: ID.optional(),
+			notes: z.array(z.object({ x: z.number(), y: z.number(), text: z.string().min(1).max(2000), rotationDeg: z.number().optional() })).min(1).max(200),
+			textType: z.string().optional(),
+		},
+		run: async (_c, a) => run(EDIT_SNIPPETS.textNotes, [a.viewId ?? "", records(a.notes.map((n) => [n.x, n.y, n.text.replace(/[\u001e\u001f]/g, " "), n.rotationDeg])), a.textType ?? ""]),
+	}),
+	tool({
+		name: "revit_detail_lines",
+		level: "confirm",
+		description: `Draw detail lines (view-only lines: hatching edges, demolition marks, sketches on a plan, section or sheet) in a view (viewId, default the active view; not 3D): \`lines\` [{ x1, y1, x2, y2 }] mm, coordinates as revit_text_notes. lineStyle by name (e.g. "Thin Lines", "Hidden Lines", "Demolished"; a wrong name lists the model's line styles). Model lines that show in every view: create_line_based_element. ${WORK}`,
+		input: {
+			viewId: ID.optional(),
+			lines: z.array(z.object({ x1: z.number(), y1: z.number(), x2: z.number(), y2: z.number() })).min(1).max(1000),
+			lineStyle: z.string().optional(),
+		},
+		run: async (_c, a) => run(EDIT_SNIPPETS.detailLines, [a.viewId ?? "", records(a.lines.map((l) => [l.x1, l.y1, l.x2, l.y2])), a.lineStyle ?? ""]),
+	}),
+	tool({
+		name: "revit_list_view_filters",
+		level: "run",
+		description: "The model's rule-based view filters (id, name, categories), and the filters applied to a view (viewId, default the active view) with their visibility, and that view's template. Read it before revit_view_filters.",
+		input: { viewId: ID.optional() },
+		run: async (_c, a) => run(EDIT_SNIPPETS.listViewFilters, [a.viewId ?? ""], "none"),
+	}),
+	tool({
+		name: "revit_view_filters",
+		level: "confirm",
+		description: `Make or change a rule-based view filter and apply it to views. \`name\`; to create it, or to change its categories and rules: \`categories\` (names after OST_, e.g. Walls, Doors, Rooms, PipeCurves) and \`rules\` [{ parameter (its name as Revit shows it), operator equals | notEquals | contains | notContains | beginsWith | notBeginsWith | endsWith | notEndsWith | greater | greaterOrEqual | less | lessOrEqual | hasValue | hasNoValue, value (numbers in project units, yes/no as true/false, a level, phase, material or type by name) }], \`logic\` and | or. Then \`views\` (view or view template ids) or activeView, with visible (false hides what the filter catches), colour "#RRGGBB" (lines and solid fill), halftone, transparency 0–100. A view whose template controls filters is skipped and says so: give the template's id. ${WORK}`,
+		input: {
+			name: z.string().min(1),
+			categories: z.array(z.string()).max(50).optional(),
+			rules: z
+				.array(z.object({ parameter: z.string().min(1), operator: z.enum(["equals", "notEquals", "contains", "notContains", "beginsWith", "notBeginsWith", "endsWith", "notEndsWith", "greater", "greaterOrEqual", "less", "lessOrEqual", "hasValue", "hasNoValue"]), value: z.string().default("") }))
+				.max(20)
+				.optional(),
+			logic: z.enum(["and", "or"]).default("and"),
+			views: z.array(ID).max(200).optional(),
+			activeView: z.boolean().default(false),
+			visible: z.boolean().optional(),
+			colour: z.string().regex(/^#?[0-9A-Fa-f]{6}$/).optional(),
+			halftone: z.boolean().default(false),
+			transparency: z.number().int().min(0).max(100).optional(),
+		},
+		run: async (_c, a) => {
+			if (a.rules?.length && !a.categories?.length) throw new Error("rules: dod arī categories.");
+			const views = a.activeView ? "active" : ids(a.views);
+			return run(EDIT_SNIPPETS.viewFilters, [a.name, (a.categories ?? []).join("|"), records((a.rules ?? []).map((r) => [r.parameter, r.operator, r.value])), a.logic, views, a.visible === undefined ? "" : String(a.visible), a.colour ?? "", a.halftone ? "true" : "", s(a.transparency)]);
 		},
 	}),
 ];

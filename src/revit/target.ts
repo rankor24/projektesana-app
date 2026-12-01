@@ -32,7 +32,8 @@ export const SESSION_TOOLS: ReadonlySet<string> = new Set(["list_revit_instances
 
 const named = (list: readonly RevitInstance[]) => list.map((i) => `pid ${i.pid} (${i.document ?? "nav atvērta modeļa"})`).join(", ");
 
-export function pickSession(rules: () => SessionRules): SessionPicker {
+/** `onPick`: the pid of the session the calls went to, where it is known (a pid choice, or the session picked here). */
+export function pickSession(rules: () => SessionRules, onPick?: (pid: number) => void): SessionPicker {
 	return async (r) => {
 		const { instances } = await revitRead.instances(r);
 		// no session takes calls (Revit closed, still loading, MCP switched off, an old plugin): the server's own answer to the call counts; it waits for a Revit that is loading
@@ -41,7 +42,15 @@ export function pickSession(rules: () => SessionRules): SessionPicker {
 		if (instances.length > 1 && choice) {
 			// a pid that is not listed any more is never sent (a restarted Revit has a new one); `match` is for the server to resolve
 			const gone = typeof choice.pid === "number" && !instances.some((i) => i.pid === choice.pid);
-			if (!gone && (await selectSession(r, choice))) return;
+			if (!gone && (await selectSession(r, choice))) {
+				if (typeof choice.pid === "number") onPick?.(choice.pid);
+				// a `match` choice is resolved by the server: ask it which session that was (only when someone needs the pid)
+				else if (onPick) {
+					const now = await revitRead.instances(r).catch(() => null);
+					if (now?.selectedPid != null) onPick(now.selectedPid);
+				}
+				return;
+			}
 		}
 		let only = instances;
 		if (instances.length > 1) {
@@ -53,6 +62,7 @@ export function pickSession(rules: () => SessionRules): SessionPicker {
 		}
 		const pid = only[0]!.pid;
 		if (!(await selectSession(r, { pid }))) throw new SessionRefused(`Revit sesiju pid ${pid} neizdevās izvēlēties. Sesijas: ${named(instances)}.`);
+		onPick?.(pid);
 	};
 }
 

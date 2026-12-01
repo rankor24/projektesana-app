@@ -16,8 +16,9 @@ export const LEVEL_LABEL: Record<Level, string> = {
 
 /** Tools whose level is fixed at `never` whatever any table says. Empty since 2.23.0: send_code_to_revit was here until the user unblocked it on 2026-11-30 ("allow full use of
  *  mcp", confirmed "OK" in the thread); it is now a change like every other Revit change (confirm, no click, the project's working copy only), and revitCodeBlock keeps it from
- *  switching, saving-as or closing documents. */
-export const ALWAYS_NEVER = new Set<string>();
+ *  switching, saving-as or closing documents. run_app_snippet (the 2026-11-30 review) is the Revit MCP server's path for the app's own fixed snippets, outside the
+ *  add-in's code sandbox (revit/exports.ts runSnippet): never a model's. */
+export const ALWAYS_NEVER = new Set<string>(["run_app_snippet"]);
 
 export type LevelOf = (tool: string) => Level;
 
@@ -39,7 +40,7 @@ export function rvtPathsOf(args: unknown): string[] {
 }
 
 /** The Revit tools an agent has instead of a shell: the names the refusal below gives the agent (kept next to the rule so they cannot drift apart). */
-export const REVIT_INSTEAD = "Revit MCP rīki (get_current_view_info, get_current_view_elements, operate_element, …) un lietotnes rīki revit_list_views, revit_open_view, revit_get_view_settings, revit_set_view_settings, revit_get_schedule, revit_set_schedule_filter, revit_list_models, revit_read_parameters, revit_set_parameter, list_phases, set_element_phase, duplicate_type, find_family_files, load_family, change_element_type, revit_list_grids_levels, revit_create_grids, revit_rename_elements, revit_renumber_grids, revit_edit_levels, revit_transform_elements, revit_align_elements, revit_join_geometry, revit_create_opening, revit_create_stairs, revit_create_railing, revit_tag_elements, revit_create_view, revit_place_views, revit_draw_boundaries, revit_edit_material, revit_set_workset, revit_link_model, revit_groups; ja neviens rīks to nedara: send_code_to_revit (C# aktīvajā darba kopijā)";
+export const REVIT_INSTEAD = "Revit MCP rīki (get_current_view_info, get_current_view_elements, operate_element, …) un lietotnes rīki revit_list_views, revit_open_view, revit_get_view_settings, revit_set_view_settings, revit_get_schedule, revit_set_schedule_filter, revit_list_models, revit_read_parameters, revit_set_parameter, list_phases, set_element_phase, duplicate_type, find_family_files, load_family, change_element_type, revit_list_grids_levels, revit_create_grids, revit_rename_elements, revit_renumber_grids, revit_edit_levels, revit_transform_elements, revit_align_elements, revit_join_geometry, revit_create_opening, revit_create_stairs, revit_create_railing, revit_tag_elements, revit_create_view, revit_place_views, revit_draw_boundaries, revit_edit_material, revit_set_workset, revit_link_model, revit_groups, revit_text_notes, revit_detail_lines, revit_list_view_filters, revit_view_filters; ja neviens rīks to nedara: send_code_to_revit (C# aktīvajā darba kopijā)";
 
 // Driving a window from a script: UI Automation, synthetic keys and mouse, window messages, the shell's own window scripting.
 const UI_AUTOMATION = /UIAutomationClient|UIAutomationTypes|System\.Windows\.Automation|SendKeys|AppActivate|SetForegroundWindow|keybd_event|mouse_event|\bSendInput\b|\bPostMessage|\bSendMessage|WScript\.Shell|Microsoft\.VisualBasic\.Interaction|SetCursorPos/i;
@@ -56,13 +57,72 @@ export function revitShellBlock(command: string): string | null {
 // What code sent to Revit may not do: switch, save as, close or create a document. The working-copy check is made before a batch runs, on the document that is active then; code that
 // opens or saves-as another file would carry the rest of the batch (and later ones) into a document nobody checked, or write a model file the app does not own (an office file on B:).
 // open_document, save_document and revit_save_copy do these, under their own checks.
-const REVIT_DOC_SWITCH = /\bSaveAs\s*\(|\bSaveCloudModel\s*\(|\.Close\s*\(|\bOpenAndActivateDocument\w*\s*\(|\bOpenDocumentFile\s*\(|\bOpenCloudDocument\s*\(|\bNewProjectDocument\s*\(|\bNewFamilyDocument\s*\(|\bEnableWorksharing\s*\(|\bPostCommand\s*\(|\.Save\s*\(\s*(?:new\s+SaveOptions|\w+\s*\))/;
+// Every save (the 2026-11-30 review: `.Save()` with no arguments, another open model's save, sync to central, cloud save all passed the first version), and
+// every call that writes outside the active document: export, print, a new local, relinquish, transmission data, the shared parameter file.
+const REVIT_DOC_SWITCH =
+	/\bSave\w*\s*\(|\bSynchroniz\w*\s*\(|\.Close\s*\(|\bOpenAndActivateDocument\w*\s*\(|\bOpen\w*Document\w*\s*\(|\bOpenDocumentFile\s*\(|\bNew\w*Document\s*\(|\bEnable\w*Worksharing\s*\(|\bPostCommand\s*\(|\.Export\w*\s*\(|\.Print\s*\(|\bSubmitPrint\s*\(|\bCopyModel\s*\(|\bCreateNewLocal\s*\(|\bRelinquishOwnership\s*\(|\bCheckout(?:Elements|Worksets)\s*\(|\bWriteTransmissionData\s*\(|\bSharedParametersFilename\b|\bWriteJournalComment\s*\(/;
+// Files, processes, the network, reflection and anything that runs code the text cannot see (dynamic, expression trees, native calls), the Revit UI, and
+// events that outlive the call. System.IO.Path (pure text) stays allowed.
+const CODE_OUTSIDE =
+	/\bSystem\s*\.\s*IO\s*\.\s*(?!Path\b)\w|\b(?:File|Directory|FileInfo|DirectoryInfo|FileStream|StreamWriter|StreamReader|FileSystemInfo|DriveInfo)\s*[.(]|\bnew\s+(?:FileInfo|DirectoryInfo|FileStream|StreamWriter|StreamReader)\b|\bGetTempFileName\b|\bSystem\s*\.\s*Diagnostics\b|\bProcess\s*\.\s*Start\b|\bProcessStartInfo\b|\bSystem\s*\.\s*(?:Reflection|Net|Runtime|Threading|Linq\s*\.\s*Expressions|CodeDom|Management)\b|\bMicrosoft\s*\.\s*(?:Win32|CSharp|CodeAnalysis|VisualBasic)\b|\b(?:Assembly|Activator|AppDomain|AppContext|Environment|Marshal|Registry)\s*\.|\bGetType\s*\(\s*"|\bType\s*\.\s*GetType\b|\.\s*(?:GetMethods?|GetProperty|GetProperties|GetField|GetFields|GetMember|GetMembers|GetConstructors?|InvokeMember|GetRuntimeMethods?|DynamicInvoke)\s*\(|\.\s*Assembly\b|\bDllImport\b|\bextern\b|\bdynamic\b|\bunsafe\b|\bAutodesk\s*\.\s*Revit\s*\.\s*UI\b|\b(?:UIApplication|UIDocument|TaskDialog|RevitCommandId)\b|\.\s*\w*(?:Changed|Opened|Opening|Saving|Saved|Closing|Closed|Idling|Processing|Synchroniz\w*|Exporting|Printing|Showing)\s*\+=/;
 
-/** send_code_to_revit (unblocked 2026-11-30): the code may change the active working copy like any tool, but never switch, save as, close or create a document. Returns the refusal, or null. */
+// The 2026-11-30 re-review: a part atom written to any path, global registrations (updaters, failure processors, services), library paths, macros, other open
+// documents (Application.Documents, a link's document, a family opened for editing), and types declared by the code (an updater would run after the call).
+const CODE_REACH =
+	/\bExtractPartAtom\w*\s*\(|\bUpdaterRegistry\b|\b(?:Register|Unregister)\w*\s*\(|\bSetLibraryPaths\b|\bMacros?\b|\bMacroManager\b|\bExternalService\w*\b|\.\s*Documents\b|\bDocumentSet\b|\bGetLinkDocument\s*\(|\bEditFamily\s*\(|\bCreateFailureDefinition\b|\bPublishCoordinates\b|\bRequestSystemsAnalysis\b|\b(?:class|struct|interface|record|enum)\s+[A-Za-z_]\w*\s*[:{(<]|^\s*#/m;
+
+/** The code as C# sees it, with every string and char literal emptied ("" and ' ') and every comment removed: the checks below read code, not text in it. */
+export function codeOnly(code: string): string {
+	let out = "";
+	for (let i = 0; i < code.length; i++) {
+		const c = code[i]!;
+		if (c === "/" && code[i + 1] === "/") { const n = code.indexOf("\n", i); if (n < 0) break; i = n - 1; continue; }
+		if (c === "/" && code[i + 1] === "*") { const n = code.indexOf("*/", i + 2); if (n < 0) break; i = n + 1; out += " "; continue; }
+		if (c === "'") { i++; while (i < code.length && code[i] !== "'") i += code[i] === "\\" ? 2 : 1; out += "' '"; continue; }
+		if (c === '"' || ((c === "@" || c === "$") && code[i + 1] === '"') || (c === "$" && code[i + 1] === "@") || (c === "@" && code[i + 1] === "$")) {
+			let j = i;
+			while (code[j] !== '"') j++;
+			const verbatim = code.slice(i, j).includes("@");
+			for (j++; j < code.length; j++) {
+				if (verbatim && code[j] === '"' && code[j + 1] === '"') { j++; continue; }
+				if (!verbatim && code[j] === "\\") { j++; continue; }
+				if (code[j] === '"') break;
+			}
+			i = j;
+			out += '""';
+			continue;
+		}
+		out += c;
+	}
+	return out;
+}
+
+/** True when the code closes more braces than it opens at some point (strings and comments not counted): it would close the add-in's wrapper (the method,
+ *  the class) and could declare members or types of its own outside the call. */
+export function closesWrapper(code: string): boolean {
+	let depth = 0;
+	for (const c of codeOnly(code)) {
+		if (c === "{") depth++;
+		else if (c === "}" && --depth < 0) return true;
+	}
+	return false;
+}
+
+/** send_code_to_revit (unblocked 2026-11-30): the code may change the active working copy like any tool, and nothing else. Returns the refusal, or null.
+ *  A text check, so it cannot be airtight; since the 2026-11-30 review the add-in has its own sandbox on the compiled code (revit-mcp CodeSandbox.cs, checked
+ *  on symbols, not text) and refuses saves, syncs, opens, exports and changes of any other document while the code runs (CodeCallGuard.cs). This check
+ *  answers the agent before the call, on the code with its strings and comments left out (codeOnly). Since the third review the app offers the tool only through a
+ *  server that sends it to the add-in's sandboxed command (revit-levels.ts revitLevelsFor), and an add-in from before the sandbox refuses that command. */
 export function revitCodeBlock(args: unknown): string | null {
 	const code = String((args as { code?: unknown } | null)?.code ?? "");
-	if (!REVIT_DOC_SWITCH.test(code)) return null;
-	return "send_code_to_revit nedrīkst pārslēgt, saglabāt kā, aizvērt vai izveidot dokumentu (SaveAs, Close, OpenAndActivateDocument, OpenDocumentFile, NewProjectDocument, PostCommand): tad izmaiņas nonāktu modelī, ko lietotne nepārbaudīja. Lieto open_document, save_document vai revit_save_copy; kods maina tikai aktīvo darba kopiju.";
+	const c = codeOnly(code);
+	if (REVIT_DOC_SWITCH.test(c))
+		return "send_code_to_revit nedrīkst saglabāt, sinhronizēt, pārslēgt, atvērt, aizvērt, izveidot, eksportēt vai drukāt dokumentu (Save, SaveAs, SynchronizeWithCentral, Close, Open…, New…Document, Export, Print, PostCommand, CopyModel, RelinquishOwnership): tad izmaiņas nonāktu modelī vai failā, ko lietotne nepārbaudīja (arī biroja modelī B:). Lieto open_document, save_document vai revit_save_copy; kods maina tikai aktīvo darba kopiju.";
+	if (closesWrapper(code) || CODE_REACH.test(c))
+		return "send_code_to_revit nedrīkst aizvērt ietvara iekavas, deklarēt savus tipus (class, struct, interface, record, enum), sasniegt citus atvērtos dokumentus (Application.Documents, saistītā modeļa dokuments, EditFamily), reģistrēt neko globāli (Register…, UpdaterRegistry, ExternalService), mainīt bibliotēku ceļus, palaist makro vai rakstīt part atom failu (ExtractPartAtom): kods maina tikai aktīvo darba kopiju ar Revit DB API un parasto .NET. Revit dokumentiem lieto open_document, save_document, revit_list_models.";
+	if (CODE_OUTSIDE.test(c))
+		return "send_code_to_revit nedrīkst strādāt ar failiem, procesiem, tīklu, refleksiju (Assembly, GetMethod, Activator), dynamic, Revit UI vai notikumiem (DocumentChanged += …): kods maina tikai aktīvo darba kopiju ar Revit DB API un parasto .NET (kolekcijas, LINQ, teksts, matemātika; System.IO.Path drīkst). Failiem lieto lietotnes rīkus (read_file, write_file savā mapē); Revit dokumentiem open_document, save_document, revit_save_copy.";
+	return null;
 }
 
 // The app's own program: starting it (a second copy that stays in the background: seen 2026-11-25, nine processes) or stopping it (the user's own app window).

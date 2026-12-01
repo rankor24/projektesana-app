@@ -64,6 +64,8 @@ export interface CoordinatorDeps {
 	departments?: () => readonly Department[];
 	/** a run is about to start for a message the user wrote while the chat's agent was answering: the activity log titles it with the text; the returned function takes the title back when the start fails */
 	titleRun?: (projectId: string | null, text: string, runId: string) => () => void;
+	/** a run left `live` (finished or forced out after STOP_GRACE_MS): free its locks/batches before the next run starts */
+	onRunEnded?: (runId: string, threadId: string) => void;
 	now?: () => string;
 }
 
@@ -545,6 +547,12 @@ export class Coordinator {
 			live.over = true;
 			this.denyConfirms((c) => c.live === live, false);
 			this.live.delete(runId);
+			// free any write locks or Revit batch held by this run right away — even if a stopped engine or afterBatch is still winding down past STOP_GRACE_MS
+			try {
+				this.d.onRunEnded?.(runId, thread.id);
+			} catch {
+				// lock cleanup must never block wrapUp
+			}
 			// a run a message started that did not finish its work: the senders are told, so none waits for ever (a closing app keeps it all for the next start)
 			if (!this.closing && ids.length && (abort.signal.aborted || !ok)) {
 				const why = live.stalled ? "darbs 20 minūtes nerādīja nekādu aktivitāti un tika apturēts." : abort.signal.aborted ? "darbs tika apturēts." : `gājiens beidzās ar kļūdu: ${lastError ?? "nezināma kļūda"}`;

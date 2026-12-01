@@ -8,7 +8,7 @@ import { inventoryTables } from "../../sources/room-table.js";
 import type { Handlers } from "../../shared/api.js";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { revitExport } from "../../revit/exports.js";
-import { captureRevision, makeWorkCopy, projectSession } from "../../revit/revision.js";
+import { captureRevision, makeWorkCopy, onWorkCopy, projectSession } from "../../revit/revision.js";
 import { TASKS } from "../../agent/tasks.js";
 import { join } from "node:path";
 import { checkRead } from "../../core/guard.js";
@@ -130,7 +130,8 @@ export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcr
 		},
 		"rooms.writeInvArea": async (id, items) => {
 			const store = d.registry.store(id);
-			const r = await inProject(id, (revit) => writeInvArea(revit, items));
+			// the working copy only, like every agent change: Auto mode may approve this call without the user (the 2026-11-30 re-review)
+			const r = await inProject(id, (revit) => onWorkCopy(store, revit, (w) => writeInvArea(w, items)));
 			store.log({ kind: "revit.invArea.written", by: "user", data: { written: r.written, noParam: r.noParam.length } });
 			return r;
 		},

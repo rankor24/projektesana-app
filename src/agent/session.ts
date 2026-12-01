@@ -84,11 +84,11 @@ export interface SessionDeps {
 	/** is a Google account signed in to Antigravity (the last look at the disk; nothing is read here) */
 	antigravityConnected?: () => boolean;
 	/** is the active Revit document this project's working copy? (6.3) */
-	revitWork?: (projectId: string | null, choice?: Record<string, unknown> | null) => Promise<{ ok: boolean; title: string; /** what the agent is told instead of the generic refusal (several Revit sessions and none chosen) */ hint?: string }>;
+	revitWork?: (projectId: string | null, choice?: Record<string, unknown> | null) => Promise<{ ok: boolean; title: string; /** the Revit process id that answered, when known */ pid?: number | null; /** what the agent is told instead of the generic refusal (several Revit sessions and none chosen) */ hint?: string }>;
 	/** is this file the project's working copy (<name>_WORK.rvt in its data folder)? An open_document of it needs no click; of any other file it does */
 	isWorkCopyPath?: (projectId: string | null, path: string) => boolean;
 	/** after a run with a confirmed batch: capture a revision, run the room check; returns a line for the chat (6.2) */
-	afterBatch?: (projectId: string, summary: string, choice?: Record<string, unknown> | null) => Promise<string>;
+	afterBatch?: (projectId: string, summary: string, choice?: Record<string, unknown> | null, signal?: AbortSignal) => Promise<string>;
 	/** the providers that can run now; by default the ones with a key, a sign-in or a token stored (tests name them) */
 	ready?: () => Promise<ReadonlySet<string>>;
 	/** the provider holds changed (a limit was met, a hold ended): the settings page shows them */
@@ -118,8 +118,9 @@ export class AgentSession {
 			label: providerLabel,
 			log: (line) => console.warn(line),
 		});
-		this.runner = new ThreadRunner({ ...d, threads: (projectId) => this.threads(projectId), locks: new LockRegistry(), mail: (projectId) => this.mailbox(projectId), failover: this.failover, held: (agent) => this.coordinator.handoffRefusal(agent), incidents: (projectId) => this.coordinator.listIncidents(projectId), retryIncident: (id, by) => this.coordinator.retryIncident(id, by) });
-		this.coordinator = new Coordinator({ runner: this.runner, threads: (projectId) => this.threads(projectId), settings: d.settings, emit: (runId, e, meta) => d.emit(runId, e, meta), onThread: d.onThread, onQueue: d.onQueue, onWaiting: d.onWaiting, onData: d.onData, queueFile: join(d.ctx.appDir, "queue.json"), specs: () => this.specs(), projects: () => knownProjects(d.ctx.appDir, d.ctx.projectsDir), mail: (projectId) => this.mailbox(projectId), eksAnswered: (projectId, topic) => this.eksAnswered(projectId, topic), questions: () => waitingQuestions(d.ctx.projectsDir), gates: () => waitingGates(d.ctx.projectsDir), escalations: () => waitingEscalations(d.ctx.projectsDir), eksStarts: () => waitingEksStarts(d.ctx.projectsDir, (projectId) => eksLastRun(this.threads(projectId).list({ agent: EKS }))), holds: new Holds(join(d.ctx.appDir, "paused.json")), incidents: new IncidentStore(join(d.ctx.appDir, "incidents.json")), departments: () => d.departments?.() ?? DEFAULT_DEPARTMENTS, titleRun: d.titleRun });
+		const locks = new LockRegistry();
+		this.runner = new ThreadRunner({ ...d, threads: (projectId) => this.threads(projectId), locks, mail: (projectId) => this.mailbox(projectId), failover: this.failover, held: (agent) => this.coordinator.handoffRefusal(agent), incidents: (projectId) => this.coordinator.listIncidents(projectId), retryIncident: (id, by) => this.coordinator.retryIncident(id, by) });
+		this.coordinator = new Coordinator({ runner: this.runner, threads: (projectId) => this.threads(projectId), settings: d.settings, emit: (runId, e, meta) => d.emit(runId, e, meta), onThread: d.onThread, onQueue: d.onQueue, onWaiting: d.onWaiting, onData: d.onData, onRunEnded: (runId) => locks.releaseOwner(`run:${runId}`), queueFile: join(d.ctx.appDir, "queue.json"), specs: () => this.specs(), projects: () => knownProjects(d.ctx.appDir, d.ctx.projectsDir), mail: (projectId) => this.mailbox(projectId), eksAnswered: (projectId, topic) => this.eksAnswered(projectId, topic), questions: () => waitingQuestions(d.ctx.projectsDir), gates: () => waitingGates(d.ctx.projectsDir), escalations: () => waitingEscalations(d.ctx.projectsDir), eksStarts: () => waitingEksStarts(d.ctx.projectsDir, (projectId) => eksLastRun(this.threads(projectId).list({ agent: EKS }))), holds: new Holds(join(d.ctx.appDir, "paused.json")), incidents: new IncidentStore(join(d.ctx.appDir, "incidents.json")), departments: () => d.departments?.() ?? DEFAULT_DEPARTMENTS, titleRun: d.titleRun });
 		// the stall watchdog: a run silent for 20 minutes is stopped and listed (core/incidents.ts)
 		this.coordinator.watch();
 	}

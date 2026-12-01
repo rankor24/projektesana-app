@@ -29,7 +29,18 @@ export function isWorkCopy(store: ProjectStore, docPath: string): boolean {
 }
 
 /** The session of a project's Revit work (target.ts): the agent's own choice while it runs, else the one session whose active document is this project's working copy. */
-export const projectSession = (store: ProjectStore, choice: Record<string, unknown> | null = null): SessionPicker => pickSession(() => ({ choice, isWork: (path) => isWorkCopy(store, path) }));
+export const projectSession = (store: ProjectStore, choice: Record<string, unknown> | null = null, onPick?: (pid: number) => void): SessionPicker =>
+	pickSession(() => ({ choice, isWork: (path) => isWorkCopy(store, path) }), onPick);
+
+/** Runs a write of the app's own into the Revit model (INV Area into rooms) only when the session's active document is this project's working copy. The agents'
+ *  batches have the same check in the gate; this one is for calls of the app itself, which Auto mode may approve without the user (app_confirm
+ *  rooms.writeInvArea: the 2026-11-30 re-review found it wrote into whatever model was active, an office one included). */
+export async function onWorkCopy<T>(store: ProjectStore, revit: RevitCaller, fn: (r: RevitCaller) => Promise<T>): Promise<T> {
+	const doc = await revitExport.docInfo(revit);
+	if (!isWorkCopy(store, doc.path))
+		throw new Error(`Revit izmaiņa NAV izpildīta: aktīvais dokuments «${doc.title}» nav šī projekta darba kopija. Lietotne Revit modeli maina tikai darba kopijā (Versijas → Revit → Darba kopija); biroja failā nerakstīs.`);
+	return fn(revit);
+}
 
 /** Saves the open document as the working copy in the data folder (the user's click). The office file stays as it was. */
 export async function makeWorkCopy(store: ProjectStore, revit: RevitCaller): Promise<string> {

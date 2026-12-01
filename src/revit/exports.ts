@@ -22,9 +22,24 @@ export function parseNonced(text: string, nonce: string): unknown {
 	return v.value ?? null;
 }
 
+/** The Revit MCP server's tool for the app's own fixed snippets (since the 2026-11-30 review): send_code_to_revit runs an agent's code in the add-in's
+ *  sandbox (the active document only; no saves, files, processes, reflection), which the app's own snippets go beyond on purpose (save a working copy,
+ *  export, stairs). Agents never get this tool: it has no level in revit-levels.ts, so it is `never` and never offered. */
+export const APP_SNIPPET_TOOL = "run_app_snippet";
+
+/** A server that does not have run_app_snippet yet (an older Revit-MCP-Node install): the MCP SDK's "tool not found" answer. Its add-in has no sandbox either. */
+export const unknownTool = (e: unknown): boolean => /\btool\b[^\n]*\bnot found|unknown tool/i.test(String((e as Error)?.message ?? e));
+
 export async function runSnippet(r: RevitCaller, code: string, parameters: string[] = [], transactionMode: "auto" | "none" = "none"): Promise<unknown> {
 	const nonce = newNonce();
-	const text = await r.call("send_code_to_revit", { code: wrap(code, parameters.length), parameters: [...parameters, nonce], transactionMode });
+	const args = { code: wrap(code, parameters.length), parameters: [...parameters, nonce], transactionMode };
+	let text: string;
+	try {
+		text = await r.call(APP_SNIPPET_TOOL, args);
+	} catch (e) {
+		if (!unknownTool(e)) throw e;
+		text = await r.call("send_code_to_revit", args);
+	}
 	return parseNonced(text, nonce);
 }
 
