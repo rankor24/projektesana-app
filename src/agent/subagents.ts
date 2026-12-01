@@ -24,7 +24,7 @@ import type { Target } from "./failover/plan.js";
 import { WriteLocks, lockKeyOf, type ProjectLocks } from "./locks.js";
 import { PROCESS_TOOLS_OF, PROCESS_OWN_TOOLS } from "../core/process-def.js";
 import { MAIL_TOOL_LEVELS } from "./mail.js";
-import { SELF_TOOL_NAMES } from "./tools/self-tools.js";
+import { ASANA_TOOL_NAMES, SELF_TOOL_NAMES } from "./tools/self-tools.js";
 import { WORK_RULE } from "./work-rule.js";
 import { type McpLaunchSpec, type PiEffort, type PiRunOptions } from "./pi/index.js";
 import { isClaudeSub } from "./claude/provider.js";
@@ -113,7 +113,8 @@ export function specialistTools(listed: readonly string[], levelOf: LevelOf, rev
 export function ownTools(listed: readonly string[], levelOf: LevelOf, revitTools: ReadonlySet<string>, spec: AgentSpec, cap: Level = SPECIALIST_CAP): string[] {
 	const process = (PROCESS_TOOLS_OF[spec.id] ?? []).filter((n) => listed.includes(n) && levelOf(n) !== "never" && LEVEL_RANK[levelOf(n)] <= LEVEL_RANK[cap]);
 	// memory, role, skill-draft and routine tools are every agent's own (tools/self-tools.ts); a lane never gets them, a thread of its own does, at its own level (the gate asks for a confirm one)
-	const self = listed.filter((n) => SELF_TOOL_NAMES.has(n) && levelOf(n) !== "never");
+	// and the Asana tools: a task from Asana can be routed to any agent (main/asana-worker.ts)
+	const self = listed.filter((n) => (SELF_TOOL_NAMES.has(n) || ASANA_TOOL_NAMES.has(n)) && levelOf(n) !== "never");
 	return [...new Set([...specialistTools(listed, levelOf, revitTools, spec, cap), ...self, ...process])];
 }
 

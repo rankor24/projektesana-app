@@ -1,6 +1,7 @@
 // Types shared by main, the tools server, the pi harness and the renderer. No Node or DOM imports here.
 import type { ChatAttachmentRef } from "./api.js";
 import { DEFAULT_LIMITS, type Limits } from "./thread-types.js";
+import type { AsanaSettings } from "./asana-types.js";
 
 export type RunEvent =
 	| { type: "text"; text: string }
@@ -98,6 +99,8 @@ export interface Settings {
 	appIssuesFolder?: string | null;
 	/** This PC is the app author's: Atmiņa shows every PC's problem reports with Apstiprināt / Noraidīt. Set by hand in settings.json; settings.set never writes it. */
 	appAuthor?: boolean;
+	/** The Asana worker of this PC (shared/asana-types.ts). Written only through AppSettings.setAsana (the Asana page's calls run the identity check); settings.set never takes it. */
+	asana?: AsanaSettings;
 }
 
 /** Run length limits (model responses per run): effectively unlimited, like Claude Code, so an agent works until its task is done. The settings keep them inside 1 – MAX_TURNS_LIMIT. */

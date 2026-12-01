@@ -378,7 +378,8 @@ export class ThreadRunner {
 			try {
 				const s = this.d.settings();
 				// Auto mode = full power (agent/auto-full.ts): every agent is offered every tool, lanes too, with no level ceiling; read at the run's start (a switch counts from the next message)
-				const full = s.autoApprove === true;
+				// an Asana run carries its own Auto setting (SessionDeps.autoFor); every other thread follows the button
+				const full = this.d.autoFor?.(thread.id) ?? s.autoApprove === true;
 				const runDir = join(this.d.runsDir, runId);
 				mkdirSync(runDir, { recursive: true });
 				writeFileSync(join(runDir, "focus.json"), JSON.stringify(focus), "utf8");
@@ -483,7 +484,7 @@ export class ThreadRunner {
 						if (hasRevit && !onlyOpens) confirmedBatches++;
 					}
 					return ok;
-				}, (tool, args) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args), (tool, args) => officeBlock({ ...this.d.ctx, projectId }, tool, args));
+				}, (tool, args) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true, (tool, args) => officeBlock({ ...this.d.ctx, projectId }, tool, args));
 				// the lead's own writes take their lock after the gate has let them through, and free it when the call is done
 				const locks = this.d.locks;
 				const agentId = spec ? spec.id : LEAD_ID;
@@ -764,7 +765,7 @@ ${autoFullText(claudeEngine)}` : "");
 						// a paused specialist is not handed work (holds.ts): the lead is told not to route around the pause
 						held: (agentId) => this.d.held?.(agentId) ?? null,
 						// Auto mode: lanes get every tool; their cards go where this run's go (the coordinator answers yes, except what stays with the user), after the same hard refusals
-						...(full ? { full: true, ask: i.ask, deny: (tool: string, args: unknown) => officeBlock({ ...this.d.ctx, projectId }, tool, args), free: (tool: string, args: unknown) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) } : {}),
+						...(full ? { full: true, ask: i.ask, deny: (tool: string, args: unknown) => officeBlock({ ...this.d.ctx, projectId }, tool, args), free: (tool: string, args: unknown) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true } : {}),
 						// and a lane's Revit change is held to the working copy by the same check as this run's own (without the check a lane's Revit change is refused)
 						...(this.d.revitWork ? { revitWork: revitWorkRefusal } : {}),
 					};

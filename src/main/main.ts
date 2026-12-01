@@ -48,6 +48,7 @@ import { sendIssues } from "./handlers/routines.js";
 import { officeFolder } from "../agent/app-issues-office.js";
 import { PageRenderer } from "./offscreen.js";
 import { RoutineService } from "./routines-scheduler.js";
+import { AsanaWorkerService } from "./asana-worker.js";
 import { SearchIndexer } from "../search/manager.js";
 
 const here = import.meta.dirname; // dist/main
@@ -242,7 +243,11 @@ try {
 } catch (e) {
 	log(`fleet setup failed: ${e instanceof Error ? e.message : e}`);
 }
+// the Asana worker (made below, once the session exists): an Asana run's own Auto setting and its "no click on the own task" are asked of it
+let asanaWorker: AsanaWorkerService | null = null;
 const session = new AgentSession({
+	autoFor: (threadId) => asanaWorker?.autoFor(threadId),
+	freeCall: (threadId, tool, args) => asanaWorker?.freeCall(threadId, tool, args) ?? false,
 	runtime: pi,
 	claudeRun,
 	antigravityRun,
@@ -386,6 +391,21 @@ const routines = new RoutineService({
 	changed: (projectId, what) => emit("data.changed", { projectId, what }),
 	log,
 });
+// Asana (Iestatījumi → Lietotne → Asana, Grafiks → Asana): the bot's tasks of this PC, an hourly look, the windows, the start-up look; the same service answers the pages
+asanaWorker = new AsanaWorkerService({
+	appDir,
+	settings: () => settings.asana(),
+	saveSettings: (a) => void settings.setAsana(a),
+	secret: (name) => settings.apiKey(name),
+	setSecret: (name, value) => (value ? settings.setApiKey(name, value) : settings.clearApiKey(name)),
+	projectIds: () => registry.list().map((p) => p.id),
+	agentIds: () => settings.agentSpecs().specs.map((s) => s.id),
+	session,
+	changed: () => emit("data.changed", { projectId: null, what: ["asana"] }),
+	log,
+	openUrl,
+});
+const asana = asanaWorker;
 // the agent's settings tool (app_settings, main/app-settings): the Settings window's Undo and the agent bridge use this one host, so its write budget,
 // its list of changes and its Undo are the same everywhere; the providers come from the handlers made just below
 const appSettingsHost = createAppSettingsHost({
@@ -397,6 +417,7 @@ const appSettingsHost = createAppSettingsHost({
 });
 const handlers = createHandlers({
 	routines,
+	asana,
 	appSettings: appSettingsHost,
 	search: searchIndex,
 	onScanned: (projectId) => searchIndex.request(projectId, "update"),
@@ -439,6 +460,12 @@ const handlers = createHandlers({
 registerIpc(handlers, log);
 routines.start();
 app.on("will-quit", () => routines.stop());
+asana.start();
+app.on("will-quit", () => asana.stop());
+// projektesana://asana/check: a link (an Asana rule's message, a desktop shortcut) asks for a look now. Registered only for the installed app.
+const ASANA_LINK = /^projektesana:\/\/asana\/check/i;
+if (app.isPackaged) app.setAsDefaultProtocolClient("projektesana");
+if (process.argv.some((a) => ASANA_LINK.test(a))) setTimeout(() => void asana.checkNow("protocol"), 5000);
 // the app problem reports go to the office folder on the file server (agent/app-issues-office.ts): a minute after start, then every 15 minutes,
 // so a laptop that was away sends when it is back; nothing waits for it and a server that does not answer is only a line in the log
 const issueDeps = { settings, version: app.getVersion(), issuesFolder: () => officeFolder(settings.get().appIssuesFolder) };
@@ -451,7 +478,7 @@ const issueTimer = setInterval(sendIssuesNow, 15 * 60_000);
 app.on("will-quit", () => (clearTimeout(issueStart), clearInterval(issueTimer)));
 // the agent's way into every call of the app and to page images (main/agent-bridge.ts); each agent run's tools server gets its
 // address and token (agent/tools/context.ts ctxEnv)
-void startAgentBridge({ handlers, registry, renderer: pageRenderer, appSettings: appSettingsHost, native: nativeImage })
+void startAgentBridge({ handlers, registry, renderer: pageRenderer, appSettings: appSettingsHost, native: nativeImage, asana })
 	.then((b) => {
 		process.env.PROJEKTESANA_BRIDGE = b.url;
 		process.env.PROJEKTESANA_BRIDGE_TOKEN = b.token;
@@ -555,7 +582,8 @@ app.on("before-quit", (e) => {
 		.finally(() => app.exit(0));
 });
 app.on("window-all-closed", () => app.quit());
-app.on("second-instance", () => {
+app.on("second-instance", (_e, argv) => {
+	if (argv.some((a) => ASANA_LINK.test(a))) void asana.checkNow("protocol");
 	if (!app.isReady()) return;
 	if (!win || win.isDestroyed()) return createWindow();
 	if (win.isMinimized()) win.restore();

@@ -66,6 +66,8 @@ export interface CoordinatorDeps {
 	titleRun?: (projectId: string | null, text: string, runId: string) => () => void;
 	/** a run left `live` (finished or forced out after STOP_GRACE_MS): free its locks/batches before the next run starts */
 	onRunEnded?: (runId: string, threadId: string) => void;
+	/** a thread's own Auto setting (SessionDeps.autoFor): wins over Settings.autoApprove for that thread */
+	autoFor?: (threadId: string) => boolean | undefined;
 	now?: () => string;
 }
 
@@ -514,7 +516,8 @@ export class Coordinator {
 			new Promise<boolean>((resolve) => {
 				// Auto mode (Settings.autoApprove, the button in the chat): the card is not shown. This is asked only after every refusal that no click lifts has been made
 				// (the gate's `never` and office-folder `deny`, the working-copy check), and the batch the user keeps (tools/levels.ts autoMayApprove) still asks.
-				if (this.d.settings().autoApprove === true && autoMayApprove(req.batch)) return resolve(true);
+				// an Asana run carries its own Auto setting (main/asana-worker.ts): it wins over the button for this thread, both ways
+				if ((this.d.autoFor?.(thread.id) ?? this.d.settings().autoApprove === true) && autoMayApprove(req.batch)) return resolve(true);
 				// the gate numbers its confirmations per run (c1, c2…), so two runs both ask "c1": the id the window sees names the run too
 				const id = `${runId}:${req.id}`;
 				// the list shows the same text the `confirm` event carries
@@ -1326,6 +1329,8 @@ export class Coordinator {
 			} catch {
 				continue; // a batch cut for display (4000 characters) cannot be judged: it stays with the user
 			}
+			// a thread with its own Auto setting switched off (an Asana run in confirm mode) keeps its cards
+			if (this.d.autoFor?.(c.live.thread.id) === false) continue;
 			if (Array.isArray(batch) && batch.length > 0 && autoMayApprove(batch)) this.confirm(id, true);
 		}
 	}

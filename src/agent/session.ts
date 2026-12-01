@@ -99,6 +99,10 @@ export interface SessionDeps {
 	onHolds?: () => void;
 	/** a run starts for a message the user wrote while the chat's agent was answering: the activity log titles it with the text; the returned function takes the title back when the start fails */
 	titleRun?: (projectId: string | null, text: string, runId: string) => () => void;
+	/** A thread's own Auto setting (the Asana worker's runs, main/asana-worker.ts): true / false wins over Settings.autoApprove for that thread's runs; undefined = the app's. */
+	autoFor?: (threadId: string) => boolean | undefined;
+	/** A confirm call that needs no click in this thread (the Asana worker: a comment or a file to the thread's own task). The hard refusals come first. */
+	freeCall?: (threadId: string, tool: string, args: unknown) => boolean;
 }
 
 const BUSY = "Aģents jau strādā. Aptur vai pagaidi.";
@@ -124,7 +128,7 @@ export class AgentSession {
 		});
 		const locks = new LockRegistry();
 		this.runner = new ThreadRunner({ ...d, threads: (projectId) => this.threads(projectId), locks, mail: (projectId) => this.mailbox(projectId), failover: this.failover, held: (agent) => this.coordinator.handoffRefusal(agent), incidents: (projectId) => this.coordinator.listIncidents(projectId), retryIncident: (id, by) => this.coordinator.retryIncident(id, by) });
-		this.coordinator = new Coordinator({ runner: this.runner, threads: (projectId) => this.threads(projectId), settings: d.settings, emit: (runId, e, meta) => d.emit(runId, e, meta), onThread: d.onThread, onQueue: d.onQueue, onWaiting: d.onWaiting, onData: d.onData, onRunEnded: (runId) => locks.releaseOwner(`run:${runId}`), queueFile: join(d.ctx.appDir, "queue.json"), specs: () => this.specs(), projects: () => knownProjects(d.ctx.appDir, d.ctx.projectsDir), mail: (projectId) => this.mailbox(projectId), eksAnswered: (projectId, topic) => this.eksAnswered(projectId, topic), questions: () => waitingQuestions(d.ctx.projectsDir), gates: () => waitingGates(d.ctx.projectsDir), escalations: () => waitingEscalations(d.ctx.projectsDir), eksStarts: () => waitingEksStarts(d.ctx.projectsDir, (projectId) => eksLastRun(this.threads(projectId).list({ agent: EKS }))), holds: new Holds(join(d.ctx.appDir, "paused.json")), incidents: new IncidentStore(join(d.ctx.appDir, "incidents.json")), departments: () => d.departments?.() ?? DEFAULT_DEPARTMENTS, titleRun: d.titleRun });
+		this.coordinator = new Coordinator({ runner: this.runner, threads: (projectId) => this.threads(projectId), settings: d.settings, emit: (runId, e, meta) => d.emit(runId, e, meta), onThread: d.onThread, onQueue: d.onQueue, onWaiting: d.onWaiting, onData: d.onData, onRunEnded: (runId) => locks.releaseOwner(`run:${runId}`), queueFile: join(d.ctx.appDir, "queue.json"), specs: () => this.specs(), projects: () => knownProjects(d.ctx.appDir, d.ctx.projectsDir), mail: (projectId) => this.mailbox(projectId), eksAnswered: (projectId, topic) => this.eksAnswered(projectId, topic), questions: () => waitingQuestions(d.ctx.projectsDir), gates: () => waitingGates(d.ctx.projectsDir), escalations: () => waitingEscalations(d.ctx.projectsDir), eksStarts: () => waitingEksStarts(d.ctx.projectsDir, (projectId) => eksLastRun(this.threads(projectId).list({ agent: EKS }))), holds: new Holds(join(d.ctx.appDir, "paused.json")), incidents: new IncidentStore(join(d.ctx.appDir, "incidents.json")), departments: () => d.departments?.() ?? DEFAULT_DEPARTMENTS, titleRun: d.titleRun, autoFor: d.autoFor });
 		// the stall watchdog: a run silent for 20 minutes is stopped and listed (core/incidents.ts)
 		this.coordinator.watch();
 	}

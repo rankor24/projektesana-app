@@ -56,6 +56,7 @@ export function CommandPalette() {
 				if (s) list.push({ id: `recent:${s.id}`, group: "recent", label: s.title, hint: s.role, run: () => (ui.show({ kind: "source", sourceId: s.id }), close()) });
 			} else list.push({ id: `recent:${t.path}`, group: "recent", label: t.label, hint: "modelis", run: () => (ui.show({ kind: "ifc", path: t.path, label: t.label }), close()) });
 		}
+		list.push({ id: "action:asana-check", group: "panel", label: tr("Pārbaudīt Asana tagad"), hint: tr("botam uzdotie uzdevumi"), keywords: "asana check tagad bots uzdevumi tasks worker", run: () => (void call("asana.checkNow").catch(() => undefined), close()) });
 		list.push({ id: "action:compare", group: "panel", label: tr("Salīdzināt divus failus…"), hint: tr("PDF, DWG, IFC, DOCX, XLSX: A | B"), keywords: "compare diff salīdzināt versijas dwg pdf", run: () => (comparePicker.open(), close()) });
 		for (const p of pageItems()) list.push({ id: `panel:${p.id}`, group: "panel", label: tr(p.label), hint: p.hint ? tr(p.hint) : p.hint, keywords: p.keywords, run: () => (windows.go(p.id), close()) });
 		for (const p of data.projects) list.push({ id: `project:${p.id}`, group: "project", label: `${p.id} ${p.name}`, hint: tr("atvērt projektu"), run: () => (ui.setProject(p.id), close()) });

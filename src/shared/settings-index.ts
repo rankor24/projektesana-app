@@ -8,7 +8,7 @@
 // Labels are Latvian source text: the window shows them through trDyn() (English entries in renderer/i18n/en/settings.ts).
 
 export type SettingsGroupId = "projekts" | "ai" | "agenti" | "lietotne";
-export type SettingsPageId = "paths" | "providers" | "backup" | "usage" | "team" | "limits" | "general" | "components";
+export type SettingsPageId = "paths" | "providers" | "backup" | "usage" | "team" | "limits" | "general" | "components" | "asana";
 
 export const SETTINGS_GROUPS: { id: SettingsGroupId; label: string }[] = [
 	{ id: "projekts", label: "Projekts" },
@@ -34,6 +34,7 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
 	{ id: "team", group: "agenti", label: "Komanda un prasmes", intro: "Aģentu nodaļas un paši aģenti (pievienot, pārdēvēt, pārkārtot, pārvilkt, iestatīt) un prasmju bibliotēka.", synonyms: ["team", "agents", "departments", "skills", "komanda", "nodaļas", "prasmes"] },
 	{ id: "limits", group: "agenti", label: "Aģentu ierobežojumi", intro: "Cik aģenti drīkst strādāt reizē un cik tālu drīkst sarunāties savā starpā.", synonyms: ["limits", "limit", "parallel", "wave", "ierobežojumi", "robežas"] },
 	{ id: "general", group: "lietotne", label: "Vispārīgi", intro: "Tavs vārds, saskarnes valoda un izskats.", synonyms: ["general", "user", "language", "theme", "look", "appearance", "izskats", "valoda"] },
+	{ id: "asana", group: "lietotne", label: "Asana integrācija", intro: "Aģenta bots Asana: kolēģi uzdod uzdevumus botam «AI · Vārds», un šis dators tos izpilda. Tavi paša Asana uzdevumi paliek atsevišķi un nekad netiek palaisti paši.", synonyms: ["asana", "tasks", "uzdevumi", "bots", "bot", "worker", "darbinieks", "guest", "viesis", "integrations", "integrācijas"] },
 	{ id: "components", group: "lietotne", label: "Komponentes", intro: "Revit MCP, BimCraft un CadCraft: vai tie ir gatavi, un Revit spraudņa ielikšana.", synonyms: ["components", "revit", "bimcraft", "cadcraft", "add-in", "integrations", "integrācijas"] },
 ];
 
@@ -95,6 +96,12 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
 	{ id: "components.revit", page: "components", anchor: "revit", label: "Revit MCP", synonyms: ["revit", "mcp", "savienojums", "connection", "modelis", "model"] },
 	{ id: "components.addins", page: "components", anchor: "addins", label: "Revit spraudnis", synonyms: ["add-in", "addin", "plugin", "spraudnis", "ielikt", "install", "revit 2026", "revit 2025"] },
 	{ id: "components.bimcraft", page: "components", anchor: "bimcraft", label: "BimCraft", synonyms: ["3d", "ifc", "viewer", "skats", "bridge", "tilts"] },
+	// Lietotne · Asana
+	{ id: "asana.bot", page: "asana", anchor: "asana-bot", label: "Aģenta bota konts (Asana)", topFor: ["asana", "asana bot"], synonyms: ["asana", "bot", "bots", "pat", "personal access token", "token", "atslēga", "guest", "viesis", "AI · ", "worker"] },
+	{ id: "asana.schedule", page: "asana", anchor: "asana-schedule", label: "Asana pārbaudes grafiks", synonyms: ["asana", "poll", "hourly", "katru stundu", "grafiks", "schedule", "timer", "taimeris", "daily", "katru dienu", "check now", "pārbaudīt tagad"] },
+	{ id: "asana.autonomy", page: "asana", anchor: "asana-safety", label: "Asana darbu patstāvība un uzdevēji", synonyms: ["asana", "auto", "autonomy", "patstāvība", "allowlist", "requesters", "uzdevēji", "drošība", "security", "daily cap", "limits"] },
+	{ id: "asana.personal", page: "asana", anchor: "asana-personal", label: "Mana Asana (personīgie uzdevumi)", synonyms: ["asana", "my tasks", "mani uzdevumi", "oauth", "pat", "personal", "personīgais", "sign in", "pieslēgties"] },
+	{ id: "asana.projectMap", page: "asana", anchor: "asana-projects", label: "Asana projektu sasaiste", synonyms: ["asana", "projects", "projekti", "mapping", "sasaiste", "bd kods", "bd code", "match"] },
 	{ id: "components.cadcraft", page: "components", anchor: "cadcraft", label: "CadCraft", synonyms: ["dwg", "cad", "compare", "salīdzināšana", "autocad"] },
 ];
 

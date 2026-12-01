@@ -31,6 +31,15 @@ import type { ProcessState } from "../core/process.js";
 import type { Depth, DocType, Stage } from "../core/process-def.js";
 import type { AppIssue, AppIssueStatus, AppIssuesOffice, MemoryFileInfo, OfficeDecision, MemoryFileText, MemoryKind, SelfChange } from "./memory-types.js";
 import type { RoutineInput, RoutineOccurrence, RoutinePreview, RoutineRow } from "./routine-types.js";
+import type { AsanaBotTest, AsanaPersonalTask, AsanaQueueRow, AsanaSettingsPatch, AsanaStatus } from "./asana-types.js";
+
+/** An Asana project the bot sees, and the BD project it is matched to (a mapping by hand, else the BD code in its name; null = none). */
+export interface AsanaProjectRow {
+	gid: string;
+	name: string;
+	projectId: string | null;
+	mapped: boolean;
+}
 
 
 export interface AppInfo {
@@ -769,6 +778,40 @@ export interface ApiSpec {
 	"routines.runNow": (projectId: string | null, routineId: string) => { thread: string };
 	/** the days a project's routines (and the whole app's) run, from "from" to "to", for the calendar */
 	"routines.occurrences": (projectId: string | null, from: string, to: string) => RoutineOccurrence[];
+	/** the Asana worker: keys present (never their values), the identity, the last and next look, the counts */
+	"asana.status": () => AsanaStatus;
+	/** Pārbaudīt: a pasted bot key (saved only when it passes) or the saved one; who it is, its workspaces, how many projects it sees */
+	"asana.testBot": (token?: string) => AsanaBotTest;
+	/** the Asana page's settings; refused when the bot would be the person (identity check) */
+	"asana.saveConfig": (patch: AsanaSettingsPatch) => AsanaStatus;
+	/** Lane 1 (Mani uzdevumi) with the person's own personal access token */
+	"asana.setHumanToken": (token: string) => AsanaStatus;
+	/** the person by Asana e-mail or id, looked up with the bot key (for the requester rule) */
+	"asana.setHuman": (idOrEmail: string) => AsanaStatus;
+	/** the office Asana app's client secret for OAuth (kept encrypted); empty clears it */
+	"asana.setOauthSecret": (secret: string) => AsanaStatus;
+	/** Lane 1 sign-in with OAuth + PKCE in the browser */
+	"asana.oauthStart": () => AsanaStatus;
+	/** forgets the bot key (the worker stops) or the person's own */
+	"asana.disconnect": (which: "bot" | "human") => AsanaStatus;
+	/** one look at Asana now (the button, Ctrl+K) */
+	"asana.checkNow": () => AsanaStatus;
+	/** Pauzēt / Turpināt: nothing new is fetched or started while paused */
+	"asana.setPaused": (paused: boolean) => AsanaStatus;
+	/** Aģenta rinda: the bot's tasks on this PC and their state */
+	"asana.queue": () => AsanaQueueRow[];
+	/** Mani uzdevumi: the person's own open Asana tasks (shown only, never run) */
+	"asana.personalTasks": () => AsanaPersonalTask[];
+	/** Uzdot aģentam: a task of Lane 1 is assigned to the bot in Asana and taken without the requester check */
+	"asana.assignToAgent": (taskGid: string) => AsanaQueueRow[];
+	/** Atļaut: a task from a requester the rule does not take may run */
+	"asana.approve": (taskGid: string) => AsanaQueueRow[];
+	/** Ignorēt: the task is left alone on this PC */
+	"asana.ignore": (taskGid: string) => AsanaQueueRow[];
+	/** Sākt no jauna: a failed, ignored or newly matched task is queued again */
+	"asana.retry": (taskGid: string) => AsanaQueueRow[];
+	/** the Asana projects the bot sees, with the BD project each is matched to (Projektu sasaiste) */
+	"asana.projects": () => AsanaProjectRow[];
 	/** the agents' Markdown memory (Atmiņa → Aģentu atmiņa): every file with who keeps it and how much of it a run starts with */
 	"memoryMd.list": () => MemoryFileInfo[];
 	"memoryMd.read": (kind: MemoryKind, id: string) => MemoryFileText;
@@ -1029,6 +1072,23 @@ export const API_NAMES = [
 	"routines.remove",
 	"routines.runNow",
 	"routines.occurrences",
+	"asana.status",
+	"asana.testBot",
+	"asana.saveConfig",
+	"asana.setHumanToken",
+	"asana.setHuman",
+	"asana.setOauthSecret",
+	"asana.oauthStart",
+	"asana.disconnect",
+	"asana.checkNow",
+	"asana.setPaused",
+	"asana.queue",
+	"asana.personalTasks",
+	"asana.assignToAgent",
+	"asana.approve",
+	"asana.ignore",
+	"asana.retry",
+	"asana.projects",
 	"memoryMd.list",
 	"memoryMd.read",
 	"memoryMd.write",

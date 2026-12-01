@@ -33,6 +33,7 @@ import { routineTools } from "./routines.js";
 import { searchTools } from "./search.js";
 import { fleetTools } from "./fleet.js";
 import { mediaTools } from "./media.js";
+import { asanaTools } from "./asana.js";
 
 
 export const focusTools: ToolDef[] = [
@@ -46,7 +47,7 @@ export const focusTools: ToolDef[] = [
 ];
 
 export function allTools(): ToolDef[] {
-	return [...focusTools, ...sourceTools, ...projectTools, ...requirementTools, ...checkTools, ...deliveryTools, ...documentTools, ...expertTools, ...processTools, ...viewerTools, ...pinTools, ...todoTools, ...planningTools, ...appTools, ...appSettingsTools, ...generalTools, ...planTools, ...coordinationTools, ...skillTools, ...revitCommandTools, ...revitModelTools, ...revitEditTools, ...revitFamilyTools, ...conversationTools, ...memoryTools, ...selfTools, ...routineTools, ...searchTools, ...fleetTools, ...mediaTools];
+	return [...focusTools, ...sourceTools, ...projectTools, ...requirementTools, ...checkTools, ...deliveryTools, ...documentTools, ...expertTools, ...processTools, ...viewerTools, ...pinTools, ...todoTools, ...planningTools, ...appTools, ...appSettingsTools, ...generalTools, ...planTools, ...coordinationTools, ...skillTools, ...revitCommandTools, ...revitModelTools, ...revitEditTools, ...revitFamilyTools, ...conversationTools, ...memoryTools, ...selfTools, ...routineTools, ...searchTools, ...fleetTools, ...mediaTools, ...asanaTools];
 }
 
 /** Level table of the app's own tools, for the gate. */

@@ -15,6 +15,7 @@ import { getLang, LANGS, locale, setLang, tr, trDyn } from "../../i18n";
 import { windows } from "../../windows";
 import { ClaudeSignIn } from "../ClaudeSignIn";
 import { TeamEditor } from "../Agenti";
+import { AsanaPage } from "./AsanaSettings";
 import type { SettingsCtx } from "./data";
 
 /** One anchored block of a page. */
@@ -60,6 +61,8 @@ export function SettingsPageBody({ page, x }: { page: SettingsPageId; x: Setting
 			return <GeneralPage x={x} />;
 		case "components":
 			return <ComponentsPage x={x} />;
+		case "asana":
+			return <AsanaPage />;
 	}
 }
 

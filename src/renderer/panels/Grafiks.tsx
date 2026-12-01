@@ -10,6 +10,7 @@ import { ui, useUi } from "../state";
 import { Badge, Empty, Err, useLoad } from "../ui";
 import { Gantt } from "./Gantt";
 import { Routines } from "./Rutinas";
+import { AsanaQueue } from "./AsanaQueue";
 import { TaskPopup, type PopupTarget } from "./TaskPopup";
 import { windows } from "../windows";
 import { tr } from "../i18n";
@@ -21,10 +22,10 @@ const DAYNAME = [tr("pirmdiena"), tr("otrdiena"), tr("trešdiena"), tr("ceturtdi
 
 export function Grafiks() {
 	const { projectId } = useUi();
-	const [tab, setTab] = useState<"gantt" | "month" | "week" | "tasks" | "routines">(projectId ? "gantt" : "month");
+	const [tab, setTab] = useState<"gantt" | "month" | "week" | "tasks" | "routines" | "asana">(projectId ? "gantt" : "month");
 	const [scope, setScope] = useState<"project" | "all">("project");
 	const [cursor, setCursor] = useState(todayLocal());
-	if (!projectId && scope === "project") return <Empty title={tr("nav projekta")}>{tr("Atver projektu panelī Projekts vai skaties visus projektus.")}<div className="row"><button onClick={() => setScope("all")}>{tr("Visi projekti")}</button><button onClick={() => (setScope("all"), setTab("routines"))} title={tr("Rutīnas, kas nepieder projektam")}>{tr("Rutīnas")}</button></div></Empty>;
+	if (!projectId && scope === "project") return <Empty title={tr("nav projekta")}>{tr("Atver projektu panelī Projekts vai skaties visus projektus.")}<div className="row"><button onClick={() => setScope("all")}>{tr("Visi projekti")}</button><button onClick={() => (setScope("all"), setTab("routines"))} title={tr("Rutīnas, kas nepieder projektam")}>{tr("Rutīnas")}</button><button onClick={() => (setScope("all"), setTab("asana"))} title={tr("Asana: botam uzdotie un tavi uzdevumi")}>Asana</button></div></Empty>;
 	return (
 		<div className="fill-col">
 			<div className="tabs">
@@ -33,11 +34,12 @@ export function Grafiks() {
 				<button className={tab === "week" ? "on" : ""} onClick={() => setTab("week")}>{tr("Nedēļa")}</button>
 				<button className={tab === "tasks" ? "on" : ""} disabled={!projectId} onClick={() => setTab("tasks")}>{tr("Uzdevumi")}</button>
 				<button className={tab === "routines" ? "on" : ""} onClick={() => setTab("routines")} title={tr("Aģenta darbi pēc grafika: katru pirmdienu, katra mēneša 1. datumā…")}>{tr("Rutīnas")}</button>
+				<button className={tab === "asana" ? "on" : ""} onClick={() => setTab("asana")} title={tr("Asana: botam uzdotie un tavi uzdevumi")}>Asana</button>
 				<span className="grow" />
 				<button className={scope === "project" ? "on" : ""} disabled={!projectId} onClick={() => setScope("project")}>{projectId ?? tr("projekts")}</button>
 				<button className={scope === "all" ? "on" : ""} onClick={() => setScope("all")}>{tr("Visi projekti")}</button>
 			</div>
-			{tab === "routines" ? <Routines projectId={projectId} /> : tab === "gantt" ? projectId ? <Gantt projectId={projectId} /> : <Empty title={tr("nav projekta")}>{tr("Grafiks pieder projektam: atver projektu.")}</Empty> : tab === "tasks" ? projectId ? <Tasks projectId={projectId} /> : <Empty title={tr("nav projekta")}>{tr("Uzdevumi pieder projektam: atver projektu.")}</Empty> : <Days projectId={projectId} scope={scope} tab={tab as "month" | "week"} cursor={cursor} setCursor={setCursor} onRoutine={() => setTab("routines")} />}
+			{tab === "asana" ? <AsanaQueue /> : tab === "routines" ? <Routines projectId={projectId} /> : tab === "gantt" ? projectId ? <Gantt projectId={projectId} /> : <Empty title={tr("nav projekta")}>{tr("Grafiks pieder projektam: atver projektu.")}</Empty> : tab === "tasks" ? projectId ? <Tasks projectId={projectId} /> : <Empty title={tr("nav projekta")}>{tr("Uzdevumi pieder projektam: atver projektu.")}</Empty> : <Days projectId={projectId} scope={scope} tab={tab as "month" | "week"} cursor={cursor} setCursor={setCursor} onRoutine={() => setTab("routines")} />}
 		</div>
 	);
 }

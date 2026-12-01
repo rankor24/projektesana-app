@@ -16,6 +16,9 @@ import { entryById, settingWhere } from "../../shared/settings-index.js";
 import type { SettingTier } from "../../shared/app-settings.js";
 import { DEFAULT_MAX_TURNS, DEFAULT_MAX_TURNS_SUB, MAX_TURNS_LIMIT, type Effort, type Settings } from "../../shared/types.js";
 import type { Limits } from "../../shared/thread-types.js";
+import { DEFAULT_ASANA } from "../../shared/asana-types.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 export interface RegistryDeps {
 	settings: { get(): Settings; set(patch: Partial<Settings>): Settings; dir: string };
@@ -309,6 +312,39 @@ export async function buildRegistry(deps: RegistryDeps): Promise<SettingEntry[]>
 		tier: "owner-only",
 		help: "node.exe, ar ko darbojas Revit MCP serveris. Tā ir programma, tāpēc ceļu maina tikai lietotājs.",
 		read: () => shown(s().revitNode, "lietotnes node"),
+	});
+	// ---- Asana (main/asana-worker.ts): the keys are secret; who may start an unattended run, how often and how freely is the user's alone
+	const asana = () => ({ ...DEFAULT_ASANA, ...(s().asana ?? {}) });
+	const hasKey = (name: string) => existsSync(join(deps.settings.dir, "keys", `${name}.key`));
+	entries.push({
+		...meta("asana.bot"),
+		tier: "secret",
+		help: "Bota konta (piemēram, «AI · Vārds», bezmaksas viesis ar citu e-pastu) Personal Access Token. Glabājas šifrēts; to ievada un pārbauda tikai lietotājs.",
+		read: () => (hasKey("asana-bot") ? `atslēga ir ievadīta${asana().botName ? ` (bots: ${asana().botName})` : ""}${asana().enabled ? ", darbs ieslēgts" : ", darbs izslēgts"}` : "nav iestatīts"),
+	});
+	entries.push({
+		...meta("asana.personal"),
+		tier: "secret",
+		help: "Lietotāja paša Asana (Mani uzdevumi): tikai rāda viņa uzdevumus, nekad tos nepalaiž. Pieslēdz tikai lietotājs.",
+		read: () => (hasKey("asana-human") ? `pieslēgts${asana().humanName ? ` (${asana().humanName})` : ""}` : asana().humanUserGid ? `nav pieslēgts; lietotāja ID zināms (${asana().humanName || asana().humanUserGid})` : "nav pieslēgts"),
+	});
+	entries.push({
+		...meta("asana.schedule"),
+		tier: "owner-only",
+		help: "Cik bieži lietotne skatās Asana (katru stundu pēc noklusējuma) un fiksēti laiki. Bez cilvēka palaists darbs maksā lietotāja naudu, tāpēc to maina tikai lietotājs.",
+		read: () => `${asana().pollMinutes ? `ik ${asana().pollMinutes} min` : "tikai grafikā un ar pogu"}${asana().windows ? `; laiki: ${asana().windows}` : ""}${asana().paused ? "; apturēts" : ""}`,
+	});
+	entries.push({
+		...meta("asana.autonomy"),
+		tier: "owner-only",
+		help: "Vai Asana darbi apstiprina paši (Auto) vai gaida klikšķi, kuru uzdevumi tiek pieņemti bez klikšķa (tikai paša, saraksts, biroja domēns) un cik darbu dienā. Aizsardzība pret svešiem norādījumiem: aģents to nekad nemaina.",
+		read: () => `${asana().autonomy === "auto" ? "Auto" : "ar apstiprināšanu"}; uzdevēji: ${asana().requesters}; līdz ${asana().dailyCap} darbiem dienā`,
+	});
+	entries.push({
+		...meta("asana.projectMap"),
+		tier: "owner-only",
+		help: "Kurš Asana projekts ir kurš BD projekts (ja nosaukumā nav BD koda). Nepiesaistītu projektu uzdevumus lietotne nesāk.",
+		read: () => `${Object.keys(asana().projectMap).length} piesaistes ar roku; pārējie pēc BD koda nosaukumā`,
 	});
 	entries.push({
 		...meta("paths.dataFolder"),

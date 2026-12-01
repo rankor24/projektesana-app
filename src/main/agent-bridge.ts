@@ -44,7 +44,7 @@ const body = (req: IncomingMessage): Promise<unknown> =>
 
 const isBytes = (v: unknown): boolean => v instanceof Uint8Array || (v !== null && typeof v === "object" && Object.values(v as object).some((x) => x instanceof Uint8Array));
 
-export function startAgentBridge(d: { handlers: Handlers; registry: Registry; renderer: PageRenderer; /** the app_settings tool's host (main/app-settings); absent in tests that do not use it */ appSettings?: AppSettingsHost; /** Electron's nativeImage, for view_image (crop, resize); absent in tests */ native?: NativeLike }): Promise<Bridge> {
+export function startAgentBridge(d: { handlers: Handlers; registry: Registry; renderer: PageRenderer; /** the app_settings tool's host (main/app-settings); absent in tests that do not use it */ appSettings?: AppSettingsHost; /** Electron's nativeImage, for view_image (crop, resize); absent in tests */ native?: NativeLike; /** the Asana worker's tool host (agent/tools/asana.ts); absent in tests that do not use it */ asana?: { tool(threadId: string | null, action: string, args: Record<string, unknown>): Promise<unknown> } }): Promise<Bridge> {
 	const token = randomBytes(24).toString("hex");
 	const server = createServer(async (req, res) => {
 		const send = (status: number, v: unknown) => {
@@ -73,6 +73,14 @@ export function startAgentBridge(d: { handlers: Handlers; registry: Registry; re
 				if (!["find", "get", "set", "undo"].includes(action)) return send(400, { error: "action: find, get, set vai undo." });
 				const r = await d.appSettings.handle({ action: action as "find", query: typeof b.query === "string" ? b.query : undefined, id: typeof b.id === "string" ? b.id : undefined, value: b.value, run: typeof b.run === "string" ? b.run : null, agent: typeof b.agent === "string" ? b.agent : null });
 				return r.ok ? send(200, { text: r.text }) : send(400, { error: r.text });
+			}
+			// the asana_* tools (agent/tools/asana.ts): the thread is the calling run's own (its tools server's environment), so a model cannot name another
+			if (req.url === "/asana") {
+				if (!d.asana) return send(404, { error: "Asana šeit nav pieejama." });
+				const action = String(b.action ?? "");
+				if (!["list", "get", "comment", "attach", "ask"].includes(action)) return send(400, { error: "action: list, get, comment, attach vai ask." });
+				const args = b.args && typeof b.args === "object" && !Array.isArray(b.args) ? (b.args as Record<string, unknown>) : {};
+				return send(200, { result: await d.asana.tool(typeof b.thread === "string" && b.thread ? b.thread : null, action, args) });
 			}
 			if (req.url === "/page") {
 				const store = d.registry.store(String(b.projectId ?? ""));

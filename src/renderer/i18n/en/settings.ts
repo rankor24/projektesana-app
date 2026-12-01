@@ -1,5 +1,9 @@
 // Settings tabs, the drawing sets of Lapu izmaiņas and the Revit file list (2.6.6); the icon-only comment tools (2.6.7).
+import { asana } from "./asana";
+
+/** the Asana strings travel with the settings dictionary, so every place that registers it (the app, the i18n and settings tests) has them */
 export const settings: Record<string, string> = {
+	...asana,
 	"Vispārīgi": "General",
 	"Integrācijas": "Integrations",
 	"Ceļi": "Paths",

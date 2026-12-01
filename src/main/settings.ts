@@ -10,6 +10,8 @@ import { isKnownProvider } from "../agent/failover/plan.js";
 import type { AgentSpec } from "../shared/agent-types.js";
 import { DEFAULT_DEPARTMENTS, type Department } from "../shared/departments.js";
 import type { Limits } from "../shared/thread-types.js";
+import { cleanAsanaSettings } from "../asana/ledger.js";
+import { DEFAULT_ASANA, type AsanaSettings } from "../shared/asana-types.js";
 import { DEFAULT_MAX_TURNS, DEFAULT_MAX_TURNS_SUB, DEFAULT_SETTINGS, clampTurns, type Settings } from "../shared/types.js";
 
 export interface Crypto {
@@ -58,6 +60,24 @@ export class AppSettings {
 		const s = { ...this.get(), ...clean };
 		writeAtomic(join(this.dir, "settings.json"), JSON.stringify(s, null, 2));
 		return s;
+	}
+
+	/** The Asana worker's settings, cleaned (defaults for a file from before them). */
+	asana(): AsanaSettings {
+		const a = this.get().asana;
+		try {
+			return cleanAsanaSettings(a, DEFAULT_ASANA);
+		} catch {
+			// a schedule edited by hand that cannot be read: no windows rather than no worker
+			return cleanAsanaSettings({ ...a, windows: "" }, DEFAULT_ASANA);
+		}
+	}
+
+	/** Only the Asana worker writes these (main/asana-worker.ts: identity check first); settings.set drops the field. */
+	setAsana(a: AsanaSettings): AsanaSettings {
+		const clean = cleanAsanaSettings(a, DEFAULT_ASANA);
+		writeAtomic(join(this.dir, "settings.json"), JSON.stringify({ ...this.get(), asana: clean }, null, 2));
+		return clean;
 	}
 
 	/** the specialists (task 8.15): the saved list, or the shipped one until the user saves */
