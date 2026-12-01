@@ -55,12 +55,25 @@ export interface Layout {
 	focused: string | null;
 	/** a filter a panel opens with (open_panel, links between panels) */
 	filters: Record<string, string>;
+	/**
+	 * The last floating geometry of each window (the user's size and place). A window that floats again after it was docked, put in
+	 * the edge column, made a tab of another group or closed comes back at this size, not at a default.
+	 */
+	sizes?: Record<string, Geo>;
 }
 
 export const MIN_W = 280;
 /** The comment tools are one column of icons: alone in a floating window they may be this slim (other windows: MIN_W). */
 export const TOOLS_W = 60;
-export const minWOf = (tabs: readonly string[]): number => (tabs.length === 1 && tabs[0] === TOOLS ? TOOLS_W : MIN_W);
+/**
+ * The floor the layout keeps for a group's width. A group that holds the comment tools may be as slim as they are: on a page
+ * where its other tabs are hidden it is drawn as the tools alone, and the size the user gives it there is stored as given.
+ * (Up to 2.23.1 this counted the hidden tabs: the store widened a 60 px tools window to 280 px, the screen kept showing 60 px
+ * until the next move, and then the window jumped to 280 px with the colours on a second row.)
+ */
+export const minWOf = (tabs: readonly string[]): number => (tabs.includes(TOOLS) ? TOOLS_W : MIN_W);
+/** The narrowest a floating group is drawn with the tabs shown on this page: only the comment tools alone are slim. */
+export const drawMinWOf = (tabs: readonly string[]): number => (tabs.length === 1 && tabs[0] === TOOLS ? TOOLS_W : MIN_W);
 export const MIN_H = 200;
 /** The floating comment tools window is as tall as its contents (CSS, one row of icons under a one-row header is 67 px); the stored
  *  height only records that, so its floor is below any real contents. */
@@ -143,7 +156,9 @@ function addGroup(l: Layout, id: string, place: Place): Layout {
 
 function floatPlace(l: Layout, vp: Vp, near?: Place, id?: string, tabs: readonly string[] = id ? [id] : []): FloatPlace {
 	const r = near ? restorable(near) : undefined;
-	const base = r && r.kind === "float" ? { x: r.x + 28, y: r.y + 28, w: r.w, h: r.h } : r && r.kind === "dock" ? dockedGeo(r, vp) : cascade(l, vp, id);
+	// the window's own last floating size wins over the dock's size and the default
+	const mem = id ? l.sizes?.[id] : undefined;
+	const base = r && r.kind === "float" ? { x: r.x + 28, y: r.y + 28, w: mem?.w ?? r.w, h: mem?.h ?? r.h } : mem ? mem : r && r.kind === "dock" ? dockedGeo(r, vp) : cascade(l, vp, id);
 	return { kind: "float", z: topZ(l) + 1, ...clampGeo(base, vp, tabs.length ? minWOf(tabs) : MIN_W) };
 }
 /** Where a docked group would float: over the middle of its side, so it does not jump across the screen. */
@@ -153,6 +168,28 @@ function dockedGeo(d: DockPlace, vp: Vp): Geo {
 	return { x: d.side === "right" ? vp.w - w - 24 : d.side === "left" ? 24 : Math.round((vp.w - w) / 2), y: d.side === "bottom" ? vp.h - h - 24 : d.side === "top" ? 24 : 80, w, h };
 }
 
+/** The geometry a floating group was given by the user (its size before a maximize), remembered for each of its windows. */
+function remember(l: Layout, g: Group | undefined): Layout {
+	if (!g || g.place.kind !== "float") return l;
+	const src = g.place.restore ?? g.place;
+	const geo: Geo = { x: src.x, y: src.y, w: src.w, h: src.h };
+	const same = (m?: Geo) => !!m && m.x === geo.x && m.y === geo.y && m.w === geo.w && m.h === geo.h;
+	if (g.tabs.every((t) => same(l.sizes?.[t]))) return l;
+	const sizes = { ...l.sizes };
+	for (const t of g.tabs) sizes[t] = geo;
+	return { ...l, sizes };
+}
+/** A new floating group for one window: at its remembered size, else at its default size. */
+function newFloatGeo(l: Layout, vp: Vp, id: string): Geo {
+	const mem = l.sizes?.[id];
+	return mem ? clampGeo(mem, vp, minWOf([id])) : cascade(l, vp, id);
+}
+/** The group gets a new floating place, and its windows remember it. */
+function placeFloat(l: Layout, g: Group, place: FloatPlace): Layout {
+	const ng = { ...g, place };
+	return remember({ ...l, groups: l.groups.map((k) => (k === g ? ng : k)) }, ng);
+}
+
 // ---- operations ----
 
 /** Opens a window: brings it back from minimised / collapsed / popped state, or floats a new one. */
@@ -160,7 +197,7 @@ export function open(l: Layout, id: string, vp: Vp, filter?: string): Layout {
 	if (!isWindowId(id)) return l;
 	const filters = filter === undefined ? l.filters : { ...l.filters, [id]: filter };
 	const g = groupOf(l, id);
-	if (!g) return { ...addGroup(l, id, { kind: "float", z: topZ(l) + 1, ...cascade(l, vp, id) }), filters };
+	if (!g) return { ...addGroup(l, id, { kind: "float", z: topZ(l) + 1, ...newFloatGeo(l, vp, id) }), filters };
 	let place = g.place;
 	if (place.kind === "min") place = place.from;
 	if (place.kind === "dock") place = { ...place, collapsed: false };
@@ -180,18 +217,19 @@ export function setActive(l: Layout, id: string): Layout {
 	return focus(l, id);
 }
 
+/** A move changes the place only: the size stays what the user gave it (only a screen smaller than the window cuts it). */
 export function move(l: Layout, id: string, x: number, y: number, vp: Vp): Layout {
 	const g = groupOf(l, id);
 	if (!g || g.place.kind !== "float") return l;
 	const { restore: _r, ...p } = g.place;
-	return { ...l, groups: l.groups.map((k) => (k === g ? { ...k, place: { ...p, ...clampGeo({ x, y, w: p.w, h: p.h }, vp, minWOf(g.tabs)) } } : k)) };
+	return placeFloat(l, g, { ...p, ...clampGeo({ x, y, w: p.w, h: p.h }, vp, minWOf(g.tabs)) });
 }
 
 export function resize(l: Layout, id: string, geo: Geo, vp: Vp): Layout {
 	const g = groupOf(l, id);
 	if (!g || g.place.kind !== "float") return l;
 	const { restore: _r, ...p } = g.place;
-	return { ...l, groups: l.groups.map((k) => (k === g ? { ...k, place: { ...p, ...clampGeo(geo, vp, minWOf(g.tabs)) } } : k)) };
+	return placeFloat(l, g, { ...p, ...clampGeo(geo, vp, minWOf(g.tabs)) });
 }
 
 /** A floating group fills the screen (a margin around it), or goes back to the size it had; a move or resize forgets the old size. */
@@ -200,8 +238,8 @@ export function toggleMaximize(l: Layout, id: string, vp: Vp, margin = 8): Layou
 	if (!g || g.place.kind !== "float") return l;
 	const { restore, ...p } = g.place;
 	const place: FloatPlace = restore
-		? { ...p, ...clampGeo(restore, vp) }
-		: { ...p, restore: { x: p.x, y: p.y, w: p.w, h: p.h }, ...clampGeo({ x: margin, y: margin, w: vp.w - margin * 2, h: vp.h - margin * 2 }, vp) };
+		? { ...p, ...clampGeo(restore, vp, minWOf(g.tabs)) }
+		: { ...p, restore: { x: p.x, y: p.y, w: p.w, h: p.h }, ...clampGeo({ x: margin, y: margin, w: vp.w - margin * 2, h: vp.h - margin * 2 }, vp, minWOf(g.tabs)) };
 	return { ...l, groups: l.groups.map((k) => (k === g ? { ...k, place: { ...place, z: topZ(l) + 1 } } : k)), focused: id };
 }
 export const isMaximized = (l: Layout, id: string): boolean => { const p = groupOf(l, id)?.place; return p?.kind === "float" && !!p.restore; };
@@ -215,6 +253,7 @@ export function resizeDock(l: Layout, side: Side, size: number, vp: Vp): Layout 
 
 /** Docks a window on a side: it joins that side's group as a tab, or starts it. `whole` moves its whole group. */
 export function dock(l: Layout, id: string, side: Side, vp: Vp, opts: { whole?: boolean; size?: number } = {}): Layout {
+	l = remember(l, groupOf(l, id));
 	const g = groupOf(l, id);
 	if (!g) return l;
 	const ids = opts.whole ? [...g.tabs] : [id];
@@ -239,6 +278,7 @@ export function dock(l: Layout, id: string, side: Side, vp: Vp, opts: { whole?: 
  * whole group (the same rule as `dock`).
  */
 export function toEdge(l: Layout, id: string, opts: { whole?: boolean } = {}): Layout {
+	l = remember(l, groupOf(l, id));
 	const g = groupOf(l, id);
 	if (!g) return l;
 	const ids = opts.whole ? [...g.tabs] : [id];
@@ -275,6 +315,7 @@ export function pullOut(l: Layout, id: string, vp: Vp, at?: { x: number; y: numb
 /** Drops a window onto another window's tab strip: they become one group. `index` is the tab position (default: last). */
 export function mergeInto(l: Layout, id: string, targetId: string, index?: number): Layout {
 	if (id === targetId) return l;
+	l = remember(l, groupOf(l, id));
 	const mine = groupOf(l, id);
 	const target = groupOf(l, targetId);
 	if (!mine || !target) return l;
@@ -301,7 +342,7 @@ export function reorder(l: Layout, id: string, index: number): Layout {
 /** Closes a window. The chat is refused (it can only be collapsed). */
 export function close(l: Layout, id: string): Layout {
 	if (id === CHAT || !groupOf(l, id)) return l;
-	const { layout } = detach(l, id);
+	const { layout } = detach(remember(l, groupOf(l, id)), id);
 	const filters = { ...layout.filters };
 	delete filters[id];
 	return { ...layout, filters, focused: layout.focused === id ? (dockGroup(layout, "left")?.active ?? null) : layout.focused };
@@ -515,7 +556,8 @@ export function normalize(raw: Layout, vp: Vp): Layout {
 	// z: keep the order, make it 1..n
 	const floats = groups.filter((g) => g.place.kind === "float").sort((a, b) => (a.place as FloatPlace).z - (b.place as FloatPlace).z);
 	floats.forEach((g, i) => ((g.place as FloatPlace).z = i + 1));
-	let out: Layout = { groups, focused: raw?.focused && seen.has(raw.focused) ? raw.focused : null, filters: cleanFilters(raw?.filters, seen) };
+	const sizes = cleanSizes(raw?.sizes);
+	let out: Layout = { groups, focused: raw?.focused && seen.has(raw.focused) ? raw.focused : null, filters: cleanFilters(raw?.filters, seen), ...(sizes ? { sizes } : {}) };
 	if (!seen.has(CHAT)) {
 		const left = dockGroup(out, "left");
 		out = left
@@ -529,12 +571,24 @@ function cleanFilters(f: unknown, ids: Set<string>): Record<string, string> {
 	return Object.fromEntries(Object.entries(f as Record<string, unknown>).filter(([k, v]) => ids.has(k) && typeof v === "string")) as Record<string, string>;
 }
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+/** The remembered floating sizes, kept as stored (a window is fitted to the screen when it floats again). */
+function cleanSizes(raw: unknown): Record<string, Geo> | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const out: Record<string, Geo> = {};
+	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+		const o = v as Record<string, unknown> | null;
+		if (!isWindowId(k) || !o || typeof o !== "object") continue;
+		const g = { x: num(o.x, NaN), y: num(o.y, NaN), w: num(o.w, NaN), h: num(o.h, NaN) };
+		if ([g.x, g.y, g.w, g.h].every(Number.isFinite) && g.w > 0 && g.h > 0) out[k] = g;
+	}
+	return Object.keys(out).length ? out : undefined;
+}
 function fixRestorable(p: unknown, vp: Vp, minW = MIN_W): Restorable | null {
 	const o = p as Record<string, unknown> | null;
 	if (!o || typeof o !== "object") return null;
 	if (o.kind === "float") {
 			const r = o.restore as Record<string, unknown> | undefined;
-			const restore = r && typeof r === "object" ? clampGeo({ x: num(r.x, 0), y: num(r.y, 0), w: num(r.w, 720), h: num(r.h, 520) }, vp) : undefined;
+			const restore = r && typeof r === "object" ? clampGeo({ x: num(r.x, 0), y: num(r.y, 0), w: num(r.w, 720), h: num(r.h, 520) }, vp, minW) : undefined;
 			return { kind: "float", z: num(o.z, 1), ...clampGeo({ x: num(o.x, 0), y: num(o.y, 0), w: num(o.w, 720), h: num(o.h, 520) }, vp, minW), ...(restore ? { restore } : {}) };
 		}
 	if (o.kind === "dock" && (SIDES as readonly unknown[]).includes(o.side)) return { kind: "dock", side: o.side as Side, size: clampDock(o.side as Side, num(o.size, defaultSize(o.side as Side)), vp), collapsed: o.collapsed === true };

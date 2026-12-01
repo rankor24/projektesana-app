@@ -7,8 +7,8 @@
 // element (one write per animation frame), so the window's contents (a model viewer, a table of hundreds of rows) are not
 // rendered again for every pixel the mouse travels; the store gets the final geometry once, on release. The component is
 // memoised, so the drop hint that follows the pointer (a separate layer) never re-renders the windows either.
-import { memo, useCallback, useEffect, useRef, type ReactNode } from "react";
-import { clampGeo, minHOf, minWOf, TOOLS, type FloatPlace, type Geo, type Group } from "../../shared/layout";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { clampGeo, drawMinWOf, minHOf, TOOLS, type FloatPlace, type Geo, type Group } from "../../shared/layout";
 import { windows } from "../windows";
 import { dragActive, followMouse, track } from "./drag";
 import { TabGroup } from "./TabGroup";
@@ -23,10 +23,13 @@ function FloatingWindowView({ group, focused, render }: { group: Group; focused:
 	const p = group.place as FloatPlace;
 	const id = group.active;
 	const root = useRef<HTMLDivElement>(null);
-	const minW = minWOf(group.tabs);
+	// `group` is the group as shown on this page (hidden tabs left out): the minimum is the one of what is on screen
+	const minW = drawMinWOf(group.tabs);
 	const minH = minHOf(minW);
 	const slimTools = group.tabs.length === 1 && group.tabs[0] === TOOLS;
 	const frame = useRef(0);
+	// what is drawn: the stored size, never under what the shown tabs need (the store may hold a slimmer size given on another page)
+	const shown: Geo = { x: p.x, y: p.y, w: Math.max(p.w, minW), h: slimTools ? p.h : Math.max(p.h, minH) };
 	// The comment tools alone in a window: the width is the one the user drags to, the height is never set by code. The browser
 	// makes the window exactly as tall as its icons at that width (CSS height: auto), live while the width is dragged, so nothing
 	// changes after the mouse is let go. Measuring the icons and storing a fitted size (2.13.2 to 2.18.2) fought the user: it
@@ -43,32 +46,50 @@ function FloatingWindowView({ group, focused, render }: { group: Group; focused:
 		return () => ro.disconnect();
 	}, [slimTools, id]);
 
-	/** Writes a geometry to the element, at most once per animation frame. */
-	const apply = useCallback((g: Geo) => {
-		cancelAnimationFrame(frame.current);
-		frame.current = requestAnimationFrame(() => {
+	/** Writes a geometry to the element now. */
+	const write = useCallback(
+		(g: Geo) => {
 			const el = root.current;
 			if (!el) return;
 			el.style.left = `${g.x}px`;
 			el.style.top = `${g.y}px`;
 			el.style.width = `${g.w}px`;
-			if (slimTools) el.style.maxHeight = maxH(g.y);
-			else el.style.height = `${g.h}px`;
-		});
-	}, [slimTools]);
-	/** The element shows `g` now (a drag that ends: the store is about to say the same). */
+			if (slimTools) {
+				el.style.height = "";
+				el.style.maxHeight = maxH(g.y);
+			} else el.style.height = `${g.h}px`;
+		},
+		[slimTools],
+	);
+	/** Writes a geometry to the element, at most once per animation frame (while the mouse drags). */
+	const apply = useCallback(
+		(g: Geo) => {
+			cancelAnimationFrame(frame.current);
+			frame.current = requestAnimationFrame(() => write(g));
+		},
+		[write],
+	);
+	/** The element shows `g` now (a drag that ends), with no frame still waiting to write an older one. */
 	const settle = useCallback(
 		(g: Geo) => {
 			cancelAnimationFrame(frame.current);
-			apply(g);
+			write(g);
 		},
-		[apply],
+		[write],
 	);
+	// The element always ends up showing what the store holds. A drag writes to the element directly; React only touches the style
+	// when its own value changes, so a store value equal to the one React drew before (a clamp that undid the drag) was never put
+	// back on screen, and the next move jumped to it. Not while a drag runs: then the element follows the mouse.
+	useLayoutEffect(() => {
+		if (dragActive()) return;
+		cancelAnimationFrame(frame.current);
+		write(shown);
+	});
 
 	const onMove = (e: React.MouseEvent) => {
 		if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
 		windows.focus(id);
-		const o = { x: p.x, y: p.y, w: p.w, h: slimTools ? measured() : p.h };
+		const o = { x: p.x, y: p.y, w: shown.w, h: slimTools ? measured() : shown.h };
 		let final: Geo = o;
 		track(e, id, group.tabs.length > 1 ? `${group.tabs.length} logi` : id, {
 			onMove: (_x, _y, dx, dy) => {
@@ -80,7 +101,8 @@ function FloatingWindowView({ group, focused, render }: { group: Group; focused:
 				if (target?.kind === "tabs") return windows.mergeGroup(id, target.targetId);
 				if (target?.kind === "side") return windows.dock(id, target.side, { whole: true });
 				settle(final);
-				if (slimTools) windows.resize(id, final);
+				// a move keeps the size: only the place is stored (the tools window also records the height it draws)
+				if (slimTools) windows.resize(id, { ...final, w: p.w });
 				else windows.move(id, final.x, final.y);
 			},
 		});
@@ -91,7 +113,7 @@ function FloatingWindowView({ group, focused, render }: { group: Group; focused:
 			e.preventDefault();
 			e.stopPropagation();
 			windows.focus(id);
-			const o = { x: p.x, y: p.y, w: p.w, h: slimTools ? measured() : p.h };
+			const o = { x: p.x, y: p.y, w: shown.w, h: slimTools ? measured() : shown.h };
 			const sx = e.clientX;
 			const sy = e.clientY;
 			let final: Geo = o;
@@ -119,14 +141,14 @@ function FloatingWindowView({ group, focused, render }: { group: Group; focused:
 			};
 			followMouse(move, up, { cursor: `${dir}-resize` });
 		},
-		[id, p.x, p.y, p.w, p.h, minW, minH, slimTools, apply, settle],
+		[id, p.x, p.y, shown.w, shown.h, minW, minH, slimTools, apply, settle],
 	);
 
 	return (
 		<div
 			ref={root}
 			className={`fw ${focused ? "fw-focused" : ""}`}
-			style={slimTools ? { left: p.x, top: p.y, width: p.w, maxHeight: maxH(p.y), zIndex: 200 + p.z } : { left: p.x, top: p.y, width: p.w, height: p.h, zIndex: 200 + p.z }}
+			style={slimTools ? { left: shown.x, top: shown.y, width: shown.w, maxHeight: maxH(shown.y), zIndex: 200 + p.z } : { left: shown.x, top: shown.y, width: shown.w, height: shown.h, zIndex: 200 + p.z }}
 			onMouseDown={() => windows.focus(id)}
 			// Alt + drag anywhere on the window moves it (BIM Crew), not only by the title strip
 			onMouseDownCapture={(e) => {
