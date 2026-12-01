@@ -1,0 +1,4 @@
+interface:
+  display_name: "Revit Inventory Plan"
+  short_description: "Model Revit plans from cadastral inventory and DWG"
+  default_prompt: "Use $revit-inventory-plan to model the requested floors from the inventory and DWG, matching room identities and verifying saved progress."

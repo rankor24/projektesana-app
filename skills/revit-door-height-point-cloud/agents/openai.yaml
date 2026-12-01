@@ -1,0 +1,3 @@
+interface:
+  display_name: "Door Heights from Point Clouds"
+  short_description: "Compare door openings to scans and fix scoped types"

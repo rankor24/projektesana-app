@@ -1,0 +1,4 @@
+interface:
+  display_name: "Revit Family Cleanup"
+  short_description: "Diagnose and repair heavy or broken Revit families"
+  default_prompt: "Use $revit-family-cleanup to find and fix the actual cause of this family's problem, preserving its required behavior and verifying the result."

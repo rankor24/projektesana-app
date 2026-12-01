@@ -15,6 +15,7 @@ import { REVIT_LEVELS, REVIT_TOOLS } from "../src/agent/tools/revit-levels.ts";
 import { ROLE_MAX, SPECIALIST_FIXED_MAX, type AgentSpec } from "../src/shared/agent-types.ts";
 import { TEAM_IDS } from "../src/shared/departments.ts";
 import { FLEET_DEFAULTS, REVIT_READ, withFleetDefaults } from "../src/shared/fleet-defaults.ts";
+import { listSkills } from "../src/agent/skills.ts";
 import { tmp } from "./helpers.ts";
 
 const levelOf = makeLevelOf(MAIN_TOOL_LEVELS, appLevels(allTools()), REVIT_LEVELS);
@@ -79,13 +80,16 @@ test("each default spec is accepted by the settings page's own check, and its fi
 	// an invented role of the most characters a role may have (docs/BD is the user's own and is not in the repository)
 	const text = "Tu esi izdomāts aģents, kas raksta garu lomas tekstu. ".repeat(Math.ceil(ROLE_MAX / 54)).slice(0, ROLE_MAX);
 	const roles: AgentSpec[] = Object.values(TEAM_IDS).map((id) => spec(id, { name: id.toUpperCase(), roleFile: true }));
+	// the skills the app ships (the repository's skills/ folder), so their descriptions count against the limit (the 2026-12-01 review)
+	const repoSkills = listSkills(join(import.meta.dirname, "..", "skills"), join(dir, "skills"));
+	assert.ok(repoSkills.length >= 15, "the repository carries its skills");
 	for (const id of Object.values(TEAM_IDS)) {
 		const base = spec(id, { name: id.toUpperCase(), roleFile: true, description: "x" });
 		const s = withFleetDefaults(base, have);
 		const v = validateSpec({ ...s, prompt: "" }, levelOf, known, roles.map((r) => r.id), () => true);
 		assert.ok(v.ok, `${id}: ${v.ok ? "" : v.error}`);
 		const out = (v as { spec: AgentSpec }).spec;
-		const n = fixedTokens(out, { appDir: dir, userName: "Test", specs: roles, skills: [], knowledge: "", roleText: { id, text }, chief: id === "bpv", ...processReserve(out) }, declarationTokens(out) + revitReserve(out));
+		const n = fixedTokens(out, { appDir: dir, userName: "Test", specs: roles, skills: repoSkills, knowledge: "", roleText: { id, text }, chief: id === "bpv", ...processReserve(out) }, declarationTokens(out) + revitReserve(out));
 		assert.ok(n <= SPECIALIST_FIXED_MAX, `${id}: ${n} tokens of ${SPECIALIST_FIXED_MAX}`);
 	}
 });
@@ -99,6 +103,14 @@ test("withFleetDefaults: fills an empty list and raises the cap; keeps a list th
 	assert.ok(empty.skills?.includes("revit-demolition-plan"), "AR makes the demolition plans (2026-12-01)");
 	assert.ok(withFleetDefaults(spec("tam"), have).skills?.includes("revit-demolition-plan"), "the cost estimator checks the demolition volumes");
 	assert.ok(!withFleetDefaults(spec("bk"), have).skills?.includes("revit-demolition-plan"));
+	// 2026-12-01: the work PC's skills by role (the library must hold them for the defaults to add them)
+	const all = { tools: have.tools, skills: new Set([...have.skills, "revit-grids", "revit-inventory-plan", "revit-create-windows", "revit-facade-detail", "revit-family-cleanup", "revit-door-height-point-cloud", "foto-fiksacija-plan", "bis-project-upload", "bim-aec-documentation-writer"]) };
+	const sk = (id: string) => withFleetDefaults(spec(id), all).skills ?? [];
+	for (const n of ["revit-grids", "revit-inventory-plan", "revit-facade-detail", "revit-create-windows", "revit-family-cleanup", "foto-fiksacija-plan"]) assert.ok(sk("ar").includes(n), "ar: " + n);
+	assert.ok(sk("bk").includes("revit-grids") && sk("bk").includes("revit-family-cleanup") && !sk("bk").includes("revit-facade-detail"));
+	for (const id of ["uk", "avk", "ga", "el", "ess"]) assert.deepEqual(sk(id).filter((n) => !n.includes("ifc")), ["revit-family-cleanup"], id);
+	assert.ok(sk("bpv").includes("bis-project-upload") && sk("bpv").includes("bim-aec-documentation-writer") && !sk("bpv").includes("revit-grids"));
+	for (const id of ["eks", "mel", "ud"]) assert.deepEqual(sk(id), [], id + " gets no skill");
 	assert.ok(!empty.skills?.includes("revit-api"), "revit-api teaches send_code_to_revit, which agents do not have");
 	const own = withFleetDefaults(spec("ar", { tools: ["write_note"] }), have);
 	assert.deepEqual(own.tools, ["write_note"], "a list the user made is theirs");
@@ -226,6 +238,9 @@ test("2026-12-01: an existing AR and TAM get revit-demolition-plan once (step 15
 	assert.deepEqual(missingFleetSkills(step.skills, have), [], "the library has it: the step runs and writes its marker");
 	assert.deepEqual(missingFleetSkills(step.skills, { skills: new Set() }), ["revit-demolition-plan"], "not yet: the step waits for the next start");
 	assert.deepEqual(missingFleetSkills(undefined, { skills: new Set() }), [], "a tools-only step never waits");
+	const s16 = FLEET_ADDITIONS.find((a) => a.marker === ".fleet-setup-16")!;
+	for (const [id, list] of Object.entries(s16.skills ?? {})) for (const n of list) assert.ok(FLEET_DEFAULTS[id]!.skills.includes(n), `step 16 gives ${id} only what its defaults give: ${n}`);
+	assert.ok(s16.skills!.ar!.includes("revit-facade-detail") && s16.skills!.bpv!.includes("bis-project-upload"));
 });
 
 test("2.14.4: a fleet set up before gets delete_element once, only the modelling roles with the confirm cap; step 2 runs once", async () => {

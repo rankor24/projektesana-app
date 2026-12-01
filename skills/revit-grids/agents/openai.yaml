@@ -1,0 +1,4 @@
+interface:
+  display_name: "Revit Grids"
+  short_description: "Exterior wall grids and bottom/left dimensions"
+  default_prompt: "Use $revit-grids to place full-span exterior-wall axes with bottom and left dimension chains and overall dimensions."

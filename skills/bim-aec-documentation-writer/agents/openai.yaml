@@ -1,0 +1,7 @@
+interface:
+  display_name: "BIM AEC Documentation Writer"
+  short_description: "Latviešu BIM/AEC dokumentu rakstīšana"
+  default_prompt: "Use $bim-aec-documentation-writer to draft or revise a Latvian BIM/AEC document from real project data and official requirements."
+
+policy:
+  allow_implicit_invocation: true

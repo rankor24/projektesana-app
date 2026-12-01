@@ -1,0 +1,4 @@
+interface:
+  display_name: "Create and Edit Revit Windows"
+  short_description: "Model parametric Revit windows from photos and dimensions"
+  default_prompt: "Use $revit-create-windows to create or edit my Revit window from the supplied photo or dimensions, preserving the requested opening arrangement."

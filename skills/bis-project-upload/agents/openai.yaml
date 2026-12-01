@@ -1,0 +1,4 @@
+interface:
+  display_name: "BIS Project Upload"
+  short_description: "BIS project file upload workflow"
+  default_prompt: "Use $bis-project-upload to prepare, validate, and upload BIS project documentation safely."

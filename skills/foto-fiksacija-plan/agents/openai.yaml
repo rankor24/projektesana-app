@@ -1,0 +1,4 @@
+interface:
+  display_name: "Foto-fiksacija-plan"
+  short_description: "Plot survey photos on plans with clickable previews"
+  default_prompt: "Use $foto-fiksacija-plan to plot these survey photos on the supplied plan and create an offline interactive photo viewer."
