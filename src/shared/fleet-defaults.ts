@@ -29,6 +29,11 @@ const EXPERT = [
 	"viewer_fly_to", "viewer_select", "viewer_isolate", "viewer_colour", "viewer_split", "write_document", "docx_apply", "run_check", "convert_file", "archive_extract",
 ];
 
+/** 2.32.0: point clouds (the BD Point Cloud features as Revit MCP tools). Every role that reads Revit lists the clouds and fits a plane to the scan (flatness, slope, plumb);
+ *  the modellers link scans, colour them, align a cloud, colour their elements by the scan's deviation and edit the clip regions. */
+const POINTCLOUD_READ = ["pointcloud_list", "pointcloud_plane_fit"];
+const POINTCLOUD_WORK = ["pointcloud_link", "pointcloud_color_mode", "pointcloud_align", "pointcloud_deviation", "pointcloud_clips"];
+
 /** Reading a live Revit model: the Revit MCP's reading tools and the app's own `revit_*` readers (views, models, view settings, schedules, parameters, geometry). All within `run`. */
 export const REVIT_READ = [
 	"list_revit_instances", "select_revit_instance", "get_current_view_info", "get_current_view_elements", "get_selected_elements", "get_available_family_types",
@@ -37,6 +42,7 @@ export const REVIT_READ = [
 	"revit_list_grids_levels", "revit_list_materials", "revit_list_worksets", "revit_list_view_filters",
 	// 2.27.0: read any family (in the model, the office library on B:, an open .rfa, a template) with C# on its family document; nothing is kept
 	"revit_family_inspect",
+	...POINTCLOUD_READ,
 ];
 
 /** 2.23.0 (the user's request of 2026-11-30: agents model freely): editing tools every modelling role gets (agent/tools/revit-edit.ts), and the grid, level, stair and boundary tools of
@@ -58,6 +64,7 @@ const REVIT_WORK = [
 	// 2.27.0: change or create any family, saved only in <project>\work\families (B: never written), and load it into the working copy
 	"revit_family_edit",
 	...EDIT_WORK, "send_code_to_revit",
+	...POINTCLOUD_WORK,
 ];
 
 export interface FleetDefault {
@@ -187,6 +194,9 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	} },
 	// 2.30.0 (output versions, core/outputs.ts): every role files what it made by a script or a command as an output (file_output); list_outputs is a read tool every agent has
 	{ marker: ".fleet-setup-17", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("file_output")).map(([id]) => [id, ["file_output"]])), needs: ["write_document"], confirm: false },
+	// 2.32.0: point clouds. Every role that reads Revit lists clouds and fits planes; the modellers link, colour, align, check deviation and edit clip regions
+	{ marker: ".fleet-setup-18", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, POINTCLOUD_READ])), needs: ["get_current_view_info"], confirm: false },
+	{ marker: ".fleet-setup-19", tools: Object.fromEntries(MODELLERS.map((id) => [id, POINTCLOUD_WORK])), needs: ["operate_element"], confirm: true },
 ];
 
 /** The skills an addition names that the library does not hold (yet): setupFleet then leaves the step and its marker for the next start, so a skill that
