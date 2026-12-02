@@ -72,7 +72,7 @@ flowchart LR
    - Sign up a standalone Asana account with `bd.projektesana+<name>@gmail.com` (e.g., `AI · Boris`, robot avatar). All verification emails arrive in the single mailbox.
    - Invite `AI · <Name>` as a **Guest** to the Asana **Team** (grants access to all public-to-team BD projects at once) or to individual projects.
    - Generate a PAT in Asana Developer Console while signed in as `AI · <Name>`.
-   - Paste it into **Iestatījumi → Lietotne → Asana → Aģenta bots** → click **Pārbaudīt** (confirms bot identity and visible project count).
+   - Paste it into **Iestatījumi → Asana → Savienojums → Aģenta bots** → click **Pārbaudīt** (confirms bot identity and visible project count).
    - *(Optional)* Connect Personal Asana in the top card (**OAuth 2.0 + PKCE** or PAT) so personal human tasks appear in Grafiks and `humanUserGid` is auto-populated for the requester allowlist and handback.
 
 > **Asana Guest API Compatibility Rule:** Guests can read/comment/upload attachments/reassign tasks on invited projects, but cannot create org-wide custom fields and may receive `403` when editing admin-locked custom fields. Therefore, the worker **never requires** creating custom fields or tags — core operation relies strictly on **Assignee + Comments + Local Ledger**, while optional custom-field/tag updates degrade silently on `403`.
@@ -167,7 +167,7 @@ Because unattended **Full Auto-Approve** mode can edit Revit working copies and 
 | **Worker Service** | `src/main/asana-worker.ts` | Hourly timer, daily cron windows (`src/core/cron.ts`), startup catch-up, sequential run queue, comment-reply wakeup, `AgentSession` orchestration, completion/error write-back. |
 | **IPC Handlers** | `src/main/handlers/asana.ts` | `asana.status`, `asana.testBot`, `asana.saveConfig`, `asana.checkNow`, `asana.queue`, `asana.personalTasks`, `asana.assignToAgent`, `asana.oauthStart`, `asana.disconnect`. |
 | **Agent Tools** | `src/agent/tools/asana.ts` | `asana_list_tasks` (`read`), `asana_get_task` (`read`), `asana_post_comment` (`run` on active Asana task / `confirm` elsewhere), `asana_attach_file` (`run` from staging/exports on active task / `confirm` elsewhere), `asana_ask_human` (`run` on active task). |
-| **UI** | `src/renderer/panels/settings/AsanaSettings.tsx` | New Settings page under **Lietotne → Asana** (5 cards: Bot account, Schedule/Hourly poll, Security & Autonomy, Optional Personal Asana, Project mappings). |
+| **UI** | `src/renderer/panels/settings/AsanaSettings.tsx` | New Settings page under **Asana → Savienojums** (5 cards: Bot account, Schedule/Hourly poll, Security & Autonomy, Optional Personal Asana, Project mappings). |
 | **UI** | `src/renderer/panels/AsanaQueue.tsx` | Queue tab/section inside **Grafiks** showing `Mani uzdevumi` (Lane 1) strictly separate from `Aģenta rinda` (Lane 2) with thread links, Asana links, **Pārbaudīt tagad**, and **Pauzēt**. |
 
 ### Modified Existing Files
@@ -188,7 +188,7 @@ Because unattended **Full Auto-Approve** mode can edit Revit working copies and 
 |---|---|---|
 | **1. Core & Auth** | `src/asana/{client,oauth,ledger}.ts`, DPAPI keys, identity-collision check, BD project matching, subtask parent walk, allowlist, loop guard | `test/asana-core.test.ts` (local mock HTTP Asana server, invented `BD999` fixtures, 429 retry, 403 custom-field degradation, external-guest rejection, bot==human refusal) |
 | **2. Worker & Tools** | `src/main/asana-worker.ts`, `src/agent/tools/asana.ts`, `src/main/handlers/asana.ts`, per-run `autoApprove` hook in `ThreadRunner`, `main.ts` wiring | `test/asana-worker.test.ts` (scripted agent loop: pickup → claim → §7.2 write-back → attachment upload → reassign; `waiting_human` reply resume; `AUTO_STILL_ASKS` → `Gaida tevi`; wrong Revit model safe defer; crash/restart idempotency) |
-| **3. UI & i18n** | `Iestatījumi → Lietotne → Asana`, `settings-index.ts`, `app-settings` owner-only tiers, `Grafiks` separate Human vs Agent queue, LV/EN strings | `test/15.2-i18n.test.ts`, `test/asana-settings.test.ts`, `npm run typecheck` |
+| **3. UI & i18n** | `Iestatījumi → Asana → Savienojums`, `settings-index.ts`, `app-settings` owner-only tiers, `Grafiks` separate Human vs Agent queue, LV/EN strings | `test/15.2-i18n.test.ts`, `test/asana-settings.test.ts`, `npm run typecheck` |
 | **4. Future (Optional)** | Only if needed later: Shared Office Bot lockfile on `\\192.168.10.22\...` (for a dedicated always-on PC) or thin HTTPS Webhook relay plugging into `AsanaIntakeEvent` | — |
 
 ---

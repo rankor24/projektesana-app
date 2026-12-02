@@ -35,9 +35,9 @@ export function AsanaHelpPage() {
 		<>
 			<Block anchor="asana-help-how" title={tr("Kā tas strādā")}>
 				<div className="row" style={{ flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-					<div style={flowBox}>{tr("Kolēģis Asana uzdod uzdevumu «AI · Boris»")}</div>
+					<div style={flowBox}>{tr("Kolēģis Asana uzdod uzdevumu «AI · Vārds»")}</div>
 					<span className="dim">→</span>
-					<div style={flowBox}>{tr("Borisa dators to ierauga (katru stundu vai ar pogu)")}</div>
+					<div style={flowBox}>{tr("Tavs dators to ierauga (katru stundu vai ar pogu)")}</div>
 					<span className="dim">→</span>
 					<div style={flowBox}>{tr("Aģents strādā savā sarunā")}</div>
 					<span className="dim">→</span>
@@ -47,7 +47,7 @@ export function AsanaHelpPage() {
 			</Block>
 
 			<Block anchor="asana-help-email" title={tr("1. Botam vajag e-pastu (izvēlies vienu)")}>
-				<div className="dim small">{tr("Nekad neizmanto @buvdizains.lv adresi: Asana to skaita kā maksas vietu. Jebkurš cits domēns ir bezmaksas viesis (Guest).")}</div>
+				<div className="dim small">{tr("Neizmanto @buvdizains.lv adresi: biroja domēna konts Asana kļūst par pilntiesīgu (maksas) dalībnieku. Ar citu domēnu bots ir viesis (Guest); maksas Asana organizācijā viesi maksas vietu neaizņem.")}</div>
 				<div style={grid}>
 					<div style={card}>
 						<b>{tr("A. Gmail (vienkāršākais)")}</b>
@@ -83,13 +83,13 @@ export function AsanaHelpPage() {
 						{tr("Privātā pārlūka logā atver")} <Ext href="https://asana.com">asana.com</Ext> {tr("→ Sign up ar bota e-pastu (piemēram, bd.projektesana+boris@gmail.com).")}
 					</li>
 					<li>{tr("Apstiprini e-pastu ar saiti vēstulē (Gmail kastē vai AgentMail iesūtnē).")}</li>
-					<li>{tr("Vārds: «AI · Boris»; profila attēls: robots, lai kolēģi to atšķir no cilvēkiem.")}</li>
+					<li>{tr("Reģistrējies ar e-pastu un paroli vai kodu, nevis «Continue with Google»: Google pieteikšanās pieslēgtu pamata kasti, ne «+» adresi. Vārds: «AI · Vārds» (piemēram, «AI · Boris»); profila attēls: robots, lai kolēģi to atšķir no cilvēkiem.")}</li>
 				</ol>
 			</Block>
 
 			<Block anchor="asana-help-invite" title={tr("3. Uzaicini botu biroja Asana")}>
 				<ol className="small" style={{ margin: 0, paddingLeft: 18 }}>
-					<li>{tr("Biroja Asana administrators vai projekta īpašnieks uzaicina bota e-pastu kā viesi (Guest): uz komandu (redz visus tās projektus) vai uz atsevišķiem projektiem.")}</li>
+					<li>{tr("Biroja Asana administrators vai projekta īpašnieks uzaicina bota e-pastu kā viesi (Guest) uz projektiem, kuros botam jāstrādā (uz visu komandu — ja jūsu Asana to atļauj).")}</li>
 					<li>{tr("Bots pieņem ielūgumu (vēstule tajā pašā kastē).")}</li>
 					<li>{tr("Bots redz tikai projektus, uz kuriem uzaicināts. Ja botu nevar izvēlēties laukā Assignee, tas nav uzaicināts uz to projektu.")}</li>
 				</ol>
@@ -120,9 +120,9 @@ export function AsanaHelpPage() {
 
 			<Block anchor="asana-help-use" title={tr("6. Kā kolēģi uzdod darbu")}>
 				<ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
-					<li>{tr("Asana uzdevumā Assignee = «AI · Boris». Uzdevumam jābūt projektā ar BD kodu nosaukumā (piemēram, «BD427 …») vai piesaistītā Projektu sasaistē.")}</li>
+					<li>{tr("Asana uzdevumā Assignee = «AI · Vārds». Uzdevumam jābūt projektā ar BD kodu nosaukumā (piemēram, «BD427 …») vai piesaistītā Projektu sasaistē.")}</li>
 					<li>{tr("Virsraksta sākums izvēlas aģentu: [AR], [BK], [ŪK], [EKS]…; bez tā darbu sadala BPV.")}</li>
-					<li>{tr("Aprakstā raksti, ko vajag un kādā formā (PDF, DOCX, saraksts). Aģents beigās ieraksta komentārā īsu atbildi (§7.2) ar failiem un atdod uzdevumu atpakaļ.")}</li>
+					<li>{tr("Aprakstā raksti, ko vajag un kādā formā (PDF, DOCX, saraksts). Aģents beigās ieraksta komentārā īsu atbildi (ATBILDE: statuss, rezultāts, faili) un atdod uzdevumu atpakaļ.")}</li>
 					<li>{tr("Ja aģentam vajag atbildi, tas jautā komentārā. Atbildi tajā pašā uzdevumā: darbs turpinās pats.")}</li>
 					<li>{tr("Uzdevums no cilvēka, kas nav atļauto sarakstā, gaida tavu «Atļaut» (Grafiks → Asana).")}</li>
 					<li>{tr("Asana noteikumi (Rules) var uzdot darbu automātiski, piemēram: pārvieto uzdevumu sadaļā «AI» → Assignee = bots.")}</li>
@@ -131,7 +131,7 @@ export function AsanaHelpPage() {
 			</Block>
 
 			<Block anchor="asana-help-team" title={tr("7. Katram kolēģim savs bots")}>
-				<div className="small">{tr("Annai: bots «AI · Anna» ar bd.projektesana+anna@gmail.com vai ai-anna@agentmail.to, sava atslēga viņas datorā. Borisa dators nekad neizpilda Annas bota uzdevumus, un otrādi. Viena e-pasta kaste der visiem botiem.")}</div>
+				<div className="small">{tr("Annai: bots «AI · Anna» ar bd.projektesana+anna@gmail.com vai ai-anna@agentmail.to, sava atslēga viņas datorā. Tavs dators nekad neizpilda Annas bota uzdevumus, un otrādi. Viena e-pasta kaste der visiem botiem.")}</div>
 			</Block>
 
 			<Block anchor="asana-help-trouble" title={tr("Ja kaut kas nestrādā")}>
