@@ -1,5 +1,5 @@
 // Asana worker (docs: asana-worker plan, 2026-12-01): the settings, the ledger rows and the page rows the window shows. Node-free,
-// so the window (Iestatījumi → Lietotne → Asana, Grafiks → Asana) and main read the same shapes.
+// so the window (Iestatījumi → Asana → Savienojums, Grafiks → Asana) and main read the same shapes.
 //
 // Two lanes, never mixed:
 //   Lane 1 "Mani uzdevumi": the person's own Asana tasks (their own PAT or OAuth sign-in). Read only; nothing in it ever runs by itself.

@@ -65,7 +65,7 @@ test("every registry setting has a place in the Settings index, and every index 
 		else assert.equal("write" in e, false, `${e.id}: ${e.tier} has no write`);
 	}
 	// four groups, every page in one of them, every index entry on a page
-	assert.deepEqual(SETTINGS_GROUPS.map((g) => g.label), ["Projekts", "AI", "Aģenti", "Lietotne"]);
+	assert.deepEqual(SETTINGS_GROUPS.map((g) => g.label), ["Projekts", "AI", "Aģenti", "Asana", "Lietotne"]);
 	for (const p of SETTINGS_PAGES) assert.ok(SETTINGS_GROUPS.some((g) => g.id === p.group), p.id);
 	for (const e of SETTINGS_INDEX) assert.ok(SETTINGS_PAGES.some((p) => p.id === e.page), e.id);
 	// the window shows these through trDyn: each needs its English text
@@ -73,7 +73,7 @@ test("every registry setting has a place in the Settings index, and every index 
 	for (const d of [core, enSettings, part1, part2, part3, part4, part5, part6, part7]) registerEn(d);
 	setLang("en");
 	const lacking: string[] = [];
-	for (const g of SETTINGS_GROUPS) if (trDyn(g.label) === g.label && g.label !== "AI") lacking.push(g.label);
+	for (const g of SETTINGS_GROUPS) if (trDyn(g.label) === g.label && g.label !== "AI" && g.label !== "Asana") lacking.push(g.label);
 	for (const p of SETTINGS_PAGES) for (const s of [p.label, p.intro]) if (trDyn(s) === s) lacking.push(s);
 	for (const e of SETTINGS_INDEX) if (trDyn(e.label) === e.label && !["Revit MCP", "Revit MCP node.exe", "BimCraft", "CadCraft"].includes(e.label)) lacking.push(e.label);
 	setLang(was);

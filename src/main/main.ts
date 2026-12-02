@@ -397,7 +397,7 @@ const routines = new RoutineService({
 	changed: (projectId, what) => emit("data.changed", { projectId, what }),
 	log,
 });
-// Asana (Iestatījumi → Lietotne → Asana, Grafiks → Asana): the bot's tasks of this PC, an hourly look, the windows, the start-up look; the same service answers the pages
+// Asana (Iestatījumi → Asana → Savienojums, Grafiks → Asana): the bot's tasks of this PC, an hourly look, the windows, the start-up look; the same service answers the pages
 asanaWorker = new AsanaWorkerService({
 	appDir,
 	settings: () => settings.asana(),

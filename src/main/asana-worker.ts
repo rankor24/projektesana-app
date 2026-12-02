@@ -127,7 +127,7 @@ export class AsanaWorkerService {
 	}
 	private botClient(): AsanaClient {
 		const t = this.d.secret(ASANA_KEYS.bot);
-		if (!t) throw new Error("Bota Asana atslēga nav ievadīta (Iestatījumi → Lietotne → Asana).");
+		if (!t) throw new Error("Bota Asana atslēga nav ievadīta (Iestatījumi → Asana → Savienojums).");
 		return this.client(t);
 	}
 

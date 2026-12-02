@@ -7,13 +7,15 @@
 // Latvian with English synonyms.
 // Labels are Latvian source text: the window shows them through trDyn() (English entries in renderer/i18n/en/settings.ts).
 
-export type SettingsGroupId = "projekts" | "ai" | "agenti" | "lietotne";
-export type SettingsPageId = "paths" | "providers" | "backup" | "usage" | "team" | "limits" | "general" | "components" | "asana";
+export type SettingsGroupId = "projekts" | "ai" | "agenti" | "asana" | "lietotne";
+export type SettingsPageId = "paths" | "providers" | "backup" | "usage" | "team" | "limits" | "general" | "components" | "asana" | "asanaHelp";
 
 export const SETTINGS_GROUPS: { id: SettingsGroupId; label: string }[] = [
 	{ id: "projekts", label: "Projekts" },
 	{ id: "ai", label: "AI" },
 	{ id: "agenti", label: "Aģenti" },
+	// a group of its own (the user's ruling 2026-12-02): the connection and the step-by-step help sit apart from the app's other settings
+	{ id: "asana", label: "Asana" },
 	{ id: "lietotne", label: "Lietotne" },
 ];
 
@@ -34,7 +36,8 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
 	{ id: "team", group: "agenti", label: "Komanda un prasmes", intro: "Aģentu nodaļas un paši aģenti (pievienot, pārdēvēt, pārkārtot, pārvilkt, iestatīt) un prasmju bibliotēka.", synonyms: ["team", "agents", "departments", "skills", "komanda", "nodaļas", "prasmes"] },
 	{ id: "limits", group: "agenti", label: "Aģentu ierobežojumi", intro: "Cik aģenti drīkst strādāt reizē un cik tālu drīkst sarunāties savā starpā.", synonyms: ["limits", "limit", "parallel", "wave", "ierobežojumi", "robežas"] },
 	{ id: "general", group: "lietotne", label: "Vispārīgi", intro: "Tavs vārds, saskarnes valoda un izskats.", synonyms: ["general", "user", "language", "theme", "look", "appearance", "izskats", "valoda"] },
-	{ id: "asana", group: "lietotne", label: "Asana integrācija", intro: "Aģenta bots Asana: kolēģi uzdod uzdevumus botam «AI · Vārds», un šis dators tos izpilda. Tavi paša Asana uzdevumi paliek atsevišķi un nekad netiek palaisti paši.", synonyms: ["asana", "tasks", "uzdevumi", "bots", "bot", "worker", "darbinieks", "guest", "viesis", "integrations", "integrācijas"] },
+	{ id: "asana", group: "asana", label: "Savienojums", intro: "Aģenta bots Asana: kolēģi uzdod uzdevumus botam «AI · Vārds», un šis dators tos izpilda. Tavi paša Asana uzdevumi paliek atsevišķi un nekad netiek palaisti paši.", synonyms: ["asana", "tasks", "uzdevumi", "bots", "bot", "worker", "darbinieks", "guest", "viesis", "integrations", "integrācijas", "connection", "savienojums"] },
+	{ id: "asanaHelp", group: "asana", label: "Pamācība", intro: "Kā botam izveidot e-pastu (Gmail vai AgentMail), Asana kontu un atslēgu, kā to pieslēgt šeit un kā kolēģi tam uzdod darbu.", synonyms: ["asana", "help", "pamācība", "instrukcija", "how to", "kā", "gmail", "agentmail", "e-pasts", "email", "bots", "bot", "guest", "viesis", "token", "atslēga"] },
 	{ id: "components", group: "lietotne", label: "Komponentes", intro: "Revit MCP, BimCraft un CadCraft: vai tie ir gatavi, un Revit spraudņa ielikšana.", synonyms: ["components", "revit", "bimcraft", "cadcraft", "add-in", "integrations", "integrācijas"] },
 ];
 
@@ -96,7 +99,9 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
 	{ id: "components.revit", page: "components", anchor: "revit", label: "Revit MCP", synonyms: ["revit", "mcp", "savienojums", "connection", "modelis", "model"] },
 	{ id: "components.addins", page: "components", anchor: "addins", label: "Revit spraudnis", synonyms: ["add-in", "addin", "plugin", "spraudnis", "ielikt", "install", "revit 2026", "revit 2025"] },
 	{ id: "components.bimcraft", page: "components", anchor: "bimcraft", label: "BimCraft", synonyms: ["3d", "ifc", "viewer", "skats", "bridge", "tilts"] },
-	// Lietotne · Asana
+	// Asana · Pamācība
+	{ id: "asana.help", page: "asanaHelp", anchor: "asana-help-how", label: "Asana pamācība: bota e-pasts, konts un pieslēgšana", topFor: ["asana help", "asana pamācība", "how to connect asana"], synonyms: ["asana", "help", "pamācība", "gmail", "agentmail", "e-pasts", "email", "bots", "kā pieslēgt", "how to"] },
+	// Asana · Savienojums
 	{ id: "asana.bot", page: "asana", anchor: "asana-bot", label: "Aģenta bota konts (Asana)", topFor: ["asana", "asana bot"], synonyms: ["asana", "bot", "bots", "pat", "personal access token", "token", "atslēga", "guest", "viesis", "AI · ", "worker"] },
 	{ id: "asana.schedule", page: "asana", anchor: "asana-schedule", label: "Asana pārbaudes grafiks", synonyms: ["asana", "poll", "hourly", "katru stundu", "grafiks", "schedule", "timer", "taimeris", "daily", "katru dienu", "check now", "pārbaudīt tagad"] },
 	{ id: "asana.autonomy", page: "asana", anchor: "asana-safety", label: "Asana darbu patstāvība un uzdevēji", synonyms: ["asana", "auto", "autonomy", "patstāvība", "allowlist", "requesters", "uzdevēji", "drošība", "security", "daily cap", "limits"] },

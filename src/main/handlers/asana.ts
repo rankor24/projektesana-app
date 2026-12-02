@@ -1,4 +1,4 @@
-// The IPC calls of Iestatījumi → Lietotne → Asana and Grafiks → Asana. They go through the one AsanaWorkerService main also runs as the
+// The IPC calls of Iestatījumi → Asana → Savienojums and Grafiks → Asana. They go through the one AsanaWorkerService main also runs as the
 // timer (main/asana-worker.ts); tests and the contract test get one that is never started.
 import { AsanaWorkerService } from "../asana-worker.js";
 import type { AgentSession } from "../../agent/session.js";

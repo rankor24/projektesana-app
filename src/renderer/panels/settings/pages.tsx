@@ -16,6 +16,7 @@ import { windows } from "../../windows";
 import { ClaudeSignIn } from "../ClaudeSignIn";
 import { TeamEditor } from "../Agenti";
 import { AsanaPage } from "./AsanaSettings";
+import { AsanaHelpPage } from "./AsanaHelp";
 import type { SettingsCtx } from "./data";
 
 /** One anchored block of a page. */
@@ -63,6 +64,8 @@ export function SettingsPageBody({ page, x }: { page: SettingsPageId; x: Setting
 			return <ComponentsPage x={x} />;
 		case "asana":
 			return <AsanaPage />;
+		case "asanaHelp":
+			return <AsanaHelpPage />;
 	}
 }
 

@@ -60,7 +60,7 @@ export function AsanaQueue() {
 			{err && <div className="err">{err}</div>}
 			{st.data?.lastError && <div className="err small">{st.data.lastError}</div>}
 			{q.error ? <Err error={q.error} /> : null}
-			{!s?.enabled && !st.loading && <Empty title={tr("Asana bots nav ieslēgts")}>{tr("Iestatījumi → Lietotne → Asana: ielīmē bota atslēgu, Pārbaudīt un ieslēdz darbu.")}</Empty>}
+			{!s?.enabled && !st.loading && <Empty title={tr("Asana bots nav ieslēgts")}>{tr("Iestatījumi → Asana → Savienojums: ielīmē bota atslēgu, Pārbaudīt un ieslēdz darbu.")}</Empty>}
 			{s?.enabled && live.length === 0 && !q.loading && <div className="dim small">{tr("Botam uzdotu atvērtu uzdevumu nav.")}</div>}
 			{live.map((r) => (
 				<QueueLine key={r.taskGid} r={r} busy={busy} act={act} />
@@ -85,7 +85,7 @@ export function AsanaQueue() {
 				)}
 			</div>
 			{!st.data?.humanToken ? (
-				<div className="dim small">{tr("Tava paša Asana nav pieslēgta (Iestatījumi → Lietotne → Asana → Mana Asana).")}</div>
+				<div className="dim small">{tr("Tava paša Asana nav pieslēgta (Iestatījumi → Asana → Savienojums → Mana Asana).")}</div>
 			) : mine.error ? (
 				<Err error={mine.error} />
 			) : (mine.data ?? []).length === 0 && !mine.loading ? (

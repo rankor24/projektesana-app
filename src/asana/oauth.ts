@@ -58,7 +58,7 @@ const PAGE = (title: string, text: string) =>
 /** The whole sign-in: a loopback server on the fixed port, the browser to Asana, the code back, the token exchange. Ends on success, an Asana
  *  refusal, a wrong state, or after `timeoutMs`. Only one runs at a time per port (a second start fails at listen). */
 export async function signIn(o: { clientId: string; clientSecret: string; port: number; openUrl: (url: string) => void; fetch?: typeof fetch; timeoutMs?: number }): Promise<TokenSet> {
-	if (!o.clientId.trim()) throw new Error("Asana OAuth klienta ID nav iestatīts (Iestatījumi → Lietotne → Asana).");
+	if (!o.clientId.trim()) throw new Error("Asana OAuth klienta ID nav iestatīts (Iestatījumi → Asana → Savienojums).");
 	if (!o.clientSecret.trim()) throw new Error("Asana OAuth klienta noslēpums nav ievadīts.");
 	const { verifier, challenge } = pkcePair();
 	const state = b64url(randomBytes(24));

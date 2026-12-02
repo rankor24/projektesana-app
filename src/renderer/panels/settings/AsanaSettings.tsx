@@ -1,4 +1,4 @@
-// Iestatījumi → Lietotne → Asana: five blocks. 1 the bot account (its key, Pārbaudīt, the workspace, the worker on/off); 2 when the app
+// Iestatījumi → Asana → Savienojums: five blocks. 1 the bot account (its key, Pārbaudīt, the workspace, the worker on/off); 2 when the app
 // looks at Asana (hourly, fixed times, the button); 3 safety (Auto or confirm for Asana runs, whose tasks are taken without a click, the
 // daily cap, handing back); 4 the person's own Asana (Lane 1: shown only, never run); 5 which Asana project is which BD project.
 // Keys go in and are never shown again: the page sees only whether one is there (asana.status).
@@ -7,6 +7,7 @@ import { call, errText } from "../../bridge";
 import { Badge, Err, useLoad } from "../../ui";
 import { locale, tr, trDyn } from "../../i18n";
 import { POLL_CHOICES, type AsanaBotTest, type AsanaSettingsPatch, type AsanaStatus } from "../../../shared/asana-types";
+import { requestSettings } from "./settings-jump";
 
 function Block({ anchor, title, children }: { anchor: string; title: string; children: ReactNode }) {
 	return (
@@ -160,15 +161,10 @@ function BotBlock({ d, busy, run, save, setInfo }: { d: AsanaStatus; busy: boole
 				</Field>
 			)}
 			{d.botToken && !s.workspaceGid && !test && <div className="err small">{tr("Darbvieta nav izvēlēta: spied Pārbaudīt, lai izvēlētos.")}</div>}
-			<details>
-				<summary className="dim small">{tr("Kā izveidot bota kontu (vienreiz, ~3 min)")}</summary>
-				<ol className="small">
-					<li>{tr("Biroja ārējā pastkastē (ne @buvdizains.lv) izveido Asana kontu ar adresi, piemēram, bd.projektesana+vards@gmail.com; nosaukums «AI · Vārds». Cits domēns = bezmaksas viesis (Guest), nevis maksas vieta.")}</li>
-					<li>{tr("Uzaicini to kā viesi uz biroja Asana komandu vai uz konkrētiem projektiem.")}</li>
-					<li>{tr("Ielogojies kā bots → app.asana.com/0/my-apps → Personal access token → ielīmē šeit → Pārbaudīt.")}</li>
-					<li>{tr("Kolēģi uzdevumu botam uzdod kā cilvēkam: Assignee = «AI · Vārds». Virsraksta sākums [AR], [BK], [EKS]… izvēlas aģentu; citādi BPV.")}</li>
-				</ol>
-			</details>
+			<div className="row">
+				{!d.botToken && <span className="dim small">{tr("Vēl nav bota? Soli pa solim ar Gmail vai AgentMail piemēru:")}</span>}
+				<button className="ghost small" onClick={() => requestSettings({ page: "asanaHelp", anchor: "asana-help-how" })}>{tr("Pamācība →")}</button>
+			</div>
 		</Block>
 	);
 }

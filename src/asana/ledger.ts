@@ -357,7 +357,7 @@ export const isCheckTask = (name: string): boolean => /\b(p[aā]rbaud|atskait|re
 
 /** The texts the worker posts besides the summary. */
 export const NOTICES = {
-	unmatched: (project: string) => `Projekts «${project || "bez projekta"}» nav piesaistīts šim datoram, tāpēc uzdevumu nesāku. Piesaisti to: Projektēšanas lietotne → Iestatījumi → Lietotne → Asana → Projektu sasaiste.`,
+	unmatched: (project: string) => `Projekts «${project || "bez projekta"}» nav piesaistīts šim datoram, tāpēc uzdevumu nesāku. Piesaisti to: Projektēšanas lietotne → Iestatījumi → Asana → Savienojums → Projektu sasaiste.`,
 	confirm: "Darbs gaida apstiprinājumu lietotnē (Gaida tevi): šo soli aģents pats nedrīkst izdarīt. Turpināšu, kad tas būs apstiprināts.",
 	failed: (why: string) => `Darbu neizdevās pabeigt: ${cut(why, 400)}. Uzdevums atdots atpakaļ.`,
 	revit: "Darbs gaida: Revit izmaiņu lietotne neizpildīja, jo šajā datorā aktīvais Revit dokuments nav šī projekta darba kopija (_WORK.rvt) vai ir atvērtas vairākas Revit sesijas. Lietotne pati modeli neatver un nepārslēdz. Atver darba kopiju un atbildi šeit, lai turpinātu.",
