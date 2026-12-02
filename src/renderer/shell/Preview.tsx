@@ -8,7 +8,6 @@ import type { Source } from "../../core/model";
 import { activeTab, targetLabel, type ViewTarget } from "../../shared/viewer";
 import { call } from "../bridge";
 import { SourcePdf } from "../preview/SourcePdf";
-import { PdfView } from "../preview/PdfView";
 import { IfcView } from "../preview/IfcView";
 import { SheetCompare } from "../preview/SheetCompare";
 import { DwgCompareView, DwgView } from "../preview/DwgView";
@@ -136,8 +135,9 @@ function ViewPane({ target, paneIndex, focused, sources, loading }: { target: Vi
 	if (target.kind === "ifc") return <IfcView projectId={projectId} key={target.path} name={target.label} load={modelLoad(target.path)} paneIndex={paneIndex} focused={focused} />;
 	if (target.kind === "compare" && target.mode === "ifc")
 		return <IfcView projectId={projectId} key={`${target.a}|${target.b}`} name={target.aLabel} load={modelLoad(target.a)} compareWith={{ name: target.bLabel, load: modelLoad(target.b) }} paneIndex={paneIndex} focused={focused} />;
-	// a PDF from the Faili tab that the scan did not register: view only, no pins or geometry (those hang on a source)
-	if (target.kind === "pdf") return <PdfView key={target.path} load={() => call("sheets.bytes", projectId, target.path)} title={target.label} onPage={(pg) => focused && ui.setView({ page: pg })} />;
+	// a PDF from the Faili tab that the scan did not register: the same view as a source, with the comment tools (pin, marks,
+	// sketch); its pins hang on its path, and there is no plan geometry (that is read from a scanned source)
+	if (target.kind === "pdf") return <SourcePdf key={target.path} projectId={projectId} sheet={target.path} title={target.label} paneIndex={paneIndex} focused={focused} />;
 	if (target.kind === "dwg") return <DwgView key={target.path} projectId={projectId} path={target.path} title={target.label} />;
 	if (target.kind === "compare" && target.mode === "dwg") return <DwgCompareView key={`${target.a}|${target.b}`} projectId={projectId} a={target.a} b={target.b} aLabel={target.aLabel} bLabel={target.bLabel} />;
 	if (target.kind === "compare" && target.mode === "text") return <TextCompare key={`${target.a}|${target.b}`} projectId={projectId} a={target.a} b={target.b} aLabel={target.aLabel} bLabel={target.bLabel} />;

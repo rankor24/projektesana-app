@@ -16,7 +16,11 @@ import { tr } from "../i18n";
 
 type Geo = Awaited<ReturnType<typeof call<"rooms.geometry">>>;
 
-export function SourcePdf({ projectId, sourceId, title, page, quote, paneIndex = 0, focused = true }: { projectId: string; sourceId: string; title: string; page?: number; quote?: string; paneIndex?: number; focused?: boolean }) {
+export function SourcePdf({ projectId, sourceId, sheet, title, page, quote, paneIndex = 0, focused = true }: { projectId: string; sourceId?: string; sheet?: string; title: string; page?: number; quote?: string; paneIndex?: number; focused?: boolean }) {
+	// a scanned source (sourceId) or a project file the scan did not register (sheet: its path, e.g. a sheet PDF from Faili or
+	// Versijas): both get the comment tools; the file's pins hang on its path, and only a source has the plan geometry
+	const key = sourceId ?? `sheet:${sheet ?? ""}`;
+	const where = sourceId ? { sourceId } : { sheet };
 	const [geo, setGeo] = useState<Geo | null>(null);
 	const [geoOn, setGeoOn] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
@@ -63,10 +67,11 @@ export function SourcePdf({ projectId, sourceId, title, page, quote, paneIndex =
 		viewerActions.set(a);
 		return () => viewerActions.clear(a);
 	}, [focused, shape, drawn.length]);
-	const belongs = useCallback((p: Pin) => "sourceId" in p.target && p.target.sourceId === sourceId, [sourceId]);
+	const belongs = useCallback((p: Pin) => (sourceId ? "sourceId" in p.target && p.target.sourceId === sourceId : "sheet" in p.target && !("sourceId" in p.target && p.target.sourceId) && p.target.sheet === sheet), [sourceId, sheet]);
 	const pins = useFilePins(projectId, belongs);
 	const toggleGeo = async () => {
 		if (geoOn) return setGeoOn(false);
+		if (!sourceId) return;
 		try {
 			setGeo(geo ?? (await call("rooms.geometry", projectId, sourceId)));
 			setGeoOn(true);
@@ -88,22 +93,24 @@ export function SourcePdf({ projectId, sourceId, title, page, quote, paneIndex =
 			<div style={{ display: "flex", flex: 1, minHeight: 0 }}>
 				<div className="fill-col" style={{ minWidth: 0 }}>
 					<PdfView
-						key={sourceId}
-						load={() => call("sources.bytes", projectId, sourceId)}
+						key={key}
+						load={() => (sourceId ? call("sources.bytes", projectId, sourceId) : call("sheets.bytes", projectId, sheet ?? ""))}
 						sourceId={sourceId}
+						sheet={sourceId ? undefined : sheet}
 						title={title}
 						initialPage={jump}
 						highlight={quote}
 						onQuote={(k) => factReview.quoteFound(k)}
 						onPage={(pg) => {
 							if (focused) ui.setView({ page: pg });
-							viewer.pageChanged(paneIndex, sourceId, pg);
+							if (sourceId) viewer.pageChanged(paneIndex, sourceId, pg);
 						}}
 						markup={{ shape, shown: (pg) => [...pins.items.filter(({ pin }) => "page" in pin.target && pin.target.page === pg).flatMap(({ pin }) => pin.markup ?? []), ...drawn.filter((d) => d.page === pg).map((d) => d.m)], onDone: (pg, m) => setDrawn((d) => [...d, { page: pg, m }]) }}
 						sketchNote={note}
 						onSketchSent={() => (setNote(""), setMsg(null))}
 						control={control}
 						toolbar={
+							sourceId && (
 							<>
 								<button className={geoOn ? "primary" : ""} onClick={toggleGeo} title="Plāna līnijas no vektoru PDF">
 									Ģeometrija
@@ -114,12 +121,13 @@ export function SourcePdf({ projectId, sourceId, title, page, quote, paneIndex =
 									</button>
 								)}
 							</>
+							)
 						}
 						onPageClick={(pg, x, y) => {
 							if (!note.trim()) return setErr(tr("Spied Piezīme komentāru rīkos, ieraksti tekstu, tad klikšķini lapā."));
 							setErr(null);
 							const marks = drawn.filter((d) => d.page === pg).map((d) => d.m);
-							call("pins.add", projectId, { sourceId, page: pg, x, y }, note.trim(), marks.length ? { intent: "mark", markup: marks } : undefined)
+							call("pins.add", projectId, { ...where, page: pg, x, y }, note.trim(), marks.length ? { intent: "mark", markup: marks } : undefined)
 								.then((p) => (setNote(""), setMsg(null), setDrawn((d) => d.filter((x) => x.page !== pg)), setActive(p.id), control.current?.setMode("text"), pins.reload()))
 								.catch((e) => setErr(errText(e)));
 						}}

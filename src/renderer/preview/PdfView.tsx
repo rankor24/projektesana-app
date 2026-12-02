@@ -4,7 +4,7 @@ import { PDF_WASM_URL } from "../pdf-assets";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { pdfSketchFocus, regionFocus, textFocus } from "../../shared/focus-items";
+import { pdfSketchFocus, regionFocus, textFocus, type PdfRef } from "../../shared/focus-items";
 import { errText } from "../bridge";
 import { ui } from "../state";
 import type { Markup } from "../../core/model";
@@ -31,6 +31,7 @@ export interface PdfControl {
 export function PdfView({
 	load,
 	sourceId,
+	sheet,
 	title,
 	initialPage,
 	overlay,
@@ -47,6 +48,8 @@ export function PdfView({
 	load: () => Promise<Uint8Array>;
 	/** absent = a file that is not a source: nothing to point the agent at, so selections stay out of the Fokuss */
 	sourceId?: string;
+	/** a project file the scan did not register (its path): selections go to the Fokuss by path, as a source's go by id */
+	sheet?: string;
 	title: string;
 	initialPage?: number;
 	overlay?: (page: number, size: PageSize) => ReactNode;
@@ -74,6 +77,8 @@ export function PdfView({
 	}, [page]); // eslint-disable-line react-hooks/exhaustive-deps
 	const [zoom, setZoom] = useState<number | "fit">("fit");
 	const [mode, setMode] = useState<PdfMode>("text");
+	// what the Fokuss points at: the source, else the file by its path (null = nothing to point at)
+	const ref: PdfRef | null = sourceId ?? (sheet ? { sheet } : null);
 	useEffect(() => {
 		if (!control) return;
 		const c: PdfControl = { setMode };
@@ -106,7 +111,7 @@ export function PdfView({
 			void task?.destroy();
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [sourceId]);
+	}, [sourceId, sheet]);
 
 	useEffect(() => {
 		if (initialPage) setPage(initialPage);
@@ -165,7 +170,7 @@ export function PdfView({
 	const onMouseUp = () => {
 		if (mode !== "text") return;
 		const sel = window.getSelection()?.toString() ?? "";
-		if (sourceId && sel.trim().length >= 3) ui.focusAdd(textFocus(sourceId, title, page, sel));
+		if (ref && sel.trim().length >= 3) ui.focusAdd(textFocus(ref, title, page, sel));
 	};
 
 	const rel = (e: React.MouseEvent) => {
@@ -180,7 +185,7 @@ export function PdfView({
 		const w = Math.abs(drag.x1 - drag.x0);
 		const h = Math.abs(drag.y1 - drag.y0);
 		setDrag(null);
-		if (w < 0.005 || h < 0.005 || !sourceId) return;
+		if (w < 0.005 || h < 0.005 || !ref) return;
 		const box = textDiv.current.getBoundingClientRect();
 		const inside = [...textDiv.current.querySelectorAll("span")]
 			.filter((s) => {
@@ -192,10 +197,10 @@ export function PdfView({
 			.map((s) => s.textContent ?? "")
 			.join(" ");
 		if (mode === "sketch") {
-			ui.focusAdd(pdfSketchFocus(sourceId, title, page, { x, y, w, h }, inside, sketchNote ?? ""));
+			ui.focusAdd(pdfSketchFocus(ref, title, page, { x, y, w, h }, inside, sketchNote ?? ""));
 			onSketchSent?.();
 			setMode("text");
-		} else ui.focusAdd(regionFocus(sourceId, title, page, { x, y, w, h }, inside));
+		} else ui.focusAdd(regionFocus(ref, title, page, { x, y, w, h }, inside));
 	};
 
 	const n = doc?.numPages ?? 0;
@@ -215,7 +220,7 @@ export function PdfView({
 				<span className="dim small">{size ? `${Math.round(size.scale * 100)}%` : ""}</span>
 				<span className="grow" />
 				<button className={mode === "text" ? "primary" : ""} onClick={() => setMode("text")} title={tr("Iezīmē tekstu — tas nonāk Fokusā")}>{tr("Teksts")}</button>
-				{sourceId && <button className={mode === "region" ? "primary" : ""} onClick={() => setMode("region")} title={tr("Velc taisnstūri — apgabals nonāk Fokusā")}>{tr("Apgabals")}</button>}
+				{ref && <button className={mode === "region" ? "primary" : ""} onClick={() => setMode("region")} title={tr("Velc taisnstūri — apgabals nonāk Fokusā")}>{tr("Apgabals")}</button>}
 				{toolbar}
 				{/* the pin and the sketch are comment tools: they live in the comment tool window (D6), not here */}
 			</div>
