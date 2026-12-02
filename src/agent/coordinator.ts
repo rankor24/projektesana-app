@@ -8,7 +8,9 @@
 //   - the Chief's ceiling: the tool level a message carries (`Message.level`) caps the run it starts (core/chief.ts `minLevel`; docs/approval-levels.md).
 // No Electron imports: the runner, the stores and the sink are injected.
 import type { AgentSpec } from "../shared/agent-types.js";
-import type { FocusItem } from "../shared/api.js";
+import type { ChatMail, FocusItem } from "../shared/api.js";
+import { chatMailOf } from "../shared/a2a.js";
+import { autoPowers } from "../shared/auto-mode.js";
 import { LEAD_ID, type IncidentView, type SteerView, type PauseTarget, type Thread, type RunMeta, type StartInput, type QueueView, type WaitingItem, type Wave } from "../shared/thread-types.js";
 import { waitingItems } from "../shared/waiting.js";
 import type { RunEvent, Settings } from "../shared/types.js";
@@ -464,11 +466,14 @@ export class Coordinator {
 		// the ceiling the work came with (the Chief's level flows down) and who handed it out (pausing them stops it)
 		let levelCap: Level | undefined;
 		let askedBy: string[] = [];
+		// the messages as the transcript keeps them: the chat shows them as agent mail with a way to the sender's thread, not as the user's words
+		let chatMail: ChatMail[] = [];
 		if (mail && ids.length) {
 			try {
 				const ms = mail.messages();
 				levelCap = levelOfMessages(ids, ms);
 				askedBy = [...new Set(ms.filter((m) => ids.includes(m.id)).map((m) => m.from))];
+				chatMail = chatMailOf(ids, ms, mail.topics(), limitsOf(this.d.settings()).taskIterations);
 			} catch {
 				// an unreadable mailbox: the run goes on at its agent's own ceiling
 			}
@@ -482,7 +487,7 @@ export class Coordinator {
 			throw e;
 		}
 		// the run is going: the messages it reads are delivered
-		this.setMail(item.projectId, ids, "delivered");
+		this.setMail(item.projectId, ids, "delivered", runId);
 		// eks has begun: the "start eks" card of Gaida tevi (R48) is out of date now, not at the next unrelated change
 		if (thread.agent === EKS) this.waitingChanged();
 		// the run is counted when it starts, whatever started it
@@ -517,7 +522,8 @@ export class Coordinator {
 				// Auto mode (Settings.autoApprove, the button in the chat): the card is not shown. This is asked only after every refusal that no click lifts has been made
 				// (the gate's `never` and office-folder `deny`, the working-copy check), and the batch the user keeps (tools/levels.ts autoMayApprove) still asks.
 				// an Asana run carries its own Auto setting (main/asana-worker.ts): it wins over the button for this thread, both ways
-				if ((this.d.autoFor?.(thread.id, wave) ?? this.d.settings().autoApprove === true) && autoMayApprove(req.batch)) return resolve(true);
+				// the ekspertīze agent's cards are not answered by Auto (shared/auto-mode.ts AUTO_EXEMPT_AGENTS)
+				if (autoPowers(thread.agent, this.d.autoFor?.(thread.id, wave) ?? this.d.settings().autoApprove === true) && autoMayApprove(req.batch)) return resolve(true);
 				// the gate numbers its confirmations per run (c1, c2…), so two runs both ask "c1": the id the window sees names the run too
 				const id = `${runId}:${req.id}`;
 				// the list shows the same text the `confirm` event carries
@@ -580,7 +586,7 @@ export class Coordinator {
 		live.say = emit;
 		live.wrapUp = wrapUp;
 		live.done = this.d.runner
-			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer })
+			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), ...(chatMail.length ? { mail: chatMail } : {}), wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer })
 			.then(
 				(r) => {
 					ok = r.ok;
@@ -994,11 +1000,11 @@ export class Coordinator {
 	}
 
 	/** Sets the state of those of `ids` that are still waiting (`queued`); a message already delivered, failed or stopped is left as it is. Never throws. */
-	private setMail(projectId: string | null, ids: readonly string[], state: Message["state"]): void {
+	private setMail(projectId: string | null, ids: readonly string[], state: Message["state"], run?: string): void {
 		const mb = this.d.mail?.(projectId);
 		if (!mb || !ids.length) return;
 		try {
-			for (const m of mb.messages()) if (ids.includes(m.id) && m.state === "queued") mb.setState(m.id, state);
+			for (const m of mb.messages()) if (ids.includes(m.id) && m.state === "queued") mb.setState(m.id, state, run);
 		} catch {
 			// a locked file: the message stays queued and the next wake looks at it again
 		}
@@ -1331,6 +1337,8 @@ export class Coordinator {
 			}
 			// a thread with its own Auto setting switched off (an Asana run in confirm mode) keeps its cards
 			if (this.d.autoFor?.(c.live.thread.id, c.live.wave) === false) continue;
+			// the ekspertīze agent's cards stay with the user when Auto is switched on, as they do while it is on (shared/auto-mode.ts)
+			if (!autoPowers(c.live.thread.agent, true)) continue;
 			if (Array.isArray(batch) && batch.length > 0 && autoMayApprove(batch)) this.confirm(id, true);
 		}
 	}

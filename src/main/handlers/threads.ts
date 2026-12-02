@@ -40,6 +40,8 @@ export function threadHandlers(d: ThreadDeps): Pick<Handlers, Extract<keyof Hand
 		"threads.holdEdit": (threadId, projectId, text) => d.session.holdEdit(threadId, projectId, text),
 		"threads.holdSend": (threadId, projectId) => d.session.holdSend(threadId, projectId),
 		"threads.history": (threadId, projectId) => d.session.threadHistory(threadId, projectId),
+		"threads.context": (threadId, projectId, draft) => d.session.threadContext(threadId, projectId, draft),
+		"threads.compact": (threadId, projectId) => d.session.compactThread(threadId, projectId),
 		"threads.stop": (threadId) => d.session.stopThread(threadId),
 		"threads.close": (threadId, projectId) => d.session.closeThread(threadId, projectId),
 		"threads.export": (threadId, projectId, format) => {

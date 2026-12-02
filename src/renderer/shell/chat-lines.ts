@@ -2,14 +2,17 @@
 // from its first event, whether or not its conversation is on screen. The dock reads the buffer when it comes back to a run that went
 // on while another conversation (or another page) was shown, so the start of the answer is not lost. A run's buffer goes when it ends:
 // the saved history has the answer from then on.
-import type { ChatAttachmentRef } from "../../shared/api";
+import type { ChatAttachmentRef, ChatEntry, ChatMail, RunRecord } from "../../shared/api";
 import { fmtTokens } from "../../shared/tokens";
 import type { RunEvent } from "../../shared/types";
 import { on } from "../bridge";
 import { tr } from "../i18n";
 
 export type Line =
-	| { kind: "user"; text: string; attachments?: ChatAttachmentRef[] }
+	/** `mail`: not the user's words but other agents' mail that started the run (drawn as a mail card) */
+	| { kind: "user"; text: string; attachments?: ChatAttachmentRef[]; mail?: ChatMail[] }
+	/** a finished run as the transcript kept it (after a restart the activity lines are gone): its steps and helpers, folded */
+	| { kind: "pastRun"; run: RunRecord }
 	| { kind: "assistant"; text: string; thinking?: string }
 	/** the run card of one run: its steps come from the activity feed */
 	| { kind: "run"; runId: string; queued?: boolean }
@@ -42,6 +45,9 @@ export function apply(ls: Line[], e: RunEvent): Line[] {
 		case "steered":
 			// a message the user wrote while the agent answered has reached it: it is a line of the chat now (a run started for it puts it above its card, see `placeSteered`)
 			return [...ls, steeredLine(e)];
+		case "mail":
+			// the run was started by other agents' mail: a mail card (above the run's card, see `placeSteered`)
+			return [...ls, mailLine(e)];
 		case "confirm":
 			return [...ls, { kind: "confirm", id: e.id, tool: e.tool, batch: e.batch }];
 		case "retry": {
@@ -61,6 +67,10 @@ export function apply(ls: Line[], e: RunEvent): Line[] {
 }
 
 const steeredLine = (e: Extract<RunEvent, { type: "steered" }>): Line => ({ kind: "user", text: e.text, ...(e.attachments?.length ? { attachments: e.attachments } : {}) });
+const mailLine = (e: Extract<RunEvent, { type: "mail" }>): Line => ({ kind: "user", text: e.text, mail: e.mail });
+
+/** The run's first event names what it was started for (a held message, other agents' mail): that line goes above the card. */
+export const startsRun = (e: RunEvent): e is Extract<RunEvent, { type: "steered" | "mail" }> => (e.type === "steered" && !!e.starts) || e.type === "mail";
 
 /** The lines of a run that is picked up after it began: a message it was started to deliver goes above the run's card, the rest below it. */
 export function runLines(runId: string, streamed: Line[]): Line[] {
@@ -70,9 +80,17 @@ export function runLines(runId: string, streamed: Line[]): Line[] {
 }
 
 /** A run that was started to deliver a held message says so with its first event; its card is already in the chat, so the message goes above the card. */
-export function placeSteered(ls: Line[], runId: string, e: Extract<RunEvent, { type: "steered" }>): Line[] {
+export function placeSteered(ls: Line[], runId: string, e: Extract<RunEvent, { type: "steered" | "mail" }>): Line[] {
+	const line = e.type === "mail" ? mailLine(e) : steeredLine(e);
 	const at = ls.findIndex((l) => l.kind === "run" && l.runId === runId);
-	return at < 0 ? [...ls, steeredLine(e)] : [...ls.slice(0, at), steeredLine(e), ...ls.slice(at)];
+	return at < 0 ? [...ls, line] : [...ls.slice(0, at), line, ...ls.slice(at)];
+}
+
+/** The chat lines of a stored transcript entry: a compaction, a request (the user's words or agent mail), an answer with the card of the run before it. */
+export function historyLines(m: ChatEntry): Line[] {
+	if (m.kind === "compaction") return [{ kind: "compact", phase: "past", text: `Saruna saspiesta: ${fmtTokens(m.tokens?.before ?? 0)} → ${fmtTokens(m.tokens?.after ?? 0)} tokeni`, summary: m.text, archive: m.archive }];
+	if (m.role === "user") return [{ kind: "user", text: m.text, ...(m.attachments?.length ? { attachments: m.attachments } : {}), ...(m.mail?.length ? { mail: m.mail } : {}) }];
+	return [...(m.run ? [{ kind: "pastRun" as const, run: m.run }] : []), { kind: "assistant", text: m.text }];
 }
 
 const buffers = new Map<string, Line[]>();

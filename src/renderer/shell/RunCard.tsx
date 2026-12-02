@@ -2,7 +2,8 @@
 // what came back), each proposed fact with its quote and a link to the page, and what the run changed in the project.
 // Steps and the run box follow konkurss-app src/renderer/screens/ActivityPanel.tsx (Run, Step).
 import { useEffect, useRef, useState } from "react";
-import { changesText, isRunning, KIND_LABEL, type ActKind, type Activity, type RunSummary } from "../../shared/activity";
+import { changesText, isRunning, KIND_LABEL, lanesOf, type ActKind, type ActStatus, type Activity, type LaneView, type RunSummary } from "../../shared/activity";
+import type { RunRecord } from "../../shared/api";
 import { spanText } from "../../shared/agent-log";
 import { heartbeatState } from "../../shared/log-view";
 import { fmtTokens, usageText } from "../../shared/tokens";
@@ -164,9 +165,12 @@ export function RunCard({ lines }: { lines: Activity[]; latest?: boolean }) {
 	const end = lines.find((l) => l.kind === "done" || l.kind === "error");
 	const running = isRunning(lines);
 	const summary = summaryOf(lines);
-	const steps = lines.filter((l) => l.kind === "tool" || l.kind === "thinking" || l.kind === "note" || l.kind === "confirm" || (l.kind === "error" && !!l.text));
+	// a helper's or specialist's lines are its own nested card (LaneCard), not steps of the run
+	const steps = lines.filter((l) => !l.lane && (l.kind === "tool" || l.kind === "thinking" || l.kind === "note" || l.kind === "confirm" || (l.kind === "error" && !!l.text)));
 	const lastStep = steps[steps.length - 1];
-	const lanesCount = new Set(lines.filter((l) => l.lane).map((l) => l.lane!.id)).size;
+	// a lane still "running" in a run that ended lost its end line (the activity buffer moved on, or the run was stopped): it is not working any more
+	const lanes = lanesOf(lines).map((l) => (!running && l.status === "running" ? { ...l, status: "stopped" as const } : l));
+	const lanesCount = lanes.length;
 
 	// open while it runs, auto-collapse once finished; the person's own open/close wins from then on
 	const [open, setOpen] = useState(running);
@@ -247,6 +251,13 @@ export function RunCard({ lines }: { lines: Activity[]; latest?: boolean }) {
 			)}
 			{summary && <Chips s={summary} />}
 			<ViewerChips lines={lines} />
+			{lanes.length > 0 && (
+				<div className="run-lane-cards">
+					{lanes.map((l) => (
+						<LaneCard key={l.id} lane={l} runId={start?.run ?? lines[0].run} />
+					))}
+				</div>
+			)}
 			<div
 				className="run-steps"
 				ref={box}
@@ -282,5 +293,109 @@ function ViewerChips({ lines }: { lines: Activity[] }) {
 			))}
 			{err && <span className="err small">{err}</span>}
 		</div>
+	);
+}
+
+/** One helper or specialist of a run, nested in the run's card: what it was asked, every step it took (not only the newest), what it reported, and its log.
+ *  Open while it works; folded once done unless the person opened it. */
+export function LaneCard({ lane, runId }: { lane: LaneView; runId: string }) {
+	const running = lane.status === "running";
+	const [open, setOpen] = useState<boolean | null>(null);
+	const isOpen = open ?? running;
+	const who = lane.agent ? `${lane.agent} · ${lane.label}` : lane.label;
+	return (
+		<details className={`lane-card ${lane.status}`} open={isOpen} onToggle={(e) => e.currentTarget.open !== isOpen && setOpen(e.currentTarget.open)}>
+			<summary className="lane-head">
+				<Mark status={lane.status} />
+				<span className="lane-who" title={who}>
+					↳ {who}
+				</span>
+				<span className="dim small lane-stats">{lane.stats ?? tr("{n} soļi", { n: lane.steps.length })}</span>
+				<button
+					className="ghost small"
+					title={tr("Atvērt žurnālā")}
+					onClick={(e) => {
+						e.preventDefault();
+						e.stopPropagation();
+						windows.openLog(runId);
+					}}
+				>
+					{tr("Žurnāls")} ↗
+				</button>
+			</summary>
+			{lane.brief && (
+				<div className="lane-brief">
+					<span className="dim small">{tr("Uzdevums:")}</span> {lane.brief}
+				</div>
+			)}
+			{lane.steps.length > 0 && (
+				<ol className="lane-steps">
+					{lane.steps.map((st) => (
+						<li key={st.n} className={st.status}>
+							<span className="act-ic" aria-hidden>
+								{ICON[st.tool]}
+							</span>
+							<span className="grow">{st.text}</span>
+							<Mark status={st.status} />
+						</li>
+					))}
+				</ol>
+			)}
+			{running && lane.now && <div className="dim small lane-now">{lane.now}</div>}
+			{running && lane.steps.length === 0 && !lane.now && <div className="dim small lane-now">{tr("Sāk darbu…")}</div>}
+			{lane.report && (
+				<details className="lane-report">
+					<summary className="dim small">{tr("Atskaite")}</summary>
+					<pre className="act-pre">{lane.report}</pre>
+				</details>
+			)}
+		</details>
+	);
+}
+
+/** A finished run as the transcript kept it: the card of a run from before the app was restarted (its activity lines are gone). Folded to one line; its helpers inside. */
+export function PastRunCard({ run }: { run: RunRecord }) {
+	const lanes: LaneView[] = run.lanes.map((l) => {
+		const status: ActStatus = l.ok ? "ok" : "failed";
+		return {
+			id: l.id,
+			label: l.label,
+			...(l.agent ? { agent: l.agent } : {}),
+			status,
+			...(l.brief ? { brief: l.brief } : {}),
+			steps: l.tools.map((text, i) => ({ n: i + 1, text, tool: "other" as ActKind, status: "ok" as ActStatus })),
+			...(l.report ? { report: l.report } : {}),
+			stats: [tr("{n} soļi", { n: l.tools.length }), l.ms !== undefined ? duration(l.ms) : ""].filter(Boolean).join(" · "),
+		};
+	});
+	return (
+		<details className={`run-card past ${run.ok ? "done" : "failed"}`}>
+			<summary className="run-head">
+				{run.ok ? <span className="ok-mark">✓</span> : <span className="bad-mark">✗</span>}
+				<span className="run-title">{tr("Uzdevums")}</span>
+				{lanes.length > 0 && <span className="badge info">{tr("{n} palīgi", { n: lanes.length })}</span>}
+				<span className="dim small run-meta">{tr("{steps} soļi · {took}", { steps: run.steps, took: duration(run.ms) })}</span>
+				<button
+					className="ghost small run-log-btn"
+					title={tr("Atvērt žurnālā")}
+					onClick={(e) => {
+						e.preventDefault();
+						e.stopPropagation();
+						windows.openLog(run.runId);
+					}}
+				>
+					{tr("Žurnāls")} ↗
+				</button>
+			</summary>
+			{lanes.length > 0 ? (
+				<div className="run-lane-cards">
+					{lanes.map((l) => (
+						<LaneCard key={l.id} lane={l} runId={run.runId} />
+					))}
+				</div>
+			) : (
+				<div className="dim small run-foot">{tr("Soļu detaļas ir žurnālā.")}</div>
+			)}
+		</details>
 	);
 }

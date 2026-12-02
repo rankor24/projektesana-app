@@ -45,6 +45,7 @@ import {
 } from "../asana/ledger.js";
 import type { AsanaBotTest, AsanaPersonalTask, AsanaQueueRow, AsanaSettings, AsanaState, AsanaStatus } from "../shared/asana-types.js";
 import type { AsanaProjectRow, ChatEntry } from "../shared/api.js";
+import { stripMailTags } from "../shared/a2a.js";
 import type { QueueView, RunMeta, Thread } from "../shared/thread-types.js";
 import type { RunEvent } from "../shared/types.js";
 
@@ -87,7 +88,8 @@ const STATES: AsanaState[] = ["queued", "needs_approval", "running", "waiting_ap
 
 /** The answer the run gave: the newest assistant line of the thread since the run started. */
 function lastAnswer(history: readonly ChatEntry[], sinceMs: number): string {
-	return [...history].reverse().find((e) => e.role === "assistant" && !e.kind && Date.parse(e.at) >= sinceMs)?.text ?? "";
+	// the handoff tags are for the app's chat (shared/a2a.ts): an Asana comment gets the line without the message id
+	return stripMailTags([...history].reverse().find((e) => e.role === "assistant" && !e.kind && Date.parse(e.at) >= sinceMs)?.text ?? "");
 }
 
 export class AsanaWorkerService {

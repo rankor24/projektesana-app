@@ -157,7 +157,12 @@ export class AgentLog {
 				return void this.add(st, "confirm", e.tool, { text: pretty(e.batch), id: e.id }, lane, at);
 			case "retry":
 				return void this.add(st, "retry", `attempt ${e.attempt}/${e.of}, again in ${Math.round(e.delayMs / 1000)} s`, { text: e.message }, lane, at);
+			case "mail":
+				// the text is the run's prompt, logged as such when the run starts: only who sent it here
+				return void this.add(st, "note", `started by agent mail: ${e.mail.map((m) => `${m.from} · ${m.kind}${m.taskId ? ` ${m.taskId}` : ""}`).join(", ")}`, {}, lane, at);
 			case "lane":
+				// a step's result comes back as the same step with `ok`: the lane's own entries have the call and its answer already
+				if (e.phase === "step" && e.n !== undefined && e.ok !== undefined) return;
 				return void this.add(st, "lane", `${e.phase}: ${e.agent ? `${e.agent}: ` : ""}${e.label}`, { text: e.report ?? e.text, ...(e.ok !== undefined ? { ok: e.ok } : {}) }, { id: e.id, label: e.label, ...(e.agent ? { agent: e.agent } : {}) }, at);
 			case "check":
 				return void this.add(st, "check", `${e.phase} ${e.n}/${e.of} · ${e.by}${e.verdict ? ` · ${e.verdict}` : ""}`, { text: e.report }, lane, at);

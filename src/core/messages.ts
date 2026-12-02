@@ -355,9 +355,10 @@ export class Mailbox {
 		return msg;
 	}
 
-	setState(id: string, s: Message["state"]): void {
+	/** `run`: the run that read it (a delivery), kept on the message */
+	setState(id: string, s: Message["state"], run?: string): void {
 		const m = this.messages().find((x) => x.id === id);
 		if (!m) throw new Error(`Ziņa ${id} nav atrasta.`);
-		this.append({ ...m, state: s });
+		this.append({ ...m, state: s, ...(run ? { run } : {}) });
 	}
 }

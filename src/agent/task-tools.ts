@@ -21,6 +21,7 @@ import { checkEscalation, ESCALATION_REASONS, renderEscalation, type Escalation 
 import { limitsOf } from "../core/messages.js";
 import type { IncidentView } from "../shared/thread-types.js";
 import { oneOf, processNow, result, strs, type MailDeps } from "./mail.js";
+import { mailTag } from "../shared/a2a.js";
 
 const assignSchema = Type.Object({
 	to: Type.String({ description: "Agent id." }),
@@ -96,7 +97,7 @@ export function taskTools(d: MailDeps, o: { chief: boolean }): AgentTool<any>[] 
 				wave: d.self.wave, topic: task.topic, from: d.self.agent, to: task.from, kind: "reply", text: (p.results ?? []).join("; "), refs: [], fromThread: d.self.threadId, toThread: task.fromThread, depth: d.self.depth + 1,
 				reply: { id: task.task.id, status: p.status, results: p.results ?? [], questions: p.questions ?? [], decisions: p.decisions ?? [], risks: p.risks },
 			});
-			d.note(`\n[lietotne] ATBILDE ${task.task.id} → ${task.from} (${p.status})`);
+			d.note(`\n[lietotne] ATBILDE ${task.task.id} → ${task.from} (${p.status})${mailTag(msg.id)}`);
 			d.enqueue();
 			return result(`ATBILDE ${task.task.id} nosūtīta (${msg.id}). Pabeidz savu gājienu.`);
 		},
@@ -150,10 +151,10 @@ export function taskTools(d: MailDeps, o: { chief: boolean }): AgentTool<any>[] 
 				task: { id, ...(stage ? { stage } : {}), goal: p.goal.trim(), context: p.context ?? [], expects: p.expects.trim(), iteration, ...(p.limits?.trim() ? { limits: p.limits.trim() } : {}) },
 				...(level ? { level } : {}),
 			};
-			d.mailbox.add(msg);
-			d.note(`\n[lietotne] UZDEVUMS ${id} → ${p.to}${stage ? ` (${stage}, ${iteration}/${limits.taskIterations})` : ""}`);
+			const added = d.mailbox.add(msg);
+			d.note(`\n[lietotne] UZDEVUMS ${id} → ${p.to}${stage ? ` (${stage}, ${iteration}/${limits.taskIterations})` : ""}${mailTag(added.id)}`);
 			d.enqueue();
-			return result(`UZDEVUMS ${id} nodots: ${p.to}, stadija ${stage || "nav"}, iterācija ${iteration} no ${limits.taskIterations}, saruna «${title}». ATBILDE pienāks vēlāk; tagad pabeidz savu gājienu.`);
+			return result(`UZDEVUMS ${id} nodots (${added.id}): ${p.to}, stadija ${stage || "nav"}, iterācija ${iteration} no ${limits.taskIterations}, saruna «${title}». ATBILDE pienāks vēlāk; tagad pabeidz savu gājienu.`);
 		},
 	};
 

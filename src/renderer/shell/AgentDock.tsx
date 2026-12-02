@@ -5,8 +5,9 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { groupRuns, isRunning } from "../../shared/activity";
 import { useActivity } from "../activity";
-import { RunCard } from "./RunCard";
-import { apply, placeSteered, runLines, startChatStreams, streamedLines, type Line } from "./chat-lines";
+import { PastRunCard, RunCard } from "./RunCard";
+import { AnswerText, MailCard, type A2ACtx } from "./A2A";
+import { apply, historyLines, placeSteered, runLines, startChatStreams, startsRun, streamedLines, type Line } from "./chat-lines";
 import { HeldMessage } from "./HeldMessage";
 import { PlanBlock } from "./PlanBlock";
 import { attachBus } from "../attach-bus";
@@ -106,7 +107,14 @@ export function AgentDock() {
 		const t = setTimeout(() => setTyped(text), 400);
 		return () => clearTimeout(t);
 	}, [text]);
-	const ctx = useLoad<ContextInfo>(() => call("agent.context", projectId, { text: typed, focus: sendFocus }), [projectId, typed, sendFocus]);
+	// the context meter of the conversation on screen: the lead's current one, or any other agent's thread (each has its own text, tools and model)
+	// the answer carries the conversation it is for: after a switch the ring shows nothing until the new thread's numbers come (not the old thread's)
+	const ctxKey = `${projectId}|${leadPath ? "lead" : viewId}`;
+	const ctxLoad = useLoad<{ key: string; info: ContextInfo }>(
+		() => (viewId && !leadPath ? call("threads.context", viewId, projectId, { text: typed, focus: sendFocus }) : call("agent.context", projectId, { text: typed, focus: sendFocus })).then((info) => ({ key: ctxKey, info })),
+		[projectId, typed, sendFocus, viewId, leadPath],
+	);
+	const ctx = { data: ctxLoad.data?.key === ctxKey ? ctxLoad.data.info : undefined, reload: ctxLoad.reload };
 
 	// the limits of the chosen model, read by the paste handler below
 	const limitsRef = useRef<AgentStatus["imageLimits"]>(null);
@@ -158,15 +166,8 @@ export function AgentDock() {
 			if (!live) return;
 			// reading the lead's chat can make its thread in main (first use, or after Jauna saruna): the list learns of it now
 			if (!selId) T.reload();
-			setLines(
-				h.map((m): Line =>
-					m.kind === "compaction"
-						? { kind: "compact", phase: "past", text: `Saruna saspiesta: ${fmtTokens(m.tokens?.before ?? 0)} → ${fmtTokens(m.tokens?.after ?? 0)} tokeni`, summary: m.text, archive: m.archive }
-						: m.role === "user"
-							? { kind: "user", text: m.text, attachments: m.attachments }
-							: { kind: "assistant", text: m.text },
-				),
-			);
+			// agent mail stays agent mail (a mail card), and an answer brings back the card of its run (its steps and helpers) from the transcript
+			setLines(h.flatMap(historyLines));
 			setLoadedFor(viewKey);
 		});
 		return () => {
@@ -195,7 +196,7 @@ export function AgentDock() {
 				if (id !== runRef.current) return;
 				queuedRef.current = false;
 				// a run started to deliver a held message: its card is here already, the message goes above it
-				setLines((ls) => (event.type === "steered" && event.starts ? placeSteered(ls, id, event) : apply(ls, event)));
+				setLines((ls) => (startsRun(event) ? placeSteered(ls, id, event) : apply(ls, event)));
 				if (event.type === "tool_result" && event.ok) runUi(readUi(event.output));
 				if (event.type === "done" || event.type === "error") {
 					runRef.current = null;
@@ -366,7 +367,7 @@ export function AgentDock() {
 		setErr(null);
 		setCompacting(true);
 		try {
-			const r = await call("agent.compact", projectId);
+			const r = viewId && !leadPath ? await call("threads.compact", viewId, projectId) : await call("agent.compact", projectId);
 			setLines((ls) => [...ls, { kind: "compact", phase: "done", text: `Saruna saspiesta: ${fmtTokens(r.before)} → ${fmtTokens(r.after)} tokeni` }]);
 		} catch (e) {
 			setErr(errText(e));
@@ -423,6 +424,8 @@ export function AgentDock() {
 	const queueOn = T.lanes.length > 0 || T.elsewhere > 0 || T.queue.paused;
 	// why the conversation on screen waits (its own lane carries the reason); null reads as plain "queued"
 	const queuedWhy = T.lanes.find((l) => l.threadId === viewId && l.state === "queued")?.why ?? null;
+	// what the chat needs to show agent mail and handoffs: names, the queue (a chip's "working"), and a way to open a thread
+	const a2a: A2ACtx = { projectId, specs: T.specs, queue: T.queue, here: viewThread?.agent ?? "lead", open: T.select };
 	const lastRun = [...lines].reverse().find((l): l is Extract<Line, { kind: "run" }> => l.kind === "run")?.runId ?? null;
 	return (
 		<aside
@@ -458,8 +461,8 @@ export function AgentDock() {
 					<button className="icon-btn" title={tr("Atvērt aģenta žurnālu: viss, ko aģents dara un saņem")} aria-label={tr("Žurnāls")} onClick={() => windows.openLog(viewId ? `thread:${viewId}` : undefined)}>
 						<Icon name="terminal" />
 					</button>
-					{/* the ring and compaction are the lead's conversation; another thread has no meter of its own yet */}
-					{ctx.data && leadPath && <ContextRing c={ctx.data} busy={!!runId || compacting} compacting={compacting} onCompact={compactNow} draft={draftCost} />}
+					{/* the ring and compaction of the conversation on screen: the lead's, or any specialist's thread */}
+					{ctx.data && <ContextRing c={ctx.data} busy={!!runId || compacting} compacting={compacting} onCompact={compactNow} draft={draftCost} />}
 					{leadPath && (
 						<button
 							className="icon-btn"
@@ -530,7 +533,7 @@ export function AgentDock() {
 						)
 					) : l.kind === "confirm" && !l.answered && T.pending(l.id) ? null : (
 						// a card that waits for an answer shows once, in Gaida tevi above the chat; it joins the chat when answered
-						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} />
+						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} />
 					),
 				)}
 				{held && viewId && (
@@ -564,7 +567,7 @@ export function AgentDock() {
 			<LaneRows lanes={T.lanes.filter((l) => l.threadId !== viewId)} specs={T.specs} onOpen={T.select} onStop={stopLane} />
 			<div className="chat-input">
 				{/* only the warning stays by the message; the full count of what it adds is in the context popover */}
-				{leadPath && draftCost?.over && (
+				{draftCost?.over && (
 					<div className="draft-cost small warn" title={tr("Aptuvens: teksts + Fokuss + atvērtās piezīmes + pielikumi. Precīzu skaitu pēc atbildes dod modelis.")}>
 						{tr("Šī ziņa pievienos ≈{total}: teksts {text} · fokuss {focus} · piezīmes {pins}", { total: fmtTokens(draftCost.total), text: fmtTokens(draftCost.text), focus: fmtTokens(draftCost.focus), pins: fmtTokens(draftCost.pins) })}
 						{tr(" — pārsniegs saspiešanas robežu: saruna tiks saspiesta pirms atbildes")}
@@ -678,7 +681,10 @@ export function AgentDock() {
 	);
 }
 
-function ChatLine({ line: l, onAnswer, thread, projectId }: { line: Line; onAnswer: (id: string, allow: boolean) => void; thread?: string; projectId: string | null }) {
+function ChatLine({ line: l, onAnswer, thread, projectId, a2a }: { line: Line; onAnswer: (id: string, allow: boolean) => void; thread?: string; projectId: string | null; a2a: A2ACtx }) {
+	// other agents' mail that started a run: a mail card, never a bubble that looks typed by the user
+	if (l.kind === "user" && l.mail?.length) return <MailCard text={l.text} mail={l.mail} ctx={a2a} />;
+	if (l.kind === "pastRun") return <PastRunCard run={l.run} />;
 	if (l.kind === "user")
 		return (
 			<div className="msg user">
@@ -707,7 +713,7 @@ function ChatLine({ line: l, onAnswer, thread, projectId }: { line: Line; onAnsw
 						{l.thinking}
 					</details>
 				)}
-				<Markdown text={l.text} />
+				<AnswerText text={l.text} ctx={a2a} />
 			</div>
 		);
 	if (l.kind === "run") return null;

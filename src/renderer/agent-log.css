@@ -94,3 +94,5 @@
 .alog-pre { margin: 2px 0; padding: 6px 8px; background: var(--elev); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 11.5px; color: var(--text); }
 .alog-e.k-thinking .alog-pre { color: var(--dim); font-style: italic; }
 .alog-e.k-error .alog-pre, .alog-e.failed .alog-pre { color: var(--bad); }
+/* a mail call: open the run its message set off (2.30) */
+.alog-jump { flex: none; font-size: 11px; padding: 0 6px; }

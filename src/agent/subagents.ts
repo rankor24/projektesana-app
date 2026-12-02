@@ -32,6 +32,7 @@ import { lookupAgentModel } from "./agent-model.js";
 import { isAntigravity } from "./antigravity/provider.js";
 import type { LogLane, LogStart } from "../shared/agent-log.js";
 import { Gate, type ConfirmRequest, type Level, type LevelOf } from "./tools/levels.js";
+import { autoPowers } from "../shared/auto-mode.js";
 
 // ---- levels -------------------------------------------------------------------------------------------------------------------
 
@@ -195,6 +196,8 @@ export interface Job {
 	effort?: AgentSpec["effort"];
 	/** the specialist, for its backup */
 	spec?: AgentSpec;
+	/** Auto mode does not widen this job (the ekspertīze agent, shared/auto-mode.ts): its own short list, no Claude Code tools, its cards go to the user */
+	walled?: boolean;
 }
 
 export interface LaneResult {
@@ -208,6 +211,8 @@ export interface LaneResult {
 }
 
 const REPORT_MAX = 6000;
+/** what the run card shows of a lane's brief (the log keeps it whole) */
+const BRIEF_MAX = 2000;
 let laneN = 0;
 
 const stepWords = (name: string) => TOOLS[name]?.words ?? name;
@@ -226,7 +231,9 @@ async function runLane(deps: LaneDeps, job: Job, signal: AbortSignal): Promise<L
 	// the lane's own gate: the same levels, but only its tools. Outside Auto mode a confirm tool cannot be reached (the cap kept them out); in Auto mode its card goes to the parent's `ask`
 	// and a batch that changes the Revit model runs only on the project's working copy, checked as the parent run checks its own (the gate asks only for
 	// confirm calls, which every Revit change is)
-	const parentAsk = deps.full && deps.ask ? deps.ask : null;
+	// Auto mode's power, unless the job's agent is walled from it
+	const full = deps.full === true && !job.walled;
+	const parentAsk = full && deps.ask ? deps.ask : null;
 	const ask = async (req: ConfirmRequest): Promise<boolean | string> => {
 		if (!parentAsk) return false;
 		if (req.batch.some((b) => changesRevit(b.tool, deps.revitTools))) {
@@ -265,7 +272,10 @@ async function runLane(deps: LaneDeps, job: Job, signal: AbortSignal): Promise<L
 			return `${t.provider}/${t.model || "(noklusējums)"}`;
 		}
 	};
+	// a tool call's step number, by the call's id (a retry on the backup starts the numbers again: the card shows the attempt that counts)
+	const stepOf = new Map<string, number>();
 	const attempt = async (t: Target): Promise<LaneAttempt> => {
+		stepOf.clear();
 		answer = "";
 		error = null;
 		hint = undefined;
@@ -283,7 +293,7 @@ async function runLane(deps: LaneDeps, job: Job, signal: AbortSignal): Promise<L
 				effort: (t.effort || undefined) as PiEffort | undefined,
 				prompt: job.task,
 				systemPrompt: job.system,
-				...(deps.full ? { builtins: true } : {}),
+				...(full ? { builtins: true } : {}),
 				mcp,
 				signal,
 				maxTurns: deps.maxTurns ?? DEFAULT_MAX_TURNS_SUB,
@@ -299,9 +309,14 @@ async function runLane(deps: LaneDeps, job: Job, signal: AbortSignal): Promise<L
 						hint = e.hint;
 					} else if (e.type === "tool") {
 						toolCalls++;
-						deps.emit({ type: "lane", id: job.id, label: job.label, agent: job.agent, phase: "step", text: stepWords(e.name) });
-					} else if (e.type === "tool_result" && !e.ok) toolErrors++;
-					else if (e.type === "usage") deps.emit(named ? { ...e, model: named } : e);
+						// each call is a numbered step of the lane: the run card lists them all (not only the newest), and the result marks the same step
+						if (e.id) stepOf.set(e.id, toolCalls);
+						deps.emit({ type: "lane", id: job.id, label: job.label, agent: job.agent, phase: "step", text: stepWords(e.name), n: toolCalls, tool: e.name });
+					} else if (e.type === "tool_result") {
+						if (!e.ok) toolErrors++;
+						const n = e.id ? stepOf.get(e.id) : undefined;
+						if (n !== undefined) deps.emit({ type: "lane", id: job.id, label: job.label, agent: job.agent, phase: "step", text: stepWords(e.name), n, tool: e.name, ok: e.ok });
+					} else if (e.type === "usage") deps.emit(named ? { ...e, model: named } : e);
 				},
 			});
 		} catch (e) {
@@ -309,7 +324,8 @@ async function runLane(deps: LaneDeps, job: Job, signal: AbortSignal): Promise<L
 		}
 		return { error, hint, toolCalls, aborted: signal.aborted };
 	};
-	deps.emit({ type: "lane", id: job.id, label: job.label, agent: job.agent, phase: "start" });
+	const began = Date.now();
+	deps.emit({ type: "lane", id: job.id, label: job.label, agent: job.agent, phase: "start", brief: job.task.slice(0, BRIEF_MAX) });
 	try {
 		if (deps.failover) {
 			await deps.failover.guardLane(
@@ -329,7 +345,7 @@ async function runLane(deps: LaneDeps, job: Job, signal: AbortSignal): Promise<L
 	const stopped = signal.aborted;
 	const ok = !error && !stopped;
 	const report = (answer || (stopped ? "(apturēts)" : error ?? "(nav atskaites)")).slice(0, REPORT_MAX);
-	deps.emit({ type: "lane", id: job.id, label: job.label, agent: job.agent, phase: "end", ok, report });
+	deps.emit({ type: "lane", id: job.id, label: job.label, agent: job.agent, phase: "end", ok, report, tools: toolCalls, ms: Date.now() - began });
 	return { id: job.id, label: job.label, agent: job.agent, ok, report: ok || answer ? report : `${error ?? "kļūda"}`, toolCalls, toolErrors };
 }
 
@@ -404,7 +420,8 @@ export function subagentTools(deps: LaneDeps): AgentTool<any>[] {
 					id: newJobId(), label: j.label?.trim() || spec.name, agent: spec.name, agentId: spec.id, task: j.task,
 					system: (deps.standing ? deps.standing(spec) : spec.prompt) + RULES,
 					// no Revit in a lane: the one Revit takes one MCP connection, and the parent run holds it (a lane's Revit work is the parent's)
-					allowed: (deps.full ? laneTools(deps.listed, deps.levelOf, "confirm") : specialistTools(deps.listed, deps.levelOf, deps.revitTools, spec)).filter((n) => !deps.revitTools.has(n)),
+					allowed: (deps.full && autoPowers(spec.id, true) ? laneTools(deps.listed, deps.levelOf, "confirm") : specialistTools(deps.listed, deps.levelOf, deps.revitTools, spec)).filter((n) => !deps.revitTools.has(n)),
+					...(deps.full && !autoPowers(spec.id, true) ? { walled: true } : {}),
 					spec,
 					...(provider ? { provider } : {}),
 					...(model ? { model } : {}),

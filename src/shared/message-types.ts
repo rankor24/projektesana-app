@@ -25,6 +25,8 @@ export interface Message {
 	reply?: ReplyEnvelope;
 	/** the tool ceiling of the conversation that handed this out (chief-level.ts: it flows down): the receiving run never goes above it. Absent = the receiver's own. */
 	level?: "run" | "confirm";
+	/** the run that read it (set when it is delivered): the log of the sender can jump to the work it set off */
+	run?: string;
 }
 
 export interface Topic {

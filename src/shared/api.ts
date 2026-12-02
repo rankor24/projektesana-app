@@ -128,6 +128,51 @@ export interface ChatEntry {
 	archive?: number;
 	/** compaction of a conversation kept in an engine's own session (Antigravity): the number of lines before the line that asked for it which stay word for word in the new session */
 	keep?: number;
+	/** a user line that is not the user's words: the mail of other agents that started this run (the chat shows it as agent mail, with a way to the sender's thread) */
+	mail?: ChatMail[];
+	/** an assistant line: what the run did beside its answer (its steps, its helpers and specialists), kept so the run's card is still there after a restart */
+	run?: RunRecord;
+}
+
+/** One message of another agent, as the transcript remembers it (shared/message-types.ts Message, cut to what the chat shows). */
+export interface ChatMail {
+	id: string;
+	from: string;
+	kind: "task" | "reply" | "ask";
+	topic: string;
+	topicTitle: string;
+	fromThread: string;
+	/** a UZDEVUMS: its id, stage and round ("1 no 3") */
+	taskId?: string;
+	stage?: string;
+	iteration?: number;
+	of?: number;
+	/** an ATBILDE: its status */
+	status?: string;
+}
+
+/** One helper or specialist that worked beside a run (run_subagent / delegate), as the transcript keeps it. */
+export interface LaneRecord {
+	id: string;
+	label: string;
+	agent?: string;
+	ok: boolean;
+	/** what it was asked (cut) */
+	brief?: string;
+	/** its tool calls in words, in order (at most the first 40) */
+	tools: string[];
+	/** what it reported back (cut) */
+	report?: string;
+	ms?: number;
+}
+
+/** What a finished run did, kept on its answer line. `steps`: the run's own tool calls (its helpers' are in `lanes`). */
+export interface RunRecord {
+	runId: string;
+	ms: number;
+	steps: number;
+	ok: boolean;
+	lanes: LaneRecord[];
 }
 
 /** A conversation as it was before a compaction replaced it by its summary, kept in the threads database. `engine`: where the context lived; `sessionId`: that engine's own session (it stays with the engine, the thread has moved on to a new one). */
@@ -522,6 +567,10 @@ export interface ApiSpec {
 	/** Sends a held message that will not go by itself (its run was stopped or failed) now. */
 	"threads.holdSend": (threadId: string, projectId: string | null) => { runId: string | null; queued: boolean };
 	"threads.history": (threadId: string, projectId: string | null) => ChatEntry[];
+	/** The context meter of any thread (a specialist's too): what its next request carries and what the message being typed would add. */
+	"threads.context": (threadId: string, projectId: string | null, draft?: { text: string; focus: FocusItem[] }) => ContextInfo;
+	/** Summarizes the older part of a thread's conversation now (any agent's thread). Refused while an agent is working. */
+	"threads.compact": (threadId: string, projectId: string | null) => { before: number; after: number };
 	"threads.stop": (threadId: string) => void;
 	/** Closes a thread (kept on disk); refused while it is running or queued. */
 	"threads.close": (threadId: string, projectId: string | null) => Thread;
@@ -905,6 +954,8 @@ export const API_NAMES = [
 	"threads.holdEdit",
 	"threads.holdSend",
 	"threads.history",
+	"threads.context",
+	"threads.compact",
 	"threads.stop",
 	"threads.close",
 	"threads.export",

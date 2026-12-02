@@ -12,6 +12,7 @@ import { EKS } from "../core/process-def.js";
 import type { ThreadStore } from "../core/threads.js";
 import { LEAD_ID, type IncidentView, type Thread } from "../shared/thread-types.js";
 import type { Level } from "./tools/levels.js";
+import { mailTag } from "../shared/a2a.js";
 
 /** The two tools as the gate sees them. Sending mail changes nothing in the project; what the recipient then does goes through its own gate. */
 export const MAIL_TOOL_LEVELS: Record<string, Level> = { send_message: "run", close_topic: "run", report_answer: "run", assign_task: "run", escalate: "run", list_incidents: "read", retry_thread: "run" };
@@ -254,7 +255,8 @@ export function mailTools(d: MailDeps): AgentTool<any>[] {
 			};
 			const added = mailbox.add(msg);
 			recordEksExchange(d, process, msg, topic);
-			d.note(`\n[lietotne] Ziņa → ${p.to}: ${topic.title}`);
+			// the tag names the message: the chat draws this line as a handoff chip that follows it (shared/a2a.ts splitHandoffs)
+			d.note(`\n[lietotne] Ziņa → ${p.to}: ${topic.title}${mailTag(added.id)}`);
 			d.enqueue();
 			return result(`Ziņa nosūtīta (${added.id}). Atbilde pienāks vēlāk; tagad pabeidz savu gājienu.`);
 		},

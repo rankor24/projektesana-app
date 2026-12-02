@@ -5,7 +5,7 @@
 // - live heartbeat footer showing time since last event while a run is active
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clockMs, groupOf, LOG_GROUPS, logMarkdown, matches, spanText, type LogEntry, type LogGroup, type LogKind, type LogRun } from "../../shared/agent-log";
-import { buildLogItems, defaultEntryOpen, firstLine, heartbeatState, type LogViewItem } from "../../shared/log-view";
+import { buildLogItems, defaultEntryOpen, firstLine, heartbeatState, mailIdOf, type LaneMode, type LogViewItem } from "../../shared/log-view";
 import { fmtTokens } from "../../shared/tokens";
 import { call, errText, on } from "../bridge";
 import { tr } from "../i18n";
@@ -161,12 +161,15 @@ const PairedToolRow = memo(function PairedToolRow({
 	now,
 	open,
 	onToggle,
+	onJump,
 }: {
 	item: Extract<LogViewItem, { kind: "paired-tool" }>;
 	t0: number;
 	now: number;
 	open: boolean;
 	onToggle: (key: string, open: boolean) => void;
+	/** a mail call: open the run its message set off (the recipient's work) */
+	onJump?: (messageId: string) => void;
 }) {
 	const [copied, setCopied] = useState(false);
 	const { call: c, result: r } = item;
@@ -204,6 +207,18 @@ const PairedToolRow = memo(function PairedToolRow({
 				) : (
 					<span className="ok-mark" aria-label={tr("izdevās")}>✓</span>
 				)}
+				{item.isMail && onJump && mailIdOf(r?.text) && (
+					<button
+						className="ghost small alog-jump"
+						title={tr("Atvērt saņēmēja gājienu, ko šī ziņa izraisīja")}
+						onClick={(ev) => {
+							ev.stopPropagation();
+							onJump(mailIdOf(r?.text)!);
+						}}
+					>
+						{tr("saņēmēja gājiens")} ↗
+					</button>
+				)}
 				{r?.ms !== undefined && <span className="badge dim" title={tr("Cik ilgi ilga")}>{spanText(r.ms)}</span>}
 				{r?.chars !== undefined && r.chars > 0 && <span className="badge dim" title={tr("Visa atbilde rakstzīmēs")}>{r.chars.toLocaleString()} {tr("zīm.")}</span>}
 				{hasBody && (
@@ -239,12 +254,14 @@ const LaneGroupRow = memo(function LaneGroupRow({
 	now,
 	isOpenKey,
 	onToggle,
+	onJump,
 }: {
 	group: Extract<LogViewItem, { kind: "lane-group" }>;
 	t0: number;
 	now: number;
 	isOpenKey: (key: string, fallback: boolean) => boolean;
 	onToggle: (key: string, open: boolean) => void;
+	onJump?: (messageId: string) => void;
 }) {
 	const open = isOpenKey(group.key, group.running);
 	const who = group.lane.agent ? `${group.lane.agent} · ${group.lane.label}` : group.lane.label;
@@ -267,7 +284,7 @@ const LaneGroupRow = memo(function LaneGroupRow({
 				<div className="alog-lane-items">
 					{group.items.map((sub) =>
 						sub.kind === "paired-tool" ? (
-							<PairedToolRow key={sub.key} item={sub} t0={t0} now={now} open={isOpenKey(sub.key, sub.failed)} onToggle={onToggle} />
+							<PairedToolRow key={sub.key} item={sub} t0={t0} now={now} open={isOpenKey(sub.key, sub.failed)} onToggle={onToggle} onJump={onJump} />
 						) : sub.kind === "entry" ? (
 							<Entry key={sub.key} e={sub.entry} t0={t0} open={isOpenKey(sub.key, defaultEntryOpen(sub.entry))} onToggle={onToggle} />
 						) : null,
@@ -300,13 +317,16 @@ export function AgentLog({ filter }: { filter?: string }) {
 	const [entries, setEntries] = useState<LogEntry[]>([]);
 	const [groups, setGroups] = useState<Set<LogGroup>>(() => new Set(LOG_GROUPS));
 	const [lanesOnly, setLanesOnly] = useState(false);
+	// a helper's whole story in one block (default), or in time order with the run's own steps between
+	const [laneMode, setLaneMode] = useState<LaneMode>("grouped");
 	const [query, setQuery] = useState("");
 	const [follow, setFollow] = useState(true);
 	const [mode, setMode] = useState<"default" | "all" | "none">("default");
 	const [flipped, setFlipped] = useState<Record<string, boolean>>({});
 	const [runsOpen, setRunsOpen] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
-	const [note, setNote] = useState<string | null>(null);
+	const [note, setNoteRaw] = useState<string | null>(null);
+	const setNote = setNoteRaw;
 	const [now, setNow] = useState(() => Date.now());
 	const rootRef = useRef<HTMLDivElement>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
@@ -417,7 +437,32 @@ export function AgentLog({ filter }: { filter?: string }) {
 			),
 		[entries, groups, query, lanesOnly],
 	);
-	const items = useMemo(() => buildLogItems(visible), [visible]);
+	const items = useMemo(() => buildLogItems(visible, laneMode), [visible, laneMode]);
+	// a mail call → the run its message started: the run that read it (kept on the message when delivered), else that thread's first run after it was sent
+	const jumpToMail = useCallback(
+		async (messageId: string) => {
+			// a note that goes by itself, like the other notes of this page
+			const setNote = (t: string) => {
+				setNoteRaw(t);
+				setTimeout(() => setNoteRaw((cur) => (cur === t ? null : cur)), 4000);
+			};
+			try {
+				const mb = await call("mailbox.list", run?.projectId ?? projectId);
+				const m = mb.messages.find((x) => x.id === messageId);
+				if (!m) return setNote(tr("Ziņa vairs nav pastkastē."));
+				const sentAt = Date.parse(m.at);
+				const target = (m.run && runs.find((x) => x.runId === m.run)) || [...runs].filter((x) => x.threadId === m.toThread && x.startedAt >= sentAt).sort((a, b) => a.startedAt - b.startedAt)[0];
+				if (target) {
+					if (scope === "project" && target.projectId !== projectId) setScope("all");
+					setRunId(target.runId);
+				} else setNote(m.state === "queued" ? tr("Saņēmējs vēl nav sācis darbu pie šīs ziņas.") : tr("Saņēmēja gājiena žurnāls nav atrasts."));
+			} catch (e) {
+				setNote(errText(e));
+			}
+		},
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[runs, run?.projectId, projectId, scope],
+	);
 	const runningTool = useMemo(() => {
 		for (let i = items.length - 1; i >= 0; i--) {
 			const it = items[i];
@@ -541,6 +586,16 @@ export function AgentLog({ filter }: { filter?: string }) {
 							{tr("Palīgi")}
 						</button>
 					)}
+					{hasLanes && (
+						<button
+							className={`chip alog-chip ${laneMode === "grouped" ? "on" : "off"}`}
+							aria-pressed={laneMode === "grouped"}
+							onClick={() => setLaneMode((m) => (m === "grouped" ? "chronological" : "grouped"))}
+							title={laneMode === "grouped" ? tr("Katra palīga darbs vienā blokā. Nospied, lai rādītu laika secībā.") : tr("Laika secībā. Nospied, lai katra palīga darbu rādītu vienā blokā.")}
+						>
+							{laneMode === "grouped" ? tr("Grupēti") : tr("Laika secībā")}
+						</button>
+					)}
 				</div>
 				<button
 					className={`chip alog-chip ${follow ? "on" : "off"}`}
@@ -579,9 +634,9 @@ export function AgentLog({ filter }: { filter?: string }) {
 				{run && entries.length === 0 && <div className="dim small alog-pad">{tr("ielādē…")}</div>}
 				{items.map((it) =>
 					it.kind === "paired-tool" ? (
-						<PairedToolRow key={it.key} item={it} t0={t0} now={now} open={isOpenKey(it.key, it.failed)} onToggle={toggle} />
+						<PairedToolRow key={it.key} item={it} t0={t0} now={now} open={isOpenKey(it.key, it.failed)} onToggle={toggle} onJump={jumpToMail} />
 					) : it.kind === "lane-group" ? (
-						<LaneGroupRow key={it.key} group={it} t0={t0} now={now} isOpenKey={isOpenKey} onToggle={toggle} />
+						<LaneGroupRow key={it.key} group={it} t0={t0} now={now} isOpenKey={isOpenKey} onToggle={toggle} onJump={jumpToMail} />
 					) : (
 						<Entry key={it.key} e={it.entry} t0={t0} open={isOpenKey(it.key, defaultEntryOpen(it.entry))} onToggle={toggle} />
 					),

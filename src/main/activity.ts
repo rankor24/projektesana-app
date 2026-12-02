@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import type { ScanProgress } from "../shared/api.js";
 import { totalLine } from "../core/check-work.js";
+import { stripMailTags } from "../shared/a2a.js";
 import { usageText } from "../shared/tokens.js";
 import type { RunEvent } from "../shared/types.js";
 import type { RunMeta } from "../shared/thread-types.js";
@@ -23,6 +24,7 @@ import {
 	templateOf,
 	thinkingLine,
 	toolLine,
+	TOOLS,
 	type ActKind,
 	type Activity,
 	type Changes,
@@ -172,7 +174,8 @@ export class ActivityLog {
 				if (t) this.line(r, "note", t);
 				return;
 			}
-			this.grow(r, "answer", e.text);
+			// the handoff tags are for the chat's chips (shared/a2a.ts): the answer line of the activity feed reads without them
+			this.grow(r, "answer", stripMailTags(e.text));
 			return;
 		}
 		if (e.type === "thinking") return this.grow(r, "thinking", e.text);
@@ -200,13 +203,19 @@ export class ActivityLog {
 				this.line(r, "confirm", `Gaida apstiprinājumu: ${e.tool}`, { step: `confirm-${e.id}`, status: "running", tool: "revit", detail: e.batch });
 				return;
 			case "lane": {
-				// a helper or specialist beside the run: one header line that goes running → done, and one line that says what it is doing now
-				const lane = { id: e.id, label: e.label };
+				// a helper or specialist beside the run: its header line goes running → done (with its report), its brief is a line of its own, and each of its tool calls
+				// is a numbered step (running → ok/failed), so the card can show the lane as a nested card with every step; a step with no number (the backup notice) is "now"
+				const lane = { id: e.id, label: e.label, ...(e.agent ? { agent: e.agent } : {}) };
 				const head = `${e.agent ? `${e.agent}: ` : ""}${e.label}`;
-				if (e.phase === "start") this.line(r, "note", head, { step: `lane-${e.id}`, status: "running", lane });
-				else if (e.phase === "step") this.line(r, "note", e.text ?? "", { step: `lane-${e.id}-now`, status: "running", lane });
+				if (e.phase === "start") {
+					this.line(r, "note", head, { step: `lane-${e.id}`, status: "running", lane });
+					if (e.brief) this.line(r, "note", "Uzdevums palīgam", { step: `lane-${e.id}-brief`, lane, detail: e.brief });
+				} else if (e.phase === "step" && e.n !== undefined) {
+					this.line(r, "tool", e.text ?? e.tool ?? "", { step: `lane-${e.id}-s${e.n}`, status: e.ok === undefined ? "running" : e.ok ? "ok" : "failed", tool: TOOLS[baseName(e.tool ?? "")]?.kind ?? "other", lane });
+				} else if (e.phase === "step") this.line(r, "note", e.text ?? "", { step: `lane-${e.id}-now`, status: "running", lane });
 				else {
-					this.line(r, "note", e.ok ? head : `${head} — neizdevās`, { step: `lane-${e.id}`, status: e.ok ? "ok" : "failed", lane, detail: e.report });
+					const stats = [e.tools !== undefined ? `${e.tools} rīki` : "", e.ms !== undefined ? `${Math.max(0, Math.round(e.ms / 1000))} s` : ""].filter(Boolean).join(" · ");
+					this.line(r, "note", e.ok ? head : `${head} — neizdevās`, { step: `lane-${e.id}`, status: e.ok ? "ok" : "failed", lane, detail: e.report, ...(stats ? { stats } : {}) });
 					this.line(r, "note", e.ok ? "Atskaite gatava" : "Apstājās", { step: `lane-${e.id}-now`, status: e.ok ? "ok" : "failed", lane });
 				}
 				return;

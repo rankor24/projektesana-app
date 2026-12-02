@@ -149,16 +149,39 @@ function pairEntries(list: readonly LogEntry[]): LogViewItem[] {
 	return out;
 }
 
+/** One lane's entries as a collapsible group. */
+function laneGroup(lane: NonNullable<LogEntry["lane"]>, chunk: LogEntry[]): Extract<LogViewItem, { kind: "lane-group" }> {
+	const items = pairEntries(chunk);
+	const tools = items.filter((x) => x.kind === "paired-tool").length;
+	const errors = items.filter((x) => (x.kind === "paired-tool" && x.failed) || (x.kind === "entry" && (x.entry.kind === "error" || x.entry.ok === false))).length;
+	const running = items.some((x) => (x.kind === "paired-tool" && x.running) || (x.kind === "entry" && !!x.entry.open));
+	const last = chunk[chunk.length - 1]!;
+	return { kind: "lane-group", key: `lane:${lane.id}:${chunk[0]!.n}`, lane, items, startedAt: chunk[0]!.at, endedAt: last.at, tools, errors, running, lastTitle: last.title };
+}
+
+/** How lane entries are shown: `grouped` = each helper's whole story in one block where it began (parallel helpers do not splinter each other),
+ *  `chronological` = in time order, a new block each time another lane or the run itself speaks in between. */
+export type LaneMode = "grouped" | "chronological";
+
 /** Transforms flat log entries into paired tool rows and collapsible subagent lane groups. */
-export function buildLogItems(entries: readonly LogEntry[]): LogViewItem[] {
+export function buildLogItems(entries: readonly LogEntry[], mode: LaneMode = "grouped"): LogViewItem[] {
+	if (mode === "grouped") {
+		// the run's own entries paired as one list (a call and its answer may have lane entries between them), each lane as one group at its first entry
+		const main = pairEntries(entries.filter((e) => !e.lane));
+		const byLane = new Map<string, LogEntry[]>();
+		for (const e of entries) if (e.lane) (byLane.get(e.lane.id) ?? byLane.set(e.lane.id, []).get(e.lane.id)!).push(e);
+		const placed: { at: number; item: LogViewItem }[] = main.map((item) => ({ at: item.kind === "paired-tool" ? item.call.n : item.kind === "entry" ? item.entry.n : 0, item }));
+		for (const chunk of byLane.values()) placed.push({ at: chunk[0]!.n, item: laneGroup(chunk[0]!.lane!, chunk) });
+		return placed.sort((a, b) => a.at - b.at).map((p) => p.item);
+	}
 	const out: LogViewItem[] = [];
 	let i = 0;
 	while (i < entries.length) {
-		const cur = entries[i];
+		const cur = entries[i]!;
 		if (!cur.lane) {
 			const chunk: LogEntry[] = [];
-			while (i < entries.length && !entries[i].lane) {
-				chunk.push(entries[i]);
+			while (i < entries.length && !entries[i]!.lane) {
+				chunk.push(entries[i]!);
 				i++;
 			}
 			out.push(...pairEntries(chunk));
@@ -166,27 +189,17 @@ export function buildLogItems(entries: readonly LogEntry[]): LogViewItem[] {
 		}
 		const lane = cur.lane;
 		const chunk: LogEntry[] = [];
-		while (i < entries.length && entries[i].lane?.id === lane.id) {
-			chunk.push(entries[i]);
+		while (i < entries.length && entries[i]!.lane?.id === lane.id) {
+			chunk.push(entries[i]!);
 			i++;
 		}
-		const items = pairEntries(chunk);
-		const tools = items.filter((x) => x.kind === "paired-tool").length;
-		const errors = items.filter((x) => (x.kind === "paired-tool" && x.failed) || (x.kind === "entry" && (x.entry.kind === "error" || x.entry.ok === false))).length;
-		const running = items.some((x) => (x.kind === "paired-tool" && x.running) || (x.kind === "entry" && !!x.entry.open));
-		const last = chunk[chunk.length - 1];
-		out.push({
-			kind: "lane-group",
-			key: `lane:${lane.id}:${chunk[0].n}`,
-			lane,
-			items,
-			startedAt: chunk[0].at,
-			endedAt: last.at,
-			tools,
-			errors,
-			running,
-			lastTitle: last.title,
-		});
+		out.push(laneGroup(lane, chunk));
 	}
 	return out;
+}
+
+/** The message id a mail tool's answer names ("Ziņa nosūtīta (m_…)", "ATBILDE U-1 nosūtīta (m_…)"); null when it names none. */
+export function mailIdOf(resultText: string | undefined): string | null {
+	const m = /\((m_[A-Za-z0-9]+)\)/.exec(resultText ?? "");
+	return m ? m[1]! : null;
 }

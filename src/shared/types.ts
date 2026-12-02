@@ -1,5 +1,5 @@
 // Types shared by main, the tools server, the pi harness and the renderer. No Node or DOM imports here.
-import type { ChatAttachmentRef } from "./api.js";
+import type { ChatAttachmentRef, ChatMail } from "./api.js";
 import { DEFAULT_LIMITS, type Limits } from "./thread-types.js";
 import type { AsanaSettings } from "./asana-types.js";
 
@@ -24,7 +24,26 @@ export type RunEvent =
 	/** A model turn failed on the wire (fetch failed, 429, 5xx…); the run waits `delayMs` and restarts it. Not the end of the run. */
 	| { type: "retry"; attempt: number; of: number; delayMs: number; message: string }
 	/** A helper or specialist working beside the main run (task 8.15): one lane per job. `step` replaces the lane's current action; `end` carries its report. */
-	| { type: "lane"; id: string; label: string; agent?: string; phase: "start" | "step" | "end"; text?: string; ok?: boolean; report?: string }
+	| {
+			type: "lane";
+			id: string;
+			label: string;
+			agent?: string;
+			phase: "start" | "step" | "end";
+			text?: string;
+			ok?: boolean;
+			report?: string;
+			/** start: what the lane was asked (cut) */
+			brief?: string;
+			/** step of a tool call: its number in the lane (1, 2…) and the tool's name; the same `n` comes again with `ok` when the call returned */
+			n?: number;
+			tool?: string;
+			/** end: its tool calls and how long it worked */
+			tools?: number;
+			ms?: number;
+	  }
+	/** The run was started by other agents' mail: the chat shows it as agent mail (not as the user's words), above the run's card. The first event of such a run. */
+	| { type: "mail"; text: string; mail: ChatMail[] }
 	/** Check before done (core/check-work.ts): one check of the answer by a checker, and what it found. `end` carries the verdict and the checker's report; `fix` = the agent is now fixing what the check found (a full turn of its own);
 	 *  `fixed` = that fix turn is over. `end` and `fixed` carry the turn's own `usage`; `total` closes the loop with the checks and fixes made and what all of them used. */
 	| { type: "check"; n: number; of: number; by: string; phase: "start" | "end" | "fix" | "fixed" | "total"; verdict?: "pass" | "issues" | "cannot" | "unclear"; count?: number; report?: string; usage?: CheckUsage; checks?: number; fixes?: number }

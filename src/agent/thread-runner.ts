@@ -7,7 +7,8 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { isContextOverflow, normalizeContext, uuidv7, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ChatAttachmentRef, ChatEntry, ContextInfo, FocusItem } from "../shared/api.js";
+import type { ChatAttachmentRef, ChatEntry, ChatMail, ContextInfo, FocusItem, LaneRecord, RunRecord } from "../shared/api.js";
+import { autoPowers } from "../shared/auto-mode.js";
 import { findSpec, type AgentSpec } from "../shared/agent-types.js";
 import { LEAD_ID, type IncidentView, type RunMeta, type Thread } from "../shared/thread-types.js";
 import type { CheckUsage, RunEvent, Settings } from "../shared/types.js";
@@ -143,6 +144,8 @@ export interface RunInput {
 	dataChanged?: (what: string[]) => void;
 	/** steering: called with a handle while the engine can take a message mid-run, and with null when it cannot any more. The Claude subscription engine never offers one. */
 	onSteer?: (h: RunSteer | null) => void;
+	/** the run was started by other agents' mail: the transcript stamps the request line with it, and the chat shows it as agent mail, not as the user's words */
+	mail?: ChatMail[];
 }
 
 export interface Conversation {
@@ -171,8 +174,10 @@ export class ThreadRunner {
 		return this.d.threads(thread.projectId);
 	}
 
-	private remember(thread: Thread, role: "user" | "assistant", text: string, attachments?: ChatAttachmentRef[]) {
-		const entry: ChatEntry = { role, text, at: new Date().toISOString(), ...(attachments?.length ? { attachments } : {}) };
+	/** `more`: the mail that started the run (a request line), the run's record (an answer line). A line with no text and no files is not kept, whatever it carries:
+	 *  an empty assistant line would reach the model as an empty message when the conversation is seeded from the transcript. */
+	private remember(thread: Thread, role: "user" | "assistant", text: string, attachments?: ChatAttachmentRef[], more: { mail?: ChatMail[]; run?: RunRecord } = {}) {
+		const entry: ChatEntry = { role, text, at: new Date().toISOString(), ...(attachments?.length ? { attachments } : {}), ...(more.mail?.length ? { mail: more.mail } : {}), ...(more.run ? { run: more.run } : {}) };
 		if (text.trim() || attachments?.length) this.store(thread).append(thread.id, entry);
 	}
 
@@ -338,7 +343,16 @@ export class ThreadRunner {
 	async run(i: RunInput): Promise<{ ok: boolean; answer: string; confirmedBatches: number }> {
 		const { runId, thread, spec, text, focus, files, signal } = i;
 		const projectId = thread.projectId;
-		const emit = i.emit;
+		// what the run did beside its answer, kept on the answer line (RunRecord): its own tool calls, and each helper or specialist with its brief, steps and report
+		const record = { began: Date.now(), steps: 0, lanes: new Map<string, LaneRecord & { began: number }>() };
+		const emit = (e: RunEvent) => {
+			try {
+				noteRun(record, e);
+			} catch {
+				// the record is a convenience for the chat after a restart; the run goes on without it
+			}
+			i.emit(e);
+		};
 		const owner = `run:${runId}`;
 		// two conversations of one agent run side by side: the label names the agent, project and chat when two runs contend on the same Revit session
 		const opened = new Date(thread.createdAt);
@@ -379,11 +393,14 @@ export class ThreadRunner {
 				const s = this.d.settings();
 				// Auto mode = full power (agent/auto-full.ts): every agent is offered every tool, lanes too, with no level ceiling; read at the run's start (a switch counts from the next message)
 				// an Asana run carries its own Auto setting (SessionDeps.autoFor); every other thread follows the button
-				const full = this.d.autoFor?.(thread.id, i.wave) ?? s.autoApprove === true;
+				// the ekspertīze agent is not widened by Auto (shared/auto-mode.ts AUTO_EXEMPT_AGENTS): its own list, its helpers' too, and no Claude Code tools
+				const full = autoPowers(thread.agent, this.d.autoFor?.(thread.id, i.wave) ?? s.autoApprove === true);
 				const runDir = join(this.d.runsDir, runId);
 				mkdirSync(runDir, { recursive: true });
 				writeFileSync(join(runDir, "focus.json"), JSON.stringify(focus), "utf8");
-				this.remember(thread, "user", text, files.refs);
+				this.remember(thread, "user", text, files.refs, { mail: i.mail });
+				// agent mail is not the user's words: the chat shows it as a mail card above the run's card (also when the thread is on screen as the run starts)
+				if (i.mail?.length) emit({ type: "mail", text, mail: i.mail });
 
 				const envOf = (agent: string) => ctxEnv({ ...this.d.ctx, projectId, runDir, agent, thread: thread.id });
 				const env = envOf(spec ? spec.id : LEAD_ID);
@@ -743,7 +760,8 @@ ${autoFullText(claudeEngine)}` : "");
 						// a helper (no spec) carries on where this run's agent would
 						backupOf: (sp) => backupFor(sp ?? spec, s),
 						// a lane has no Revit (a second connection to the one Revit): no Revit rules in its text, no Revit server below
-						standing: (sp) => this.standing(s, sp, new Set(), true) + autoLine(isClaudeSub(sp?.provider?.trim() || provider)),
+						// a walled specialist (eks) delegated in Auto mode is not told it has every tool: it has not (subagents.ts Job.walled)
+						standing: (sp) => this.standing(s, sp, new Set(), true) + (sp && !autoPowers(sp.id, true) ? "" : autoLine(isClaudeSub(sp?.provider?.trim() || provider))),
 						// a delegated specialist's tools run as that specialist, in the lead's thread (the parent conversation): the log names who did the work
 						mcpFor: (allowed, agentId) => {
 							const m: Record<string, McpLaunchSpec & { allow: readonly string[] }> = {};
@@ -1030,7 +1048,10 @@ ${autoFullText(claudeEngine)}` : "");
 				failed = true;
 				emit({ type: "error", engine: "pi", message: (e as Error).message });
 			} finally {
-				this.remember(thread, "assistant", answer);
+				// a run that worked (tool calls, helpers) but wrote no answer still keeps its card: its line says so in words, so no empty line ever reaches the model
+				const run = runRecordOf(runId, record, !failed && !signal.aborted);
+				const words = answer.trim() || !run ? answer : signal.aborted ? "(Apturēts pirms atbildes.)" : failed ? "(Gājiens beidzās ar kļūdu pirms atbildes.)" : "(Darbs pabeigts bez teksta atbildes.)";
+				this.remember(thread, "assistant", words, undefined, { run });
 			}
 			// the agent's model edits are done: end the batch hold before afterBatch (revision capture only reads Revit and can wait on a popup)
 			if (batchOpen) {
@@ -1157,4 +1178,33 @@ ${autoFullText(claudeEngine)}` : "");
 		this.conversations.set(thread.id, { key: conv.key, messages: c.messages, lastAdded: null });
 		return { before, after: c.tokensAfter };
 	}
+}
+
+const LANE_BRIEF_KEEP = 600;
+const LANE_REPORT_KEEP = 1500;
+const LANE_TOOLS_KEEP = 40;
+
+/** Adds one event of the run to its record: a tool call of the run itself, or a lane's start, step and end. */
+export function noteRun(r: { steps: number; lanes: Map<string, LaneRecord & { began: number }> }, e: RunEvent): void {
+	if (e.type === "tool") r.steps++;
+	if (e.type !== "lane") return;
+	if (e.phase === "start") {
+		r.lanes.set(e.id, { id: e.id, label: e.label, ...(e.agent ? { agent: e.agent } : {}), ok: false, ...(e.brief ? { brief: e.brief.slice(0, LANE_BRIEF_KEEP) } : {}), tools: [], began: Date.now() });
+		return;
+	}
+	const l = r.lanes.get(e.id);
+	if (!l) return;
+	// a step's call (not its result, which comes again with `ok`)
+	if (e.phase === "step" && e.n !== undefined && e.ok === undefined && l.tools.length < LANE_TOOLS_KEEP) l.tools.push(e.text ?? e.tool ?? "");
+	if (e.phase === "end") {
+		l.ok = e.ok === true;
+		if (e.report) l.report = e.report.slice(0, LANE_REPORT_KEEP);
+		l.ms = e.ms ?? Date.now() - l.began;
+	}
+}
+
+/** The record an answer line keeps, or none when the run did nothing beside its words (no tool call, no helper). */
+export function runRecordOf(runId: string, r: { began: number; steps: number; lanes: Map<string, LaneRecord & { began: number }> }, ok: boolean): RunRecord | undefined {
+	if (r.steps === 0 && r.lanes.size === 0) return undefined;
+	return { runId, ms: Date.now() - r.began, steps: r.steps, ok, lanes: [...r.lanes.values()].map(({ began: _b, ...l }) => l) };
 }

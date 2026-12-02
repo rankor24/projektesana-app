@@ -8,3 +8,10 @@ export const AUTO_STILL_ASKS_CALLS: ReadonlySet<string> = new Set([
 	"agents.save", "agents.move", "departments.save", "agents.role.set", "agents.role.import", "agents.shared.set", "agents.importTeam", "skills.import",
 	"deliveries.copy", "deliveries.markSent",
 ]);
+
+/** Agents Auto mode does not widen (the walls of the review, 14.6 / R7): the ekspertīze agent stays on its own short, read-mostly list with Auto on, its
+ *  helpers too, and its approval cards still ask. The id is core/process-def.ts EKS, written out here so this file stays import-free (a test holds the two equal). */
+export const AUTO_EXEMPT_AGENTS: ReadonlySet<string> = new Set(["eks"]);
+
+/** Whether a run of `agent` gets Auto mode's full power when Auto is `on`. */
+export const autoPowers = (agent: string, on: boolean): boolean => on && !AUTO_EXEMPT_AGENTS.has(agent);

@@ -283,6 +283,23 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 			"projectId"
 		]
 	},
+	"threads.context": {
+		"sig": "(threadId: string, projectId: string | null, draft?: { text: string; focus: FocusItem[] }) => ContextInfo",
+		"params": [
+			"threadId",
+			"projectId",
+			"draft"
+		],
+		"doc": "The context meter of any thread (a specialist's too): what its next request carries and what the message being typed would add."
+	},
+	"threads.compact": {
+		"sig": "(threadId: string, projectId: string | null) => { before: number; after: number }",
+		"params": [
+			"threadId",
+			"projectId"
+		],
+		"doc": "Summarizes the older part of a thread's conversation now (any agent's thread). Refused while an agent is working."
+	},
 	"threads.stop": {
 		"sig": "(threadId: string) => void",
 		"params": [

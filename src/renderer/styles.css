@@ -1222,3 +1222,54 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 	.ag-back { display: inline-block; align-self: flex-start; margin: 6px 12px 0; }
 	.ag-editor-scroll { padding: 12px; }
 }
+
+/* ---- agents talking to each other (2.30): mail cards, handoff chips, nested lane cards, sidebar provenance, topics ---- */
+/* agent mail that started a run: a card on the left, not a bubble that looks typed by the user */
+.msg.mail-card { align-self: flex-start; max-width: 100%; white-space: normal; background: var(--elev); border: 1px solid var(--border); padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; }
+.mail-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.mail-dir { white-space: nowrap; }
+.mail-topic { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.mail-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; color: var(--text); border-top: 1px solid var(--border); padding-top: 4px; }
+.mail-body.folded { max-height: 7.5em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent); mask-image: linear-gradient(to bottom, #000 60%, transparent); }
+.mail-more { align-self: flex-start; }
+.mail-one { display: flex; flex-direction: column; gap: 3px; }
+.mail-one + .mail-one { border-top: 1px dashed var(--border); padding-top: 4px; }
+/* a handoff the agent made, in its answer */
+.handoff-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--elev); font-size: 12px; white-space: normal; }
+.handoff-chip.working { border-color: color-mix(in srgb, var(--info) 55%, var(--border)); }
+.handoff-chip.failed { border-color: color-mix(in srgb, var(--bad) 55%, var(--border)); }
+.handoff-chip.plain { color: var(--dim); }
+.handoff-ic { color: var(--muted); }
+.handoff-what { font-weight: 600; }
+.handoff-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* helpers and specialists nested in a run's card */
+.run-lane-cards { display: flex; flex-direction: column; gap: 4px; padding: 4px 9px 6px; }
+.lane-card { border: 1px solid var(--border); border-radius: 6px; background: var(--panel); font-size: 12px; min-width: 0; }
+.lane-card.running { border-color: color-mix(in srgb, var(--info) 45%, var(--border)); }
+.lane-card.failed { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
+.lane-head { display: flex; align-items: center; gap: 6px; padding: 3px 8px; cursor: pointer; list-style: none; }
+.lane-head::-webkit-details-marker { display: none; }
+.lane-who { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.lane-stats { white-space: nowrap; }
+.lane-brief { padding: 2px 8px 4px; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
+.lane-steps { list-style: none; margin: 0; padding: 0 8px 4px; display: flex; flex-direction: column; gap: 1px; }
+.lane-steps li { display: flex; align-items: center; gap: 6px; color: var(--dim); }
+.lane-steps li.running { color: var(--text); }
+.lane-steps li.failed { color: var(--bad); }
+.lane-now { padding: 0 8px 4px; }
+.lane-report { padding: 0 8px 6px; }
+.lane-report > summary { cursor: pointer; }
+.run-card.past { opacity: 0.92; }
+.run-card.past .run-foot { padding: 4px 9px 6px; }
+/* conversations sidebar: who opened a thread, whom it waits on, the origin filter */
+.tl-from { font-size: 11px; color: var(--muted); white-space: nowrap; flex: none; }
+.tl-waits { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.tl-origin { display: flex; gap: 4px; padding: 0 8px 6px; }
+.tl-origin .chip { font-size: 11px; padding: 1px 8px; }
+.tl-origin .chip.on { background: color-mix(in srgb, var(--accent) 22%, var(--elev)); border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+/* overview: agents' topics */
+.ps-topic > summary { list-style: none; cursor: pointer; }
+.ps-topic > summary::-webkit-details-marker { display: none; }
+.ps-topic-body { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 6px 18px; }
+.ps-topic-msg { display: flex; align-items: center; gap: 6px; text-align: left; background: transparent; border-color: transparent; padding: 2px 4px; min-width: 0; }
+.ps-topic-msg:hover { background: var(--elev2); }

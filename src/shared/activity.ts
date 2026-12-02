@@ -74,8 +74,10 @@ export interface Activity {
 	progress?: { done: number; total: number };
 	/** a tool's whole answer in characters: what it costs the context */
 	chars?: number;
-	/** the line belongs to a helper or specialist working beside the run (task 8.15) */
-	lane?: { id: string; label: string };
+	/** the line belongs to a helper or specialist working beside the run (task 8.15); `agent` = the specialist's name (none for a plain helper) */
+	lane?: { id: string; label: string; agent?: string };
+	/** a lane's end line: its tool calls and time, in words ("4 rīki · 12 s") */
+	stats?: string;
 	/** kind "start": the text is a task template's label, not the person's own words (the run card may title itself with it; with the person's words it would repeat the message above it) */
 	template?: boolean;
 }
@@ -395,4 +397,46 @@ export function changesText(c: Changes): string {
 		.filter((k) => c[k] > 0)
 		.map((k) => `${c[k]} ${c[k] === 1 ? CHANGE_LABEL[k][0] : CHANGE_LABEL[k][1]}`)
 		.join(" · ");
+}
+
+/** One helper or specialist of a run as the run card nests it: its brief, every step in order, what it is doing now and its report. Built from the run's lines
+ *  (`lanesOf`) while the run is in memory, and from the transcript's `RunRecord` after a restart. */
+export interface LaneView {
+	id: string;
+	label: string;
+	agent?: string;
+	status: ActStatus;
+	brief?: string;
+	steps: { n: number; text: string; tool: ActKind; status: ActStatus }[];
+	/** the newest "now" line while it runs (a backup notice, say) */
+	now?: string;
+	report?: string;
+	stats?: string;
+	at?: string;
+}
+
+const laneStep = /^lane-(.+?)(?:-(brief|now|s(\d+)))?$/;
+
+/** The lanes of a run, in the order they started. Lines that are not a lane's are left out; a lane whose header line is gone (the buffer moved on) is still listed from its other lines. */
+export function lanesOf(lines: readonly Activity[]): LaneView[] {
+	const out = new Map<string, LaneView>();
+	for (const l of lines) {
+		if (!l.lane || !l.step) continue;
+		const m = laneStep.exec(l.step);
+		if (!m) continue;
+		let v = out.get(l.lane.id);
+		if (!v) {
+			v = { id: l.lane.id, label: l.lane.label, ...(l.lane.agent ? { agent: l.lane.agent } : {}), status: "running", steps: [], at: l.at };
+			out.set(l.lane.id, v);
+		}
+		if (!m[2]) {
+			v.status = l.status ?? v.status;
+			if (l.detail) v.report = l.detail;
+			if (l.stats) v.stats = l.stats;
+		} else if (m[2] === "brief") v.brief = l.detail;
+		else if (m[2] === "now") v.now = l.status === "running" ? l.text : undefined;
+		else v.steps.push({ n: Number(m[3]), text: l.text, tool: l.tool ?? "other", status: l.status ?? "running" });
+	}
+	for (const v of out.values()) v.steps.sort((a, b) => a.n - b.n);
+	return [...out.values()];
 }

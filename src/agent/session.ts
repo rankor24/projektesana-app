@@ -569,6 +569,17 @@ export class AgentSession {
 		return measureAttachment(a);
 	}
 
+	/** The context meter of any thread of the project (a specialist's has its own text, tools and model). */
+	threadContext(threadId: string, projectId: string | null, draft?: { text: string; focus: FocusItem[] }): Promise<ContextInfo> {
+		return this.runner.context(this.threadOf(threadId, projectId), draft);
+	}
+
+	/** "Saspiest" on any thread: the same summary as at the limit, now. Refused while an agent is working (as the lead's). */
+	async compactThread(threadId: string, projectId: string | null): Promise<{ before: number; after: number }> {
+		const thread = this.threadOf(threadId, projectId);
+		return this.coordinator.exclusive((signal) => this.runner.compactNow(thread, signal));
+	}
+
 	/** The user's own "saspiest": the same summary as at the limit, now. Refused while a run is going. */
 	async compactNow(projectId: string | null): Promise<{ before: number; after: number }> {
 		const thread = this.leadOf(projectId);

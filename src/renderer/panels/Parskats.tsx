@@ -7,10 +7,13 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Task } from "../../core/model";
 import type { ProjectDashboard } from "../../core/summary-types";
-import type { Activity } from "../../shared/activity";
+import { lanesOf, type Activity } from "../../shared/activity";
 import { spanText, type LogRun } from "../../shared/agent-log";
 import { heartbeatState } from "../../shared/log-view";
 import type { Message, Topic } from "../../shared/message-types";
+import { topicRows, type TopicRow } from "../../shared/a2a";
+import type { AgentSpec } from "../../shared/agent-types";
+import { useMailbox } from "../shell/useMailbox";
 import { addStep, planProgress, tick, type PlanStep } from "../../shared/plan";
 import { useActivity } from "../activity";
 import { call, errText, on } from "../bridge";
@@ -42,22 +45,14 @@ interface SubLaneSummary {
 	endedAt: number;
 }
 
+/** The helpers of a run for the live list: their status is the lane's own (its header line), not the newest step's (2.30 numbers every step). */
 function summarizeSubLanes(lines: readonly Activity[]): SubLaneSummary[] {
-	const byId = new Map<string, SubLaneSummary>();
-	for (const a of lines) {
-		if (!a.lane) continue;
-		const at = Date.parse(a.at) || Date.now();
-		const prev = byId.get(a.lane.id);
-		const status: SubLaneSummary["status"] = a.status === "failed" || a.kind === "error" ? "failed" : a.status === "ok" ? "ok" : "running";
-		if (!prev) {
-			byId.set(a.lane.id, { id: a.lane.id, label: a.lane.label, step: a.text, status, startedAt: at, endedAt: at });
-		} else {
-			prev.step = a.text || prev.step;
-			prev.status = status;
-			prev.endedAt = Math.max(prev.endedAt, at);
-		}
-	}
-	return [...byId.values()];
+	return lanesOf(lines).map((l) => {
+		const own = lines.filter((a) => a.lane?.id === l.id);
+		const times = own.map((a) => Date.parse(a.at) || Date.now());
+		const last = l.steps[l.steps.length - 1];
+		return { id: l.id, label: l.agent ? `${l.agent}: ${l.label}` : l.label, step: l.now ?? last?.text ?? "", status: l.status === "stopped" ? "failed" : l.status, startedAt: Math.min(...times), endedAt: Math.max(...times) };
+	});
 }
 
 export function Parskats() {
@@ -70,6 +65,8 @@ export function Parskats() {
 		() => (projectId ? call("mailbox.list", projectId) : Promise.resolve({ topics: [], messages: [] })),
 		[projectId],
 	);
+	// the exchange limit a topic's count is shown against (the mailbox itself is read above, with this page's own reloads)
+	const limit = useMailbox(projectId).exchanges;
 	const [runs, setRuns] = useState<LogRun[]>([]);
 	const [err, setErr] = useState<string | null>(null);
 	const [allFacts, setAllFacts] = useState(false);
@@ -177,8 +174,9 @@ export function Parskats() {
 	const visibleTiles = x.tiles.filter((t) => !(t.tone === "dim" && (t.id === "delivery" || t.id === "deadline" || t.id === "coordination")));
 	const hasTimeline = x.timeline.stages.some((s) => s.marks.length > 0 || s.bars.length > 0);
 
-	const topicsById = new Map((mailbox.data?.topics ?? []).map((t) => [t.id, t]));
-	const recentMail = [...(mailbox.data?.messages ?? [])].slice(-10).reverse();
+	// the mailbox by topic, the one that moved last first: who talks to whom, how many exchanges of the limit, open / agreed / passed up
+	const allTopics = topicRows(mailbox.data?.topics ?? [], mailbox.data?.messages ?? []);
+	const topics = allTopics.slice(0, 12);
 	const recentRuns = runs.slice(0, 8);
 	const changedFolders = x.folders.filter((f) => (f.changed ?? 0) > 0).length;
 	const activeFolders = x.folders.filter((f) => f.files > 0 || (f.changed ?? 0) > 0);
@@ -399,23 +397,17 @@ export function Parskats() {
 				<section className="ps-card">
 					<div className="ps-card-head">
 						<b>{tr("Aģentu saziņa")}</b>
-						<span className="dim small">{recentMail.length}</span>
+						<span className="dim small" title={allTopics.length > topics.length ? tr("Rādīti {n} jaunākie no {all}", { n: topics.length, all: allTopics.length }) : undefined}>
+							{allTopics.length}
+						</span>
 					</div>
-					{recentMail.length === 0 ? (
+					{topics.length === 0 ? (
 						<div className="dim small">{tr("Aģenti šajā projektā vēl nav sūtījuši viens otram ziņas.")}</div>
 					) : (
 						<div className="ps-list">
-							{recentMail.map((m) => {
-								const topic = topicsById.get(m.topic);
-								return (
-									<button key={m.id} className="ps-mail-row" onClick={() => T.select(m.toThread)} title={m.text}>
-										<span className="dim small mono">{clockHm(m.at)}</span>
-										<b className="ps-mail-dir">{m.from} → {m.to}</b>
-										<span className="badge dim">{m.kind}</span>
-										<span className="grow ps-mail-text">{topic?.title ?? m.text}</span>
-									</button>
-								);
-							})}
+							{topics.map((r) => (
+								<TopicLine key={r.topic.id} row={r} limit={limit} specs={T.specs} onOpen={T.select} />
+							))}
 						</div>
 					)}
 				</section>
@@ -541,5 +533,67 @@ export function Parskats() {
 				{allFacts && <Profile projectId={projectId} />}
 			</details>
 		</div>
+	);
+}
+
+const TOPIC_STATE: Record<Topic["state"], [string, () => string]> = { open: ["info", () => tr("atvērts")], agreed: ["ok", () => tr("vienošanās")], "passed-up": ["warn", () => tr("nodots tālāk")] };
+const KIND_SHORT: Record<Message["kind"], () => string> = { task: () => tr("uzdevums"), ask: () => tr("jautājums"), reply: () => tr("atbilde") };
+
+/** One topic between two agents: who, how far (the most one side sent, of the limit), its state; open it for every message with a way into either thread. */
+function TopicLine({ row, limit, specs, onOpen }: { row: TopicRow; limit: number; specs: readonly AgentSpec[]; onOpen: (threadId: string) => void }) {
+	const [a, b] = row.topic.parties;
+	const most = Math.max(0, ...Object.values(row.byParty));
+	const [cls, word] = TOPIC_STATE[row.topic.state];
+	const threadOf = (agent: string) => {
+		for (let i = row.messages.length - 1; i >= 0; i--) {
+			const m = row.messages[i]!;
+			if (m.from === agent) return m.fromThread;
+			if (m.to === agent) return m.toThread;
+		}
+		return null;
+	};
+	return (
+		<details className="ps-topic">
+			<summary className="ps-mail-row">
+				<span className="dim small mono">{clockHm(row.last)}</span>
+				<b className="ps-mail-dir">
+					{agentName(a, specs)} ↔ {agentName(b, specs)}
+				</b>
+				<span className="grow ps-mail-text" title={row.topic.title}>
+					{row.topic.title}
+				</span>
+				<span className="badge dim" title={tr("Ziņas par šo tematu no vienas puses pret atļauto skaitu")}>
+					{most}/{limit}
+				</span>
+				<span className={`badge ${cls}`}>{word()}</span>
+			</summary>
+			<div className="ps-topic-body">
+				{row.messages.map((m) => (
+					<button key={m.id} className="ps-topic-msg" onClick={() => onOpen(m.toThread)} title={m.text}>
+						<span className="dim small mono">{clockHm(m.at)}</span>
+						<span className="small">
+							{agentName(m.from, specs)} → {agentName(m.to, specs)}
+						</span>
+						<span className="badge dim">{KIND_SHORT[m.kind]()}</span>
+						<span className="grow ps-mail-text small">{m.task?.goal ?? m.text}</span>
+					</button>
+				))}
+				<div className="row">
+					{[a, b].map((x) => {
+						const t = threadOf(x);
+						return t ? (
+							<button key={x} className="small ghost" onClick={() => onOpen(t)}>
+								{tr("Atvērt: {name}", { name: agentName(x, specs) })} ↗
+							</button>
+						) : null;
+					})}
+					{row.topic.noteId && (
+						<button className="small ghost" onClick={() => windows.open("atmina")} title={row.topic.noteId}>
+							{tr("Lēmums Atmiņā")} ↗
+						</button>
+					)}
+				</div>
+			</div>
+		</details>
 	);
 }

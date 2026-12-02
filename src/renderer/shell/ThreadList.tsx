@@ -17,6 +17,8 @@ import { THREADS } from "../../shared/layout";
 import { call, errText } from "../bridge";
 import { ui, useUi } from "../state";
 import { IncidentRow } from "./Waiting";
+import { useMailbox } from "./useMailbox";
+import { waitingOn } from "../../shared/a2a";
 import { locale, tr } from "../i18n";
 
 export const STATE_TEXT: Record<ThreadState, string> = {
@@ -152,7 +154,13 @@ function PinMark() {
 
 /** One thread: its dot, pin mark, title and time; double-click or the menu renames it, the menu pins it and archives it (closes it: the transcript stays, "Rādīt arhivētās" lists it,
  *  and "Atjaunot" takes it back). */
-function ThreadRow({ t, state, current, onSelect, onRename, onClose, onPin, onReopen }: { t: Thread; state: ThreadState; current: boolean; onSelect: () => void; onRename: (title: string) => void; onClose: () => void; onPin: (pinned: boolean) => void; onReopen: () => void }) {
+/** Who opened a thread, for the sidebar: the user or the app itself (no tag), or the agent that sent it work ("← BPV"). */
+export type Origin = "all" | "direct" | "a2a";
+export const fromAgent = (t: Thread): string | null => (t.startedBy && t.startedBy !== "user" && t.startedBy !== "app" ? t.startedBy : null);
+/** The threads an origin filter keeps: direct = the user opened them, a2a = another agent did. */
+export const byOrigin = (threads: readonly Thread[], o: Origin): Thread[] => (o === "all" ? [...threads] : threads.filter((t) => (o === "a2a") === (fromAgent(t) !== null)));
+
+function ThreadRow({ t, state, current, onSelect, onRename, onClose, onPin, onReopen, from, waits }: { t: Thread; state: ThreadState; current: boolean; onSelect: () => void; onRename: (title: string) => void; onClose: () => void; onPin: (pinned: boolean) => void; onReopen: () => void; /** the agent that opened it, by name (none: the user did) */ from?: string; /** whom it waits on, by name (its unanswered tasks and asks) */ waits?: string[] }) {
 	const [renaming, setRenaming] = useState(false);
 	const busy = state === "running" || state === "queued" || state === "waiting-confirm";
 	// an archived thread does not nag
@@ -183,6 +191,16 @@ function ThreadRow({ t, state, current, onSelect, onRename, onClose, onPin, onRe
 			<StateDot state={state} />
 			{t.pinned && t.state !== "closed" && <PinMark />}
 			<span className="tl-title">{t.title}</span>
+			{from && (
+				<span className="tl-from" title={tr("Šo sarunu atvēra aģents: {name}", { name: from })}>
+					← {from}
+				</span>
+			)}
+			{waits && waits.length > 0 && t.state !== "closed" && (
+				<span className="badge warn tl-waits" title={tr("Gaida atbildi no: {names}", { names: waits.join(", ") })}>
+					{tr("gaida: {names}", { names: waits.join(", ") })}
+				</span>
+			)}
 			<UnreadBadge n={unread} what={tr("nelasītas ziņas: {n}", { n: unread })} />
 			{t.state === "closed" ? (
 				<button className="ghost small tl-restore" onClick={(e) => (e.stopPropagation(), onReopen())} title={tr("Atver arhivēto sarunu atkal")}>
@@ -235,6 +253,9 @@ interface Props {
 export function ThreadList({ threads, specs, departments, queue, current, onSelect, onNew, onClose, onRename, onMoveAgent, onSaveDepartments, onError, onPin, onReopen, held, onPause, incidents, projectId, onRetry, onDismiss }: Props) {
 	const [query, setQuery] = useState("");
 	const [showClosed, setShowClosed] = useState(false);
+	// all threads, only the ones the user opened, or only the ones another agent opened (agent-to-agent work)
+	const [origin, setOrigin] = useState<Origin>("all");
+	const mb = useMailbox(projectId);
 	const [naming, setNaming] = useState<{ kind: "new"; name: string } | { kind: "rename"; id: string } | null>(null);
 	const [drag, setDrag] = useState<{ kind: "agent" | "department"; id: string } | null>(null);
 	const [agentDrop, setAgentDrop] = useState<AgentDrop | null>(null);
@@ -243,7 +264,10 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 	const live = interactive(query);
 	const searching = !live;
 
-	const view = useMemo(() => buildTree({ specs, departments, threads, queue, showClosed, query, leadName: agentName(LEAD_ID, specs) }), [specs, departments, threads, queue, showClosed, query]);
+	const shownThreads = useMemo(() => byOrigin(threads, origin), [threads, origin]);
+	const view = useMemo(() => buildTree({ specs, departments, threads: shownThreads, queue, showClosed, query, leadName: agentName(LEAD_ID, specs) }), [specs, departments, shownThreads, queue, showClosed, query]);
+	// whom each waiting thread waits on (names), from the mailbox
+	const waitsOf = (t: Thread): string[] | undefined => (t.state === "waiting-reply" ? waitingOn(t.id, mb.messages).map((a) => agentName(a, specs)) : undefined);
 	// the agents of each list, for the drop rules; "" = the group of agents in none (always a place to drop, even when empty)
 	const lists = useMemo(() => {
 		const m = new Map<string, string[]>(view.departments.map((d) => [d.id ?? "", d.agents.map((a) => a.id)]));
@@ -399,7 +423,7 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 				{opened && (
 					<div className="tl-threads">
 						{a.threads.map((t) => (
-							<ThreadRow key={t.id} t={t} state={liveState(t, queue)} current={t.id === current} onSelect={() => onSelect(t.id)} onRename={(title) => void run(onRename(t.id, title))} onClose={() => onClose(t.id)} onPin={(pinned) => void run(onPin(t.id, pinned))} onReopen={() => void run(onReopen(t.id))} />
+							<ThreadRow key={t.id} t={t} state={liveState(t, queue)} current={t.id === current} onSelect={() => onSelect(t.id)} onRename={(title) => void run(onRename(t.id, title))} onClose={() => onClose(t.id)} onPin={(pinned) => void run(onPin(t.id, pinned))} onReopen={() => void run(onReopen(t.id))} from={fromAgent(t) ? agentName(fromAgent(t)!, specs) : undefined} waits={waitsOf(t)} />
 						))}
 						{a.threads.length === 0 && <div className="dim small tl-none">{tr("nav sarunu")}</div>}
 					</div>
@@ -420,6 +444,19 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 					onChange={(e) => setQuery(e.target.value)}
 					onKeyDown={(e) => e.key === "Escape" && setQuery("")}
 				/>
+			</div>
+			<div className="tl-origin" role="group" aria-label={tr("Kuras sarunas rādīt")}>
+				{(
+					[
+						["all", tr("Visas"), tr("Visas sarunas")],
+						["direct", tr("Tiešās"), tr("Sarunas, ko atvēri tu")],
+						["a2a", tr("Aģentu"), tr("Sarunas, ko atvēra cits aģents (uzdevumi, jautājumi)")],
+					] as const
+				).map(([id, label, title]) => (
+					<button key={id} className={`chip ${origin === id ? "on" : ""}`} aria-pressed={origin === id} title={title} onClick={() => setOrigin(id)}>
+						{label}
+					</button>
+				))}
 			</div>
 			{held.all ? (
 				<div className="tl-banner" role="status">
