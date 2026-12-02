@@ -7,11 +7,14 @@
 import type { ProjectStore } from "./store.js";
 import type { Source } from "./model.js";
 import { modeOfFile } from "../shared/compare2d.js";
+import { listOutputs, outRef, type OutputPurpose, type OutputSeries, type OutputVersion } from "./outputs.js";
+
+const OUTPUT_PURPOSE: Record<OutputPurpose, string> = { set: "komplekts", check: "pārbaude", work: "darba fails" };
 import { seriesKey } from "../shared/drawing-sets.js";
 import type { VersionRow } from "../shared/api.js";
 export type { VersionRow };
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 
 const inRange = (iso: string | null | undefined, from: string, to: string) => !!iso && iso.slice(0, 10) >= from && iso.slice(0, 10) <= to;
@@ -106,9 +109,11 @@ export function versionsBetween(store: ProjectStore, from: string, to: string): 
 			open: r.ifc ? { ifc: `rev:${r.id}` } : undefined,
 		});
 	});
-	// the app's own data: what the user and the agent decided, counted per day and kind
+	out.push(...outputRows(store, from, to));
+	// the app's own data: what the user and the agent decided, counted per day and kind (the output register's own entries are the rows above)
 	const days = new Map<string, Map<string, number>>();
 	for (const e of store.events()) {
+		if (e.kind.startsWith("output.")) continue;
 		if (!inRange(e.at, from, to) || /^(sources\.|project\.created|checks\.ran|requirements\.(refreshed|status)|deliveries\.read|test\.)/.test(e.kind)) continue;
 		const day = e.at.slice(0, 10);
 		const m = days.get(day) ?? new Map<string, number>();
@@ -117,4 +122,69 @@ export function versionsBetween(store: ProjectStore, from: string, to: string): 
 	}
 	for (const [day, m] of days) out.push({ at: `${day}T23:59:59.000Z`, kind: "data", label: `Lietotnes dati ${day}`, detail: [...m].map(([k, n]) => `${k} ×${n}`).join(", ") });
 	return out.sort((a, b) => b.at.localeCompare(a.at));
+}
+
+type OutRow = { s: OutputSeries; v: OutputVersion; prev: OutputVersion | undefined };
+
+/** What a kept version opens as on its own: an IFC in the model view, a PDF or a DWG in its viewer (the "out:" ref of output-blobs). */
+function openOf(ext: string, ref: string | null): VersionRow["open"] {
+	if (!ref) return undefined;
+	return ext === "ifc" ? { ifc: ref } : ext === "pdf" ? { pdf: ref } : ext === "dwg" ? { dwg: ref } : undefined;
+}
+
+/** The compare of a version with the one before it, when both copies are kept and the kind can be compared. */
+function compareOf(r: OutRow): VersionRow["compare"] {
+	const mode = modeOfFile(`x.${r.s.ext}`);
+	const a = r.prev ? outRef(r.prev) : null;
+	const b = outRef(r.v);
+	return a && b && mode && r.prev ? { a, b, mode, aLabel: `${r.s.title} v${r.prev.v}`, bLabel: `${r.s.title} v${r.v.v}` } : undefined;
+}
+
+/**
+ * The output register's versions between two dates (core/outputs.ts). The files of one export (the sheets of a set, one batch) are ONE row:
+ * a 100-sheet set does not push everything else off the list. Its compare is the first sheet that has an earlier version; the rest are
+ * named in the detail. A lone version opens on its own (PDF, DWG, IFC) and compares with the version before it.
+ */
+export function outputRows(store: ProjectStore, from: string, to: string): VersionRow[] {
+	const rows: OutRow[] = [];
+	for (const s of listOutputs(store)) s.versions.forEach((v, i) => inRange(v.at, from, to) && rows.push({ s, v, prev: s.versions[i - 1] }));
+	const batches = new Map<string, OutRow[]>();
+	const out: VersionRow[] = [];
+	for (const r of rows) {
+		if (r.v.batch) batches.set(r.v.batch, [...(batches.get(r.v.batch) ?? []), r]);
+		else out.push(single(r));
+	}
+	for (const g of batches.values()) {
+		if (g.length === 1) {
+			out.push(single(g[0]));
+			continue;
+		}
+		const first = g[0];
+		const reissued = g.filter((r) => r.prev);
+		const pick = reissued.find((r) => compareOf(r)) ?? first;
+		const name = first.s.set ?? first.s.topic ?? first.s.title;
+		out.push({
+			at: g.reduce((m, r) => (r.v.at > m ? r.v.at : m), first.v.at),
+			kind: "output",
+			label: `${name} — ${g.length} faili${reissued.length ? ` (${reissued.length} jaunas versijas)` : ""}`,
+			detail: [OUTPUT_PURPOSE[first.s.purpose], first.s.stage, first.v.agent ?? first.v.by, first.v.note ?? "", dirname(first.v.path), g.slice(0, 8).map((r) => `${r.s.title} v${r.v.v}`).join(", ") + (g.length > 8 ? " …" : "")]
+				.filter(Boolean)
+				.join(" · "),
+			compare: compareOf(pick),
+			open: openOf(pick.s.ext, outRef(pick.v)),
+		});
+	}
+	return out;
+}
+
+function single(r: OutRow): VersionRow {
+	const where = [r.s.stage, r.s.set ?? r.s.topic].filter(Boolean).join(" / ");
+	return {
+		at: r.v.at,
+		kind: "output",
+		label: `${r.s.title} — v${r.v.v}`,
+		detail: [OUTPUT_PURPOSE[r.s.purpose], where, r.v.agent ?? r.v.by, r.v.filed ? "" : "nav iesniegts", r.v.note ?? "", r.v.path].filter(Boolean).join(" · "),
+		compare: compareOf(r),
+		open: openOf(r.s.ext, outRef(r.v)),
+	};
 }

@@ -62,6 +62,9 @@ return new { id = v.Id.ToString(), name = v.Name, type = v.ViewType.ToString(), 
 	exportPdf: `var o = new PDFExportOptions { FileName = (string)parameters[1], Combine = true, HideCropBoundaries = false };
 var ids = ((string)parameters[2]).Split(',').Select(s => new ElementId(long.Parse(s))).ToList();
 return document.Export((string)parameters[0], ids, o);`,
+	// parameters: [viewId[,viewId…]]: each view's name, and its number when it is a sheet (the per-sheet file names of an export)
+	viewNames: `return ((string)parameters[0]).Split(',').Select(s => document.GetElement(new ElementId(long.Parse(s)))).Where(e => e != null)
+  .Select(e => { var sh = e as ViewSheet; return new { id = e.Id.ToString(), name = e.Name, number = sh != null ? sh.SheetNumber : null }; }).ToList();`,
 	// parameters: [folder, fileName, "IFC4" | "IFC2x3"]
 	exportIfc: `var o = new IFCExportOptions();
 o.FileVersion = (string)parameters[2] == "IFC2x3" ? IFCVersion.IFC2x3CV2 : IFCVersion.IFC4;
@@ -107,6 +110,11 @@ export const revitExport = {
 		const v = await runSnippet(r, EXPORT_SNIPPETS.listSheets);
 		if (!Array.isArray(v)) throw new Error("Revit lapu saraksts nav saraksts.");
 		return v.map((s: { id?: unknown; number?: unknown; name?: unknown; revision?: unknown }) => ({ id: String(s.id ?? ""), number: String(s.number ?? ""), name: String(s.name ?? ""), revision: s.revision == null || s.revision === "" ? null : String(s.revision) })) as SheetInfo[];
+	},
+	viewNames: async (r: RevitCaller, viewIds: string[]) => {
+		const v = await runSnippet(r, EXPORT_SNIPPETS.viewNames, [viewIds.join(",")]);
+		if (!Array.isArray(v)) throw new Error("Revit skatu nosaukumi nav saraksts.");
+		return v.map((x: { id?: unknown; name?: unknown; number?: unknown }) => ({ id: String(x.id ?? ""), name: String(x.name ?? ""), number: x.number == null || x.number === "" ? null : String(x.number) }));
 	},
 	viewGeometry: async (r: RevitCaller, viewId: string) => (await runSnippet(r, EXPORT_SNIPPETS.viewGeometry, [viewId])) as ViewGeometry,
 	/** transactionMode none: an export does not change the model */

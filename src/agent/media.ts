@@ -9,6 +9,12 @@ import { gunzipSync, unzipSync } from "fflate";
 
 /** <app data>\agent-work\<project id or "general">: where converted and extracted files go. */
 export const workDirOf = (appDir: string, projectId: string | null): string => join(appDir, "agent-work", projectId ?? "general");
+/** The agent's own folder for a project's files since 2.30.0: <data>\projects\<BD>\work\agent (backed up, shown in the Faili tab, next to the project's other data).
+ *  Not all of work\: that folder holds the Revit working copy and families, which an agent's free writes must not reach. Without a project: the old general folder.
+ *  The old <app data>\agent-work\<BD> stays readable (`legacyWorkDir`), nothing is moved. */
+export const agentWorkDir = (ctx: { appDir: string; projectsDir: string; projectId: string | null }): string => (ctx.projectId ? join(ctx.projectsDir, ctx.projectId, "work", "agent") : workDirOf(ctx.appDir, null));
+/** Where a project's agent files went before 2.30.0. */
+export const legacyWorkDir = (ctx: { appDir: string; projectId: string | null }): string | null => (ctx.projectId ? workDirOf(ctx.appDir, ctx.projectId) : null);
 
 /** A path that does not exist yet: `name`, else `name (2)` … (folders and files alike). */
 export function uniquePath(dir: string, name: string): string {

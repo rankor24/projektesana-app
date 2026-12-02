@@ -92,7 +92,8 @@ export function projectDashboard(store: ProjectStore, today: string, missing = f
 		clocks: store.readMeta<ClockItem[]>("clocks", []).map((c) => clockOf(c, today)),
 		facts,
 		folders: folderCounts(scan?.folders ?? [], store.read("sources"), shiftDay(today, -30)),
-		versions: versionsBetween(store, shiftDay(today, -30), today),
+		// output versions (core/outputs.ts) have their own place in Versijas: an agent's check renders would crowd the overview's twelve rows
+		versions: versionsBetween(store, shiftDay(today, -30), today).filter((r): r is typeof r & { kind: Exclude<typeof r.kind, "output"> } => r.kind !== "output"),
 		history: readHistory(store),
 		hasCoordinationReference: !!store.readMeta<unknown>("coordination", null),
 		stagesInContract: [...contract],

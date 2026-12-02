@@ -20,7 +20,7 @@ const COMMON = [
 	"write_note", "set_fact", "add_requirement", "propose_justification", "create_task", "update_task",
 	"add_pin", "add_comment", "resolve_pin", "open_panel", "show_source", "highlight", "draw_sketch",
 	"viewer_fly_to", "viewer_select", "viewer_isolate", "viewer_colour", "viewer_split",
-	"write_document", "docx_apply", "stage_source_file", "run_check", ...NEW_FILES, ...FILES,
+	"write_document", "docx_apply", "stage_source_file", "run_check", "file_output", ...NEW_FILES, ...FILES,
 ];
 
 /** What the independent expert may use besides its own tools: remarks and the report, never facts, tasks or requirements, and no file writes except new converted files. */
@@ -185,6 +185,8 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 		ar: SKILLS_AR, bk: [...SKILLS_MODEL, "revit-grids"], bpv: SKILLS_BPV,
 		...Object.fromEntries(["uk", "avk", "ga", "el", "ess"].map((id) => [id, SKILLS_MODEL])),
 	} },
+	// 2.30.0 (output versions, core/outputs.ts): every role files what it made by a script or a command as an output (file_output); list_outputs is a read tool every agent has
+	{ marker: ".fleet-setup-17", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("file_output")).map(([id]) => [id, ["file_output"]])), needs: ["write_document"], confirm: false },
 ];
 
 /** The skills an addition names that the library does not hold (yet): setupFleet then leaves the step and its marker for the next start, so a skill that

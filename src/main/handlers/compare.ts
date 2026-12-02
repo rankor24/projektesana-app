@@ -1,8 +1,9 @@
 // Comparisons for the preview: sheets (two PDFs: sources or files of the project) and models (two IFCs: project files or
 // revisions). Refs: "src:<sourceId>", "rev:<revisionId>", or a path relative to the project folder.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { checkRead } from "../../core/guard.js";
+import { outRefPath, saveSetFile } from "../../core/outputs.js";
 import type { Registry } from "../../core/registry.js";
 import type { ProjectStore } from "../../core/store.js";
 import type { Handlers } from "../../shared/api.js";
@@ -33,6 +34,12 @@ export function refBytes(store: ProjectStore, ref: string, ext: RegExp): Uint8Ar
 		if (!/^blob:[0-9a-f]{64}$/.test(ref)) throw new Error("Nederīga atsauce.");
 		return new Uint8Array(readFileSync(join(store.dir, "blobs", `${ref.slice(5)}.pdf`)));
 	}
+	// a kept version of an output (core/outputs.ts): "out:<sha>.<ext>", only a name inside output-blobs
+	if (ref.startsWith("out:")) {
+		const p = outRefPath(store, ref);
+		if (!ext.test(p)) throw new Error(`Nepareizs faila veids: ${ref}`);
+		return new Uint8Array(readFileSync(p));
+	}
 	if (ref.startsWith("rev:")) {
 		const r = store.read("revisions").find((x) => x.id === ref.slice(4));
 		if (!r?.ifc) throw new Error(`Revīzijai ${ref.slice(4)} nav IFC.`);
@@ -62,28 +69,21 @@ export function compareHandlers(d: { registry: Registry; bimcraftApp: string; op
 			if (!pick.length) throw new Error("Nav atradumu eksportam.");
 			const models = (await listModels(store.project.root)).filter((m) => !m.archived);
 			const bytes = await findingsToBcf(d.bimcraftApp, pick, store.read("requirements"), models[0] ? { name: models[0].name } : null);
-			const file = join(store.dir, "exports", `${id}_atradumi_${new Date().toISOString().slice(0, 10)}.bcf`);
-			const g = checkWrite(store.guard, file);
-			if (!g.ok) throw new Error(g.reason);
-			mkdirSync(join(store.dir, "exports"), { recursive: true });
-			writeFileSync(g.path, bytes);
+			// exports\<STAGE>\<YYMMDD>_<HHMM>\BCF\, a version of the findings BCF (core/outputs.ts)
+			const out = saveSetFile(store, { set: "BCF", name: `${id}_atradumi`, ext: "bcf", bytes, by: "user", title: "Atradumi (BCF)" });
 			store.log({ kind: "bcf.exported", by: "user", data: { topics: pick.length } });
-			await d.openPath(join(store.dir, "exports"));
-			return g.path;
+			await d.openPath(dirname(out.path));
+			return out.path;
 		},
 		"bcf.exportPins": async (id) => {
 			const store = d.registry.store(id);
 			const pins = store.read("pins").filter((p) => "elementGuid" in p.target);
 			if (!pins.length) throw new Error("Nav piezīmju uz modeļa elementiem.");
 			const bytes = await pinsToBcf(d.bimcraftApp, pins, null);
-			const file = join(store.dir, "exports", `${id}_piezimes_${new Date().toISOString().slice(0, 10)}.bcf`);
-			const g = checkWrite(store.guard, file);
-			if (!g.ok) throw new Error(g.reason);
-			mkdirSync(join(store.dir, "exports"), { recursive: true });
-			writeFileSync(g.path, bytes);
+			const out = saveSetFile(store, { set: "BCF", name: `${id}_piezimes`, ext: "bcf", bytes, by: "user", title: "Piezīmes (BCF)" });
 			store.log({ kind: "bcf.pinsExported", by: "user", data: { topics: pins.length } });
-			await d.openPath(join(store.dir, "exports"));
-			return g.path;
+			await d.openPath(dirname(out.path));
+			return out.path;
 		},
 		"bcf.import": async (id, file) => {
 			const store = d.registry.store(id);

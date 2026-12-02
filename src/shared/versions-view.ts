@@ -5,15 +5,15 @@ import type { VersionRow } from "./api.js";
 import type { ViewTarget } from "./viewer.js";
 
 export type ChangeKind = VersionRow["kind"];
-export const KINDS: ChangeKind[] = ["source", "delivery", "revision", "data"];
-export const KIND_LABEL: Record<ChangeKind, string> = { source: "avots", delivery: "nodevums", revision: "revīzija", data: "dati" };
+export const KINDS: ChangeKind[] = ["source", "delivery", "revision", "output", "data"];
+export const KIND_LABEL: Record<ChangeKind, string> = { source: "avots", delivery: "nodevums", revision: "revīzija", output: "izvade", data: "dati" };
 
 /** Kinds filter the list; none chosen = every kind. */
 export function filterRows(rows: VersionRow[], kinds: ReadonlySet<ChangeKind>): VersionRow[] {
 	return kinds.size === 0 ? rows : rows.filter((r) => kinds.has(r.kind));
 }
 export function kindCounts(rows: VersionRow[]): Record<ChangeKind, number> {
-	const out: Record<ChangeKind, number> = { source: 0, delivery: 0, revision: 0, data: 0 };
+	const out: Record<ChangeKind, number> = { source: 0, delivery: 0, revision: 0, output: 0, data: 0 };
 	for (const r of rows) out[r.kind]++;
 	return out;
 }
@@ -42,6 +42,9 @@ export function planFor(row: VersionRow, mode: CompareMode, dir: "h" | "v" = "h"
 		return { how: "compare", target, label: `${c.aLabel} ↔ ${c.bLabel}` };
 	}
 	if (row.open?.ifc) return { how: "open", target: { kind: "ifc", path: row.open.ifc, label: row.label }, label: row.label };
+	// a kept output version on its own (core/outputs.ts): its PDF or DWG viewer
+	if (row.open?.pdf) return { how: "open", target: { kind: "pdf", path: row.open.pdf, label: row.label }, label: row.label };
+	if (row.open?.dwg) return { how: "open", target: { kind: "dwg", path: row.open.dwg, label: row.label }, label: row.label };
 	if (row.open?.sourceId) return { how: "open", target: { kind: "source", sourceId: row.open.sourceId }, label: row.label };
 	return { how: "none", why: "Šai izmaiņai nav, ko atvērt." };
 }

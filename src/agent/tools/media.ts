@@ -17,7 +17,8 @@ import { xlsxSheets } from "../../sources/text/xlsx.js";
 import { activeDraft, refreshDraft, safeName, stagedPath } from "../../sources/staging.js";
 import { uiResult } from "../../shared/ui-instruction.js";
 import * as cad from "../cad-headless.js";
-import { GDI_IMAGE, NATIVE_IMAGE, OFFICE_EXT, cleanName, convertImage, extractArchive, listArchive, sofficeConvert, uniquePath, workDirOf } from "../media.js";
+import { GDI_IMAGE, NATIVE_IMAGE, OFFICE_EXT, cleanName, convertImage, extractArchive, listArchive, sofficeConvert, uniquePath, agentWorkDir } from "../media.js";
+import { tryRecord } from "../../core/outputs.js";
 import { abs } from "./general.js";
 import { bridge, type ImageResult } from "./app.js";
 import { storeOf, type ToolCtx } from "./context.js";
@@ -63,7 +64,7 @@ const plotShape = {
 async function plotToPdf(ctx: ToolCtx, file: string, a: { layout?: string; area?: { minX: number; minY: number; maxX: number; maxY: number }; paper?: string }, outName?: string): Promise<{ path: string; sheet: unknown }> {
 	const d = await drawing(ctx, file);
 	const r = await cad.plotPdf(d, { ...(a.layout ? { layout: a.layout } : {}), ...(a.area ? { area: a.area } : {}), ...(a.paper ? { paper: a.paper } : {}) });
-	const out = uniquePath(workDirOf(ctx.appDir, ctx.projectId), cleanName(outName ?? `${basename(file, extname(file))}${a.layout ? ` – ${a.layout}` : ""}.pdf`));
+	const out = uniquePath(agentWorkDir(ctx), cleanName(outName ?? `${basename(file, extname(file))}${a.layout ? ` – ${a.layout}` : ""}.pdf`));
 	writeFileSync(out, r.bytes);
 	return { path: out, sheet: r.sheet };
 }
@@ -87,7 +88,7 @@ export const mediaTools: ToolDef[] = [
 			const ext = extname(f).toLowerCase();
 			if (NATIVE_IMAGE.has(ext) || ext === ".pdf") return show(ctx, f, a, basename(f));
 			if (GDI_IMAGE.has(ext)) {
-				const png = uniquePath(workDirOf(ctx.appDir, ctx.projectId), cleanName(`${basename(f, ext)}.png`));
+				const png = uniquePath(agentWorkDir(ctx), cleanName(`${basename(f, ext)}.png`));
 				await convertImage(f, png, "png");
 				return show(ctx, png, a, `${basename(f)} (pārveidots uz PNG)`);
 			}
@@ -114,11 +115,11 @@ export const mediaTools: ToolDef[] = [
 		name: "archive_extract",
 		level: "run",
 		description:
-			"Unpack an archive into a NEW folder of the app's agent-work area (never into the project, never over anything): all of it, or only the entries named (archive_list shows the names). Then read the files with read_file, view_image, cad_describe; what should go into the project, the user copies himself (an agent may not write into the office folders). Refuses paths that leave the folder and archives of more than 100 000 files or 4 GB.",
+			"Unpack an archive into a NEW folder of the agent's work folder (work/agent in the project's data) (never into the project, never over anything): all of it, or only the entries named (archive_list shows the names). Then read the files with read_file, view_image, cad_describe; what should go into the project, the user copies himself (an agent may not write into the office folders). Refuses paths that leave the folder and archives of more than 100 000 files or 4 GB.",
 		input: { path: z.string(), entries: z.array(z.string()).optional() },
 		run: async (ctx, a) => {
 			const f = existing(ctx, a.path);
-			const out = uniquePath(workDirOf(ctx.appDir, ctx.projectId), cleanName(basename(f).replace(/\.(tar\.gz|tgz|tar|zip|gz|7z|rar|xz|bz2|cab|iso)$/i, "") || "arhivs"));
+			const out = uniquePath(agentWorkDir(ctx), cleanName(basename(f).replace(/\.(tar\.gz|tgz|tar|zip|gz|7z|rar|xz|bz2|cab|iso)$/i, "") || "arhivs"));
 			const r = await extractArchive(f, out, a.entries);
 			return { ok: true, folder: out, kind: r.kind, files: r.files, bytes: r.bytes, ...(r.skipped.length ? { skipped: r.skipped.slice(0, 20) } : {}), note: "Izpakots jaunā mapē; sākotnējais arhīvs nav mainīts." };
 		},
@@ -127,15 +128,15 @@ export const mediaTools: ToolDef[] = [
 		name: "convert_file",
 		level: "run",
 		description:
-			"Turn a file into another format, as a NEW file in the app's agent-work folder (the original is untouched). Supported: images (png, jpg, gif, bmp, tif, ico, emf, wmf) → png | jpg; pdf → png (pages: '1', '2-4', 'all'; up to 30; scale); dwg | dxf → pdf | svg | png | dxf | dwg (layout, area, paper as in view_image); docx → pdf (Word, else LibreOffice); doc, rtf, odt, xls, ods, ppt, pptx, odp, docx, xlsx → pdf | docx | xlsx | pptx | odt | csv through LibreOffice when installed; xlsx → csv (sheet: name or number); csv → xlsx. Returns the files. Say what is not supported rather than guessing.",
+			"Turn a file into another format, as a NEW file in the agent's work folder (work/agent in the project's data) (the original is untouched). Supported: images (png, jpg, gif, bmp, tif, ico, emf, wmf) → png | jpg; pdf → png (pages: '1', '2-4', 'all'; up to 30; scale); dwg | dxf → pdf | svg | png | dxf | dwg (layout, area, paper as in view_image); docx → pdf (Word, else LibreOffice); doc, rtf, odt, xls, ods, ppt, pptx, odp, docx, xlsx → pdf | docx | xlsx | pptx | odt | csv through LibreOffice when installed; xlsx → csv (sheet: name or number); csv → xlsx. Returns the files. Say what is not supported rather than guessing.",
 		input: { path: z.string(), to: z.string().describe("target extension: png, jpg, pdf, svg, dxf, dwg, docx, xlsx, pptx, odt, csv"), pages: z.string().optional(), scale: z.number().min(1).max(4).optional(), sheet: z.string().optional(), ...plotShape },
 		run: async (ctx, a) => {
 			const src = existing(ctx, a.path);
 			const ext = extname(src).toLowerCase();
 			const to = a.to.toLowerCase().replace(/^\./, "").replace("jpeg", "jpg");
-			const dir = workDirOf(ctx.appDir, ctx.projectId);
+			const dir = agentWorkDir(ctx);
 			const base = cleanName(basename(src, ext));
-			const done = (files: string[], note?: string) => ({ ok: true, files, ...(note ? { note } : {}), note2: "Jauns fails agent-work mapē; uz projekta mapi to nokopē lietotājs (aģents projekta mapē neraksta)." });
+			const done = (files: string[], note?: string) => ({ ok: true, files, ...(note ? { note } : {}), note2: "Jauns fails aģenta darba mapē (work/agent); uz projekta mapi to nokopē lietotājs (aģents projekta mapē neraksta)." });
 
 			if ((GDI_IMAGE.has(ext) || NATIVE_IMAGE.has(ext)) && (to === "png" || to === "jpg")) {
 				const out = uniquePath(dir, `${base}.${to}`);
@@ -248,7 +249,7 @@ export const mediaTools: ToolDef[] = [
 		name: "write_spreadsheet",
 		level: "run",
 		description:
-			"Write a NEW .xlsx workbook with formulas (cost estimates, load tables, room reconciliation, quantity lists) into the delivery's staging (or the agent-work folder when no delivery is open). A text cell that starts with = is a formula: =SUM(D2:D9), =B2*C2, =ROUND(E2*1.21;2), =IF(F2>0;E2/F2;0), other-sheet refs ('Sheet 2'!A1). Supported: SUM AVERAGE MIN MAX COUNT COUNTA PRODUCT ROUND ROUNDUP ROUNDDOWN INT ABS SQRT POWER MOD IF AND OR NOT SUMPRODUCT IFERROR. Every formula is COMPUTED here and the results are returned: check the totals against what you expect. A formula that divides by zero, loops or points at nothing is refused (nothing is saved). The first row of a sheet is a bold header unless header is false. Never overwrites.",
+			"Write a NEW .xlsx workbook with formulas (cost estimates, load tables, room reconciliation, quantity lists) into the delivery's staging (or the agent's work folder when no delivery is open). A text cell that starts with = is a formula: =SUM(D2:D9), =B2*C2, =ROUND(E2*1.21;2), =IF(F2>0;E2/F2;0), other-sheet refs ('Sheet 2'!A1). Supported: SUM AVERAGE MIN MAX COUNT COUNTA PRODUCT ROUND ROUNDUP ROUNDDOWN INT ABS SQRT POWER MOD IF AND OR NOT SUMPRODUCT IFERROR. Every formula is COMPUTED here and the results are returned: check the totals against what you expect. A formula that divides by zero, loops or points at nothing is refused (nothing is saved). The first row of a sheet is a bold header unless header is false. Never overwrites.",
 		input: {
 			name: z.string().min(1).max(150),
 			deliveryId: z.string().optional(),
@@ -276,13 +277,15 @@ export const mediaTools: ToolDef[] = [
 				out = stagedPath(store, d, file);
 				if (existsSync(out)) throw new Error(`Nodevumā jau ir «${basename(out)}». Izvēlies citu nosaukumu.`);
 				staged = { id: d.id };
-			} else out = uniquePath(workDirOf(ctx.appDir, ctx.projectId), safeName(file));
+			} else out = uniquePath(agentWorkDir(ctx), safeName(file));
 			writeFileSync(out, bytes);
 			if (store && staged) refreshDraft(store, staged.id, "agent");
+			// the next version of this workbook in the output register (core/outputs.ts)
+			const version = tryRecord(store, out, { purpose: staged ? "set" : "work", ...(d && staged ? { stage: d.kind, set: d.label } : {}), filed: true, by: "agent" });
 			const fmt = (v: unknown) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : String(v));
 			const results = [...calc.values.entries()].filter(([k]) => sheets.some((s) => s.rows.some((r, ri) => r.some((c, ci) => typeof c === "object" && c !== null && k === `${s.name}!${colName(ci)}${ri + 1}`)))).slice(0, 60).map(([k, v]) => `${k} = ${fmt(v)}`);
-			const text = `Saglabāts ${staged ? "nodevumā" : "agent-work mapē"}: ${basename(out)} (${sheets.length} lapas, ${calc.formulas} formulas${calc.errors.length ? `, ${calc.errors.length} nav aprēķinātas šeit (nepazīstama funkcija), Excel tās aprēķinās atverot` : ""}).`;
-			const body = { ok: true, file: out, formulas: calc.formulas, results, unsupported: calc.errors.map((e) => `${e.cell}: ${e.reason}`) };
+			const text = `Saglabāts ${staged ? "nodevumā" : "aģenta darba mapē (work/agent)"}: ${basename(out)} (${sheets.length} lapas, ${calc.formulas} formulas${calc.errors.length ? `, ${calc.errors.length} nav aprēķinātas šeit (nepazīstama funkcija), Excel tās aprēķinās atverot` : ""}).${version}`;
+			const body = { ok: true, file: out, ...(version ? { version: version.trim() } : {}), formulas: calc.formulas, results, unsupported: calc.errors.map((e) => `${e.cell}: ${e.reason}`) };
 			return staged ? uiResult(`${text}\n${results.join("\n")}`, { open_panel: { name: "nodevumi", filter: staged.id } }) : body;
 		},
 	}),

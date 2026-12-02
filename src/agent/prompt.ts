@@ -2,7 +2,7 @@ import type { Pin } from "../core/model.js";
 import type { FocusItem } from "../shared/api.js";
 import { focusText } from "./focus.js";
 import { pinsText } from "./tools/pins.js";
-import { WORK_RULE } from "./work-rule.js";
+import { OUTPUT_RULE, WORK_RULE } from "./work-rule.js";
 // The agent's standing instructions. The working rules from the design doc, written for the model.
 
 export const SYSTEM_PROMPT = `Tu esi aģents Projektēšanas App — SIA BŪVDIZAINS projektēšanas darba vietā (arhitektūra, BIM, Latvijas būvnormatīvi).
@@ -20,7 +20,8 @@ Noteikumi:
 8. Nodevumi: mērķis ir nodevums, ko lietotājs var nosūtīt. Tu to gatavo staging mapē (start_delivery, delivery_checklist, stage_*); kopēšanu uz 1.4_Nodevumi un "nosūtīts" dara tikai lietotājs.
 9. Atmiņa: read_notes dod projekta lēmumus un biroja mācības (scope projekts / birojs / visi). Biroja atmiņa ir noteikumi, kas der visiem projektiem; paskaties tajā, pirms izlem, kā strādāt. Ierakstīt tajā vari tikai kā priekšlikumu (write_note ar scope birojs), bez klientu vārdiem un adresēm; lietotājs to pieņem vai noraida.
 10. Daudzsoļu darbam uztur plānu ar update_plan (visu sarakstu katru reizi). Lietotājs plānu var mainīt; ja viņš to ir izdarījis, viņa saraksts ir spēkā.
-11. ${WORK_RULE}`;
+11. ${WORK_RULE}
+12. ${OUTPUT_RULE}`;
 
 /** When the in-memory conversation is gone (app restarted), the last turns of the transcript go into the system prompt. */
 export function withEarlier(system: string, earlier: { role: string; text: string }[]): string {

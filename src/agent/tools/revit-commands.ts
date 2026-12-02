@@ -1,18 +1,17 @@
 // The app's named Revit commands as agent tools (work plan "Agent tools": run level — exports, working copy, view geometry,
 // the room table; confirm level — the named commands of phase 6 that create views and sheets). They run in the tools
 // server with its own Revit client; every call carries a nonce (exports.ts). Files land in the project's data folder only.
-import { mkdirSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
 import { z } from "zod";
-import { checkWrite } from "../../core/guard.js";
 import { ProjectStore } from "../../core/store.js";
 import { RevitClient, resolveRevitLaunch, setBundledRevitDir } from "../../revit/client.js";
 import { revitExport, runSnippet } from "../../revit/exports.js";
+import { exportIfcToOutput, exportViewsToOutputs } from "../../revit/output-export.js";
+import { saveSetFile, versionLine } from "../../core/outputs.js";
 import { isWorkCopy, makeWorkCopy, revitWorkEnvFor } from "../../revit/revision.js";
 import { choiceFile, pickSession, readChoice, type SessionRules } from "../../revit/target.js";
 import { inventoryTables } from "../../sources/room-table.js";
 import { writeXlsx } from "../../sources/export/xlsx.js";
-import { storeOf, type ToolCtx } from "./context.js";
+import { storeOf } from "./context.js";
 import { tool, type ToolDef } from "./tool.js";
 
 /** What the tools server knows about which Revit session is meant: the conversation's own choice and its project's working copy (ctxEnv gives both). */
@@ -48,17 +47,6 @@ export function revit(): RevitClient {
 	return client;
 }
 
-const exportsDir = (ctx: ToolCtx) => {
-	const store = storeOf(ctx);
-	const dir = join(store.dir, "exports");
-	const g = checkWrite(store.guard, dir);
-	if (!g.ok) throw new Error(g.reason);
-	mkdirSync(dir, { recursive: true });
-	return { store, dir };
-};
-const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
-const safe = (s: string) => s.replace(/[^\p{L}\d._ -]+/gu, "_").slice(0, 60) || "skats";
-
 /** Short named snippets that create views and sheets (from v1 src/main/revit/commands.ts, each one action). */
 export const CREATE_SNIPPETS = {
 	createMissingPlans: `var vft = new FilteredElementCollector(document).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().First(t => t.ViewFamily == ViewFamily.FloorPlan);
@@ -88,15 +76,15 @@ export const revitCommandTools: ToolDef[] = [
 	tool({
 		name: "export_room_table",
 		level: "run",
-		description: "Write the inventory room table(s) to an Excel file in the project's data folder (exports).",
-		input: {},
-		run: async (ctx) => {
-			const { store, dir } = exportsDir(ctx);
+		description: "Write the inventory room table(s) to an Excel file: exports/<STAGE>/<YYMMDD>_<HHMM>/Telpas/ in the project's data folder, recorded as the next version of the room table (list_outputs shows earlier ones).",
+		input: { stage: z.string().max(20).optional().describe("stage folder (SKICE, MBP, BP, DT…); omitted = the open delivery's kind, else the latest delivery's"), note: z.string().max(500).optional().describe("why this version: kept with it") },
+		run: async (ctx, { stage, note }) => {
+			const store = storeOf(ctx);
 			const t = await inventoryTables(store);
 			if (!t.length) return "no data: telpu tabula nav atrasta.";
-			const file = join(dir, `${store.project.id}_telpas_${stamp()}.xlsx`);
-			writeFileSync(file, writeXlsx(t.map((x) => ({ name: x.title.slice(0, 31), rows: [["Stāvs", "Telpas Nr.", "Nosaukums", "Platība, m²", "Lapa"], ...x.table.rows.map((r) => [r.floor, r.no, r.name, r.area, r.page])] }))));
-			return { ok: true, file };
+			const bytes = writeXlsx(t.map((x) => ({ name: x.title.slice(0, 31), rows: [["Stāvs", "Telpas Nr.", "Nosaukums", "Platība, m²", "Lapa"], ...x.table.rows.map((r) => [r.floor, r.no, r.name, r.area, r.page])] })));
+			const r = saveSetFile(store, { set: "Telpas", name: `${store.project.id}_telpas`, ext: "xlsx", bytes, stage, note, by: "agent", title: "Telpu tabula" });
+			return { ok: true, file: r.path, ...(r.recorded ? { version: versionLine(r.recorded), series: r.recorded.series.id } : {}) };
 		},
 	}),
 	tool({
@@ -109,28 +97,37 @@ export const revitCommandTools: ToolDef[] = [
 	tool({
 		name: "revit_export_pdf",
 		level: "run",
-		description: "Export one or more views or sheets of the open model to one PDF in the project's data folder (exports).",
-		input: { viewIds: z.array(z.string()).min(1).max(200), name: z.string().min(1) },
-		run: async (ctx, { viewIds, name }) => {
-			const { dir } = exportsDir(ctx);
-			const file = `${safe(name)}_${stamp()}`;
-			await revitExport.exportPdf(revit(), dir, file, viewIds);
-			const out = join(dir, `${file}.pdf`);
-			if (!existsSync(out)) throw new Error(`Revit neizveidoja ${out}`);
-			return { ok: true, file: out };
+		description:
+			"Export views or sheets of the open model, ONE PDF PER VIEW/SHEET, into a folder the app chooses; every file is recorded as the next version of its series (list_outputs shows the history). purpose 'check' (default) = your own look at the drawing: work/checks/<name>/<sheet>_v<N>.pdf, out of exports. purpose 'set' = a real set to hand over: exports/<STAGE>/<YYMMDD>_<HHMM>/<name>/<number>_<sheet>.pdf. Give a plain name (the topic or set, e.g. '1st floor plans', 'AR-2 Plāni'), no dates or v1/v2: the app numbers the versions. For a delivery's staging use stage_revit_sheets.",
+		input: {
+			viewIds: z.array(z.string()).min(1).max(200),
+			name: z.string().min(1).max(80).describe("the topic (check) or the set (set); no date, no version number"),
+			purpose: z.enum(["check", "set"]).default("check"),
+			stage: z.string().max(20).optional().describe("set only: stage folder (SKICE, MBP, BP, DT…); omitted = the open delivery's kind, else the latest delivery's"),
+			note: z.string().max(500).optional().describe("why this version (what changed): kept with it"),
+		},
+		run: async (ctx, { viewIds, name, purpose, stage, note }) => {
+			const store = storeOf(ctx);
+			const r = await exportViewsToOutputs(store, revit(), { viewIds, name, purpose: purpose ?? "check", stage, note, by: "agent" });
+			return { ok: true, folder: r.dir, files: r.files, versions: r.recorded.map(versionLine), series: [...new Set(r.recorded.map((x) => x.series.id))] };
 		},
 	}),
 	tool({
 		name: "revit_export_ifc",
 		level: "run",
-		description: "Export the open model to IFC (IFC4) in the project's data folder (exports).",
-		input: {},
-		run: async (ctx) => {
-			const { store, dir } = exportsDir(ctx);
-			const file = `${store.project.id}_${stamp()}.ifc`;
-			await revitExport.exportIfc(revit(), dir, file);
-			if (!existsSync(join(dir, file))) throw new Error(`Revit neizveidoja ${file}`);
-			return { ok: true, file: join(dir, file) };
+		description:
+			"Export the open model to IFC (IFC4), recorded as the next version (list_outputs shows the history). purpose 'set' (default): exports/<STAGE>/<YYMMDD>_<HHMM>/IFC/<BD>_<daļa>_<YYMMDD>.ifc. purpose 'check': work/checks/<name>/<BD>_<daļa>_v<N>.ifc. For a delivery's staging use stage_ifc.",
+		input: {
+			purpose: z.enum(["set", "check"]).default("set"),
+			part: z.string().max(10).optional().describe("daļa code, default AR"),
+			name: z.string().max(80).optional().describe("check only: the topic folder"),
+			stage: z.string().max(20).optional(),
+			note: z.string().max(500).optional().describe("why this version: kept with it"),
+		},
+		run: async (ctx, { purpose, part, name, stage, note }) => {
+			const store = storeOf(ctx);
+			const r = await exportIfcToOutput(store, revit(), { purpose: purpose ?? "set", part, name, stage, note, by: "agent" });
+			return { ok: true, file: r.files[0], ...(r.recorded[0] ? { version: versionLine(r.recorded[0]), series: r.recorded[0].series.id } : { version: "eksportēts, bet reģistrā nav ierakstīts" }) };
 		},
 	}),
 	tool({

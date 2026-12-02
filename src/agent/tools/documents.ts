@@ -7,6 +7,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { z } from "zod";
 import { checkpointBeforeWrite } from "../../core/checkpoints.js";
 import { checkRead } from "../../core/guard.js";
+import { tryRecord } from "../../core/outputs.js";
 import { applyDocxOps, docxOutline, docxToPdf, outlineText } from "../../sources/export/word.js";
 import { opInput } from "../../sources/export/word-ops.js";
 import { markdownToDocx } from "../../sources/export/docx-md.js";
@@ -98,7 +99,9 @@ export const documentTools: ToolDef[] = [
 			}
 			refreshDraft(store, d.id, "agent");
 			const n = (r.done ?? []).map((x) => `${x.op}. ${x.kind}: ${x.matched}`).join("; ");
-			return uiResult(`${inPlace ? "Labots" : "Saglabāts"} nodevumā: ${basename(out)} (${n}).${inPlace ? " Iepriekšējā versija ir saglabāta; lietotājs var atsaukt." : ""}`, { open_panel: { name: "nodevumi", filter: d.id } });
+			// every edit is the next version of this document in the output register (core/outputs.ts)
+			const v = tryRecord(store, out, { purpose: "set", stage: d.kind, set: d.label, filed: true, by: "agent" });
+			return uiResult(`${inPlace ? "Labots" : "Saglabāts"} nodevumā: ${basename(out)} (${n}).${inPlace ? " Iepriekšējā versija ir saglabāta; lietotājs var atsaukt." : ""}${v}`, { open_panel: { name: "nodevumi", filter: d.id } });
 		},
 	}),
 	tool({
@@ -123,7 +126,9 @@ export const documentTools: ToolDef[] = [
 				if (!r.ok) rmSync(pdf, { force: true });
 			}
 			refreshDraft(store, d.id, "agent");
-			return uiResult(`Izveidots nodevumā: ${basename(out)}${note}.`, { open_panel: { name: "nodevumi", filter: d.id } });
+			const info = { purpose: "set" as const, stage: d.kind, set: d.label, filed: true, by: "agent" };
+			const v = tryRecord(store, out, info) + (a.pdf && existsSync(pdf) ? tryRecord(store, pdf, info) : "");
+			return uiResult(`Izveidots nodevumā: ${basename(out)}${note}.${v}`, { open_panel: { name: "nodevumi", filter: d.id } });
 		},
 	}),
 ];

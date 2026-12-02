@@ -31,6 +31,8 @@ import { listSkills, officeSkillsDir } from "./skills.js";
 import { type FixRemark, readProcess, statusText } from "../core/process.js";
 import { EXPERT_META } from "../shared/expert-types.js";
 import { ProjectStore } from "../core/store.js";
+import { outputWatch } from "../core/output-watch.js";
+import { workDirOf } from "./media.js";
 import { peekPendingPlanText, takePendingPlanText } from "../core/plan.js";
 import type { ThreadStore } from "../core/threads.js";
 import type { Pin } from "../core/model.js";
@@ -553,10 +555,14 @@ export class ThreadRunner {
 							// the folder cannot be written: the tools server then goes by the working copy alone
 						}
 					}
+					// the output register's catch-all (core/output-watch.ts): for a call that can write any file, the agent's output folders are listed before it and what it made is recorded after it
+					outputs.before(ctx.toolCall.id, ctx.toolCall.name);
 					return undefined;
 				};
+				const outputs = outputWatch({ projectsDir: this.d.ctx.projectsDir, projectId, legacyDirs: projectId ? [workDirOf(this.d.ctx.appDir, projectId)] : [], scope: { run: runId, agent: agentId, thread: thread.id } });
 				const afterToolCall = async (ctx: { toolCall: { id: string } }) => {
 					locks.release(ctx.toolCall.id);
+					outputs.after(ctx.toolCall.id);
 					return undefined;
 				};
 
@@ -771,6 +777,7 @@ ${autoFullText(claudeEngine)}` : "");
 						},
 						levelOf,
 						refuse: s5Refusal,
+						outputs,
 						listed,
 						revitTools,
 						locks: locks.forProject(projectId, () => revitPid, { threadId: thread.id, agentId: agentIdForLock, projectId }),

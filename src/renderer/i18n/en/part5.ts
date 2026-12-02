@@ -140,6 +140,7 @@ export const part5: Record<string, string> = {
 	"nesen": "recent",
 	"aģenta uzdevums": "agent task",
 	"avots": "source",
+	"izvade": "output",
 	"atvērt projektu": "open project",
 	"gaida rindā": "queued",
 	"pabeigta": "finished",

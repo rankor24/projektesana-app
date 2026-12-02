@@ -1,7 +1,5 @@
 // Inventory room tables (1.10) and their Excel export. Read from every property document whose text has a room table.
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { checkWrite } from "../../core/guard.js";
+import { saveSetFile } from "../../core/outputs.js";
 import type { Registry } from "../../core/registry.js";
 import type { EventName, EventSpec, Handlers } from "../../shared/api.js";
 import { totalsCheck } from "../../sources/extract/kl.js";
@@ -26,14 +24,10 @@ export function roomHandlers(d: RoomsDeps): Pick<Handlers, K> {
 			const s = store.read("sources").find((x) => x.id === sourceId);
 			if (!s) throw new Error(`Avots ${sourceId} nav atrasts.`);
 			const csv = geometryCsv(await pdfGeometry(sourceBytes(store, sourceId)));
-			const dir = join(store.dir, "exports");
-			const file = join(dir, `${id}_geometrija_${s.title.replace(/[^\p{L}\d]+/gu, "_").slice(0, 40)}.csv`);
-			const g = checkWrite(store.guard, file);
-			if (!g.ok) throw new Error(g.reason);
-			mkdirSync(dir, { recursive: true });
-			writeFileSync(g.path, "﻿" + csv, "utf8");
-			await d.openPath(g.path);
-			return g.path;
+			// exports\<STAGE>\<YYMMDD>_<HHMM>\Telpas\, a version of this document's geometry CSV (core/outputs.ts)
+			const out = saveSetFile(store, { set: "Telpas", name: `${id}_geometrija_${s.title.replace(/[^\p{L}\d]+/gu, "_").slice(0, 40)}`, ext: "csv", bytes: "﻿" + csv, by: "user" });
+			await d.openPath(out.path);
+			return out.path;
 		},
 		"rooms.delete": async (id, sourceId, rowIds) => {
 			const r = await deleteRooms(d.registry.store(id), sourceId, rowIds, "user");
@@ -64,15 +58,10 @@ export function roomHandlers(d: RoomsDeps): Pick<Handlers, K> {
 				{ name: "Telpas", rows, widths: [8, 11, 34, 13, 13, 7] },
 				{ name: "Summas", rows: check, widths: [10, 20, 18, 9] },
 			]);
-			const dir = join(store.dir, "exports");
-			const file = join(dir, `${id}_telpas_${s.title.replace(/[^\p{L}\d]+/gu, "_").slice(0, 40)}_${new Date().toISOString().slice(0, 10)}.xlsx`);
-			const g = checkWrite(store.guard, file);
-			if (!g.ok) throw new Error(g.reason);
-			mkdirSync(dir, { recursive: true });
-			writeFileSync(g.path, buf);
+			const out = saveSetFile(store, { set: "Telpas", name: `${id}_telpas_${s.title.replace(/[^\p{L}\d]+/gu, "_").slice(0, 40)}`, ext: "xlsx", bytes: buf, by: "user" });
 			store.log({ kind: "rooms.exported", by: "user", data: { sourceId, rows: t.rows.length } });
-			await d.openPath(g.path);
-			return g.path;
+			await d.openPath(out.path);
+			return out.path;
 		},
 	};
 }

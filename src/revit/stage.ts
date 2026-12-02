@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { checkpointBeforeWrite } from "../core/checkpoints.js";
+import { recordBatch } from "../core/outputs.js";
 import { checkWrite } from "../core/guard.js";
 import type { ProjectStore } from "../core/store.js";
 import type { Who } from "../core/model.js";
@@ -73,6 +74,18 @@ export async function stageRevitSheets(
 		}
 		opts.onProgress?.(sheets.length, sheets.length, "");
 	} finally {
+		// each staged sheet is a version of its sheet's series (core/outputs.ts): the same series an exports set of that sheet uses, so a reissue chains to the issue before
+		const made = new Set(out.exported);
+		try {
+			recordBatch(
+				store,
+				names
+					.filter((n) => made.has(`${n}.pdf`))
+					.map((n) => ({ abs: join(d.draft.stagingDir, `${n}.pdf`), info: { purpose: "set" as const, key: `sheet:${n.toLowerCase()}.pdf`, title: n, stage: d.kind, set: d.label, filed: true, by } })),
+			);
+		} catch {
+			// the register never hides the export's own result or error
+		}
 		refreshDraft(store, deliveryId, by);
 		store.log({ kind: "delivery.sheets", by, data: { id: deliveryId, exported: out.exported.length, kept: out.kept.length } });
 	}
@@ -92,6 +105,7 @@ export async function stageRevitIfc(store: ProjectStore, revit: RevitCaller, del
 	try {
 		await revitExport.exportIfc(revit, d.draft.stagingDir, file);
 		if (!existsSync(join(d.draft.stagingDir, file))) throw new Error(`Revit neizveidoja ${file}`);
+		recordBatch(store, [{ abs: join(d.draft.stagingDir, file), info: { purpose: "set", key: `ifc:${(opts.part ?? "AR").trim().toLowerCase() || "ar"}`, title: `${store.project.id} ${opts.part ?? "AR"} IFC`, stage: d.kind, set: d.label, filed: true, by } }]);
 	} finally {
 		refreshDraft(store, deliveryId, by);
 	}

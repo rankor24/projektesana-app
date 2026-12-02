@@ -21,6 +21,8 @@ export function refName(store: ProjectStore, ref: string): string {
 		return s.container?.inner ?? s.paths[0]?.split("::").pop() ?? s.title;
 	}
 	if (ref.startsWith("blob:")) return `${ref}.pdf`;
+	// a kept output version: "out:<sha>.<ext>" carries its extension (core/outputs.ts)
+	if (ref.startsWith("out:")) return ref;
 	if (ref.startsWith("file:")) return ref.split(":").slice(2).join(":");
 	return ref;
 }

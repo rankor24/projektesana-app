@@ -8,6 +8,8 @@ import { inventoryTables } from "../../sources/room-table.js";
 import type { Handlers } from "../../shared/api.js";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { revitExport } from "../../revit/exports.js";
+import { exportIfcToOutput, exportViewsToOutputs } from "../../revit/output-export.js";
+import { outRefPath } from "../../core/outputs.js";
 import { captureRevision, makeWorkCopy, onWorkCopy, projectSession } from "../../revit/revision.js";
 import { TASKS } from "../../agent/tasks.js";
 import { join } from "node:path";
@@ -22,35 +24,25 @@ import type { FileRoot } from "../../shared/api.js";
 type K = "revit.views" | "revit.exportView" | "revit.exportIfc" | "revit.workCopy" | "revisions.capture" | "tasks.list" | "models.list" | "sheets.sets" | "revit.files" | "models.bytes" | "revisions.list" | "revisions.ifc" | "revit.status" | "revit.addins" | "revit.installAddins" | "revit.rooms" | "revit.select" | "rooms.compare" | "rooms.invAreaPlan" | "rooms.writeInvArea";
 
 export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcraftApp: string; openPath(p: string): Promise<string> }): Pick<Handlers, K> {
-	const exportsDir = (id: string) => {
-		const store = d.registry.store(id);
-		const dir = join(store.dir, "exports");
-		mkdirSync(dir, { recursive: true });
-		return dir;
-	};
 	const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
 	/** A project's own Revit work: with several sessions open it goes to the one whose active document is this project's working copy, for every call inside `fn`. */
 	const inProject = <T>(id: string, fn: (r: RevitCaller) => Promise<T>): Promise<T> => d.revit.session(fn, projectSession(d.registry.store(id)));
 	return {
 		"tasks.list": () => TASKS,
 		"revit.views": () => revitExport.listViews(d.revit),
+		// the user's own exports go through the output register too (core/outputs.ts): exports\<STAGE>\<YYMMDD>_<HHMM>\<set>\, one PDF per view, each a version of its series
 		"revit.exportView": async (id, viewId, name) => {
-			const dir = exportsDir(id);
-			const file = `${name.replace(/[^\p{L}\d._ -]+/gu, "_").slice(0, 60)}_${stamp()}`;
-			await inProject(id, (r) => revitExport.exportPdf(r, dir, file, [viewId]));
-			const out = join(dir, `${file}.pdf`);
-			if (!existsSync(out)) throw new Error(`Revit neizveidoja ${out}`);
-			d.registry.store(id).log({ kind: "revit.exported", by: "user", data: { kind: "pdf", viewId } });
-			await d.openPath(out);
-			return out;
+			const store = d.registry.store(id);
+			const r = await inProject(id, (rv) => exportViewsToOutputs(store, rv, { viewIds: [viewId], name: name || "Skats", purpose: "set", by: "user" }));
+			store.log({ kind: "revit.exported", by: "user", data: { kind: "pdf", viewId } });
+			await d.openPath(r.files[0]);
+			return r.files[0];
 		},
 		"revit.exportIfc": async (id) => {
-			const dir = exportsDir(id);
-			const file = `${id}_${stamp()}.ifc`;
-			await inProject(id, (r) => revitExport.exportIfc(r, dir, file));
-			if (!existsSync(join(dir, file))) throw new Error(`Revit neizveidoja ${file}`);
-			d.registry.store(id).log({ kind: "revit.exported", by: "user", data: { kind: "ifc" } });
-			return join(dir, file);
+			const store = d.registry.store(id);
+			const r = await inProject(id, (rv) => exportIfcToOutput(store, rv, { purpose: "set", by: "user" }));
+			store.log({ kind: "revit.exported", by: "user", data: { kind: "ifc" } });
+			return r.files[0];
 		},
 		"revit.workCopy": (id) => inProject(id, (r) => makeWorkCopy(d.registry.store(id), r)),
 		"revisions.capture": (id, summary, sheetIds) => inProject(id, (r) => captureRevision(d.registry.store(id), r, { trigger: "manualSave", summary, sheetIds, bimcraftApp: d.bimcraftApp })),
@@ -82,6 +74,12 @@ export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcr
 				const name = s?.container?.inner ?? s?.paths.find((p) => !p.includes("::")) ?? s?.paths[0]?.split("::")[1] ?? "";
 				if (!/\.ifc$/i.test(name)) throw new Error("Tikai IFC faili.");
 				return sourceBytes(store, rel.slice(4));
+			}
+			// a kept IFC version of an output (core/outputs.ts): Versijas compares two of them
+			if (rel.startsWith("out:")) {
+				const p = outRefPath(store, rel);
+				if (!/\.ifc$/i.test(p)) throw new Error("Tikai IFC faili.");
+				return new Uint8Array(readFileSync(p));
 			}
 			if (rel.startsWith("file:")) {
 				// the Faili tab: "file:<root>:<path under that root>" (office folder, staging, project data)

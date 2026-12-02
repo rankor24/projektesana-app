@@ -5,8 +5,8 @@
 // `..`, a symlink or junction, another spelling of the same drive), and no click turns that on. The only sanctioned write into an office
 // folder is the user's own delivery copy to 1.4_Nodevumi (core/guard.ts `checkDeliveryWrite`), which is not an agent tool.
 //
-// The agent's own files (an analysis, a letter draft, a list) go to the app's per-project folder, `<app data>\agent-work\<project>`
-// (`workDirOf`), the same folder convert_file, unpack_archive and write_spreadsheet use. A relative path of a write tool means that folder.
+// The agent's own files (an analysis, a letter draft, a list) go to the project's own folder, `<data>\projects\<project>\work\agent`
+// (`agentWorkDir`; `<app data>\agent-work\<project>` before 2.30.0, still readable), the same folder convert_file, unpack_archive and write_spreadsheet use. A relative path of a write tool means that folder.
 // Inside it an agent needs no click: a text note (write_file, edit_file), a copy of any file type (copy_file), and a move from the work folder to the work folder
 // (move_file); the old text is kept in <app data>\backups\agent first. Everything else keeps its click (a path elsewhere on the PC, a file type write_file cannot
 // write as text), and run_command and deletes never come to `freeWrite`.
@@ -15,7 +15,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { isInside } from "../../core/guard.js";
-import { workDirOf } from "../media.js";
+import { agentWorkDir, legacyWorkDir } from "../media.js";
 import type { ToolCtx } from "./context.js";
 
 /** The part of the tool context this file reads, so the gate can call it before a run directory or agent exists. */
@@ -64,8 +64,8 @@ export function officeRoots(ctx: WriteCtx): string[] {
 	return [...roots];
 }
 
-/** The agent's folder for its own files in this project: `<app data>\agent-work\<project>`. */
-export const workFolder = (ctx: WriteCtx): string => workDirOf(ctx.appDir, ctx.projectId);
+/** The agent's folder for its own files in this project: `<data>\projects\<project>\work\agent` (media.ts agentWorkDir; `<app data>\agent-work\<project>` before 2.30.0). */
+export const workFolder = (ctx: WriteCtx): string => agentWorkDir(ctx);
 
 /** Where a write tool puts a file: a relative path is under the agent's work folder (never the office folder), an absolute one is as given. */
 export function resolveWrite(ctx: WriteCtx, p: string): string {
@@ -77,7 +77,10 @@ export function resolveRead(ctx: WriteCtx, p: string, exists: (f: string) => boo
 	if (isAbsolute(p)) return resolve(p);
 	const root = projectRoot(ctx);
 	const inRoot = root ? resolve(root, p) : null;
-	const inWork = resolve(workFolder(ctx), p);
+	let inWork = resolve(workFolder(ctx), p);
+	// a note written before 2.30.0 is still in the old agent-work folder: found there when the new folder does not have it
+	const legacy = legacyWorkDir(ctx);
+	if (legacy && !exists(inWork) && exists(resolve(legacy, p))) inWork = resolve(legacy, p);
 	if (inRoot && (exists(inRoot) || !exists(inWork))) return inRoot;
 	if (!inRoot && !exists(inWork)) throw new Error("Relatīvs ceļš vajag atvērtu projektu; dod pilnu ceļu.");
 	return inWork;

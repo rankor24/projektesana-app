@@ -7,7 +7,11 @@ import { buildAudit, EMPTY_REFERENCE, factsFromRevit, referenceWarnings, seedRef
 import { renderAuditHtml } from "../../core/coordination-html.js";
 import type { CoordReference, ModelFacts } from "../../core/coordination-types.js";
 import { checkWrite } from "../../core/guard.js";
+import { recordBatch, saveSetFile } from "../../core/outputs.js";
 import type { Registry } from "../../core/registry.js";
+
+/** One series for the report wherever it was written (a delivery's staging or exports). */
+const COORD_KEY = "set:koordinacija/bd_koordinacija.html";
 import type { ProjectEngine } from "../engine.js";
 import type { Handlers } from "../../shared/api.js";
 import { COORDINATION_META } from "../../checks/checks/coordination.js";
@@ -94,12 +98,17 @@ export function coordinationHandlers(d: { registry: Registry; engine: ProjectEng
 			if (!reference) throw new Error("Vispirms izveido koordinācijas atsauci.");
 			const { facts } = await projectFacts(d.bimcraftApp, store, reference.cubeNames, deliveryId ?? undefined);
 			const html = renderAuditHtml(buildAudit(facts, reference, today()), { title: "Modeļu koordinācijas atskaite", project: `${store.project.id} ${store.project.name}` });
-			const file = deliveryId ? join(draftOf(store, deliveryId).draft.stagingDir, `Koordinacijas_atskaite_${today()}.html`) : join(store.dir, "exports", `${store.project.id}_koordinacija_${today()}.html`);
-			const g = checkWrite(store.guard, file);
-			if (!g.ok) throw new Error(g.reason);
-			mkdirSync(join(g.path, ".."), { recursive: true });
-			writeFileSync(g.path, html, "utf8");
-			if (deliveryId) refreshDraft(store, deliveryId, "user");
+			// into a delivery's staging under its own name, else a set folder of exports (core/outputs.ts); either way a version of the coordination report
+			let g: { path: string };
+			if (deliveryId) {
+				const c = checkWrite(store.guard, join(draftOf(store, deliveryId).draft.stagingDir, `Koordinacijas_atskaite_${today()}.html`));
+				if (!c.ok) throw new Error(c.reason);
+				mkdirSync(join(c.path, ".."), { recursive: true });
+				writeFileSync(c.path, html, "utf8");
+				recordBatch(store, [{ abs: c.path, info: { purpose: "set", key: COORD_KEY, title: "Koordinācijas atskaite", filed: true, by: "user" } }]);
+				refreshDraft(store, deliveryId, "user");
+				g = { path: c.path };
+			} else g = saveSetFile(store, { set: "Koordinacija", name: `${store.project.id}_koordinacija`, ext: "html", bytes: html, by: "user", title: "Koordinācijas atskaite", key: COORD_KEY });
 			store.log({ kind: "coordination.report", by: "user", data: { file: g.path, lines: buildAudit(facts, reference, today()).totalLines } });
 			return g.path;
 		},

@@ -433,13 +433,14 @@ export interface ClockRow {
 
 export interface VersionRow {
 	at: string;
-	kind: "source" | "delivery" | "revision" | "data";
+	/** output = a version of something the agent or the app output (core/outputs.ts) */
+	kind: "source" | "delivery" | "revision" | "output" | "data";
 	label: string;
 	detail?: string;
 	/** compare A (older) → B (newer), when both exist */
 	compare?: { a: string; b: string; mode: import("./compare2d.js").CompareMode; aLabel: string; bLabel: string };
 	/** open in the preview */
-	open?: { sourceId?: string; ifc?: string };
+	open?: { sourceId?: string; ifc?: string; /** a kept output version: "out:<sha>.pdf" / ".dwg" (core/outputs.ts) */ pdf?: string; dwg?: string };
 }
 
 export interface SheetDiffRow {
