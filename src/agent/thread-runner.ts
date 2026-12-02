@@ -40,7 +40,7 @@ import { ctxEnv } from "./tools/context.js";
 import { allTools, appLevels } from "./tools/defs.js";
 import { PLANNING_TOOL_DATA } from "./tools/planning.js";
 import { Gate, OWN_DATA_TOOLS, makeLevelOf, offered, rvtPathsOf, type ConfirmRequest } from "./tools/levels.js";
-import { freeWrite, officeBlock } from "./tools/project-write.js";
+import { freeWrite, officeBlock, resolveWrite } from "./tools/project-write.js";
 import { revitWorkEnvFor } from "../revit/revision.js";
 import { choiceFile, pickSession, readChoice } from "../revit/target.js";
 import { agentPopupTools, DIALOG_NOTICES_TOOL, dialogNoticesTool, Notices, ownPathOf, popupKit, startRevitDialogWatch, type PopupKit } from "./dialog-watch.js";
@@ -556,10 +556,10 @@ export class ThreadRunner {
 						}
 					}
 					// the output register's catch-all (core/output-watch.ts): for a call that can write any file, the agent's output folders are listed before it and what it made is recorded after it
-					outputs.before(ctx.toolCall.id, ctx.toolCall.name);
+					outputs.before(ctx.toolCall.id, ctx.toolCall.name, ctx.args ?? ctx.toolCall.arguments);
 					return undefined;
 				};
-				const outputs = outputWatch({ projectsDir: this.d.ctx.projectsDir, projectId, legacyDirs: projectId ? [workDirOf(this.d.ctx.appDir, projectId)] : [], scope: { run: runId, agent: agentId, thread: thread.id } });
+				const outputs = outputWatch({ projectsDir: this.d.ctx.projectsDir, projectId, legacyDirs: projectId ? [workDirOf(this.d.ctx.appDir, projectId)] : [], scope: { run: runId, agent: agentId, thread: thread.id }, resolveTarget: (p) => resolveWrite({ ...this.d.ctx, projectId }, p) });
 				const afterToolCall = async (ctx: { toolCall: { id: string } }) => {
 					locks.release(ctx.toolCall.id);
 					outputs.after(ctx.toolCall.id);

@@ -91,20 +91,34 @@ export function recordFound(store: ProjectStore, files: string[]): Recorded[] {
 	}
 }
 
+/** Tools whose call names the one file it writes: that file is recorded from the call's own arguments, no folder is listed. */
+export const TARGET_ARG: Readonly<Record<string, string>> = { write_file: "path", edit_file: "path", copy_file: "to", move_file: "to" };
+
 /**
- * The watch of one run (or one helper lane): `before` lists the output folders for a call of a watched tool, `after` records what the
- * call made under the run's scope. Calls of other tools cost nothing.
+ * The watch of one run and its helper lanes: `before` lists the output folders for a command, a conversion or an unpacking (what they
+ * write is not known in advance) and notes the target of a file tool; `after` records what the call made under the run's scope (the lane's
+ * agent when a lane made it). Calls of any other tool cost nothing.
  */
-export function outputWatch(o: { projectsDir: string; projectId: string | null; legacyDirs?: string[]; scope: Omit<ToolScope, "tool"> }) {
-	const pending = new Map<string, { tool: string; store: ProjectStore; before: Listing }>();
+export function outputWatch(o: { projectsDir: string; projectId: string | null; legacyDirs?: string[]; scope: Omit<ToolScope, "tool">; resolveTarget?: (path: string) => string }) {
+	const pending = new Map<string, { tool: string; agent?: string | null; store: ProjectStore; before?: Listing; target?: string }>();
+	const legacy = o.legacyDirs ?? [];
+	const ours = (store: ProjectStore, p: string) => isInside(p, store.dir) || legacy.some((d) => isInside(p, d));
 	return {
-		before(callId: string, tool: string): void {
+		before(callId: string, tool: string, args?: unknown, agent?: string | null): void {
 			if (!o.projectId || !WATCHED_TOOLS.has(tool)) return;
 			try {
 				const store = ProjectStore.load(o.projectsDir, o.projectId);
-				pending.set(callId, { tool, store, before: snapshotOutputs(store, o.legacyDirs) });
+				const arg = TARGET_ARG[tool];
+				if (arg) {
+					const raw = args && typeof args === "object" ? (args as Record<string, unknown>)[arg] : undefined;
+					if (typeof raw !== "string" || !raw.trim()) return;
+					const target = o.resolveTarget ? o.resolveTarget(raw) : raw;
+					if (ours(store, target)) pending.set(callId, { tool, agent, store, target });
+					return;
+				}
+				pending.set(callId, { tool, agent, store, before: snapshotOutputs(store, legacy) });
 			} catch {
-				// no data folder yet: nothing to record into
+				// no data folder yet, or a path that does not resolve: nothing to record
 			}
 		},
 		after(callId: string): Recorded[] {
@@ -112,8 +126,13 @@ export function outputWatch(o: { projectsDir: string; projectId: string | null; 
 			if (!w) return [];
 			pending.delete(callId);
 			try {
-				const found = diffOutputs(w.before, snapshotOutputs(w.store, o.legacyDirs), w.store.dir);
-				return found.length ? inToolScope({ ...o.scope, tool: w.tool }, () => recordFound(w.store, found)) : [];
+				const found = w.target
+					? existsSync(w.target) && !isOutputNoise(isInside(w.target, w.store.dir) ? relative(w.store.dir, w.target) : w.target)
+						? [w.target]
+						: []
+					: diffOutputs(w.before!, snapshotOutputs(w.store, legacy), w.store.dir);
+				const scope = { ...o.scope, ...(w.agent ? { agent: w.agent } : {}), tool: w.tool };
+				return found.length ? inToolScope(scope, () => recordFound(w.store, found)) : [];
 			} catch {
 				return [];
 			}

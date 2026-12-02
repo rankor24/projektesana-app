@@ -69,3 +69,30 @@ test("31.1 the watch lists only for tools that write any file, and records under
 	assert.equal(rs[0].version.tool, "run_command");
 	assert.equal(rs[0].version.filed, false);
 });
+
+test("31.1 a file tool records only the file its call names (no folder listing); a lane's file carries the lane's agent", async () => {
+	const { outputWatch } = await import("../src/core/output-watch.ts");
+	const projectsDir = tmp();
+	const s = ProjectStore.open(projectsDir, project(tmp()));
+	const work = join(s.dir, "work", "agent");
+	const w = outputWatch({ projectsDir, projectId: "BD999", scope: { run: "r1", agent: "lead", thread: "t1" }, resolveTarget: (p) => (p.includes(":") ? p : join(work, p)) });
+	w.before("c1", "write_file", { path: "piezimes.md" }, "bk");
+	put(s.dir, "work/agent/piezimes.md", "teksts");
+	put(s.dir, "exports/other.pdf", "made meanwhile by someone else");
+	const rs = w.after("c1");
+	assert.equal(rs.length, 1, "only the named file");
+	assert.equal(rs[0].version.path, join("work", "agent", "piezimes.md"));
+	assert.equal(rs[0].version.agent, "bk");
+	// a target outside the project's data is not ours
+	w.before("c2", "copy_file", { to: "C:/elsewhere/x.pdf" });
+	assert.deepEqual(w.after("c2"), []);
+});
+
+test("31.1 two empty files are two outputs, not copies of each other", () => {
+	const s = ProjectStore.open(tmp(), project(tmp()));
+	const a = put(s.dir, "work/agent/a.txt", "");
+	const b = put(s.dir, "work/agent/b.txt", "");
+	recordFound(s, [a]);
+	assert.equal(recordFound(s, [b])[0].added, true);
+	assert.equal(listOutputs(s).length, 2);
+});

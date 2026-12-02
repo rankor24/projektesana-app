@@ -254,24 +254,35 @@ interface Prepared {
 	info: RecordInfo;
 }
 
-/** Outside the lock: the kept copy and its hash. The copy is hashed, not the file, so a file that changes meanwhile cannot get a wrong name. */
+/**
+ * Outside the lock: the content's hash and the kept copy. The file is hashed first (streamed); content already kept is not copied again (a
+ * repeat of the same bytes costs one read, not a copy of up to 300 MB). A new content is copied and the COPY is hashed again, so a file that
+ * changed meanwhile is kept under its copy's own name. A copy that fails leaves no .part behind.
+ */
 function prepare(store: ProjectStore, abs: string, info: RecordInfo, maxCopyBytes: number): Prepared {
 	const file = resolve(abs);
 	if (!existsSync(file) || !statSync(file).isFile()) throw new Error(`Faila nav: ${file}`);
 	const ext = extOf(file);
+	const rel = relOf(store, file);
 	const size = statSync(file).size;
-	if (size > maxCopyBytes) return { file, rel: relOf(store, file), size, sha256: sha256Of(file), ext, blob: null, info };
+	const first = sha256Of(file);
+	if (size > maxCopyBytes) return { file, rel, size, sha256: first, ext, blob: null, info };
 	const dir = join(store.dir, BLOBS);
+	const nameOf = (sha: string) => `${sha}${ext ? `.${ext}` : ""}`;
+	if (existsSync(join(dir, nameOf(first)))) return { file, rel, size, sha256: first, ext, blob: join(BLOBS, nameOf(first)), info };
 	const g = checkWrite(store.guard, dir);
 	if (!g.ok) throw new Error(g.reason);
 	mkdirSync(dir, { recursive: true });
 	const tmp = join(dir, `${newId("tmp")}.part`);
-	copyFileSync(file, tmp);
-	const sha256 = sha256Of(tmp);
-	const name = `${sha256}${ext ? `.${ext}` : ""}`;
-	if (existsSync(join(dir, name))) unlinkSync(tmp);
-	else renameSync(tmp, join(dir, name));
-	return { file, rel: relOf(store, file), size: statSync(join(dir, name)).size, sha256, ext, blob: join(BLOBS, name), info };
+	try {
+		copyFileSync(file, tmp);
+		const sha256 = sha256Of(tmp);
+		const name = nameOf(sha256);
+		if (!existsSync(join(dir, name))) renameSync(tmp, join(dir, name));
+		return { file, rel, size: statSync(join(dir, name)).size, sha256, ext, blob: join(BLOBS, name), info };
+	} finally {
+		if (existsSync(tmp)) unlinkSync(tmp);
+	}
 }
 
 /** Inside the lock: the prepared file as the next version of its series, or the version it already is. */
@@ -284,7 +295,8 @@ function apply(store: ProjectStore, all: OutputSeries[], p: Prepared, sc: Return
 		if (hit && hit.path === p.rel && hit.sha256 === p.sha256) return { series: s, version: hit, previous: s.versions[s.versions.length - 2] ?? null, added: false };
 	}
 	// the catch-all's find with the content of an output already recorded is a copy of it (a "name (2).pdf"), not a new output
-	if (!info.filed) {
+	// (not for an empty file: every empty file has the same hash, and two of them are not copies of each other)
+	if (!info.filed && p.size > 0) {
 		const known = all.find((s) => s.versions[s.versions.length - 1]?.sha256 === p.sha256);
 		if (known) return { series: known, version: known.versions[known.versions.length - 1], previous: known.versions[known.versions.length - 2] ?? null, added: false };
 	}

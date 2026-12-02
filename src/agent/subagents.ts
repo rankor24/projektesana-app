@@ -140,7 +140,7 @@ export interface LaneDeps {
 	/** a call the project's state refuses right now (S5 in process mode, 14.6): the reason, or null; read at each call, so a lane that began before S5 is stopped when it comes */
 	refuse?: (tool: string) => string | null;
 	/** the run's output catch-all (core/output-watch.ts): what a lane makes by a command or Claude Code's Write is recorded too */
-	outputs?: { before(callId: string, tool: string): void; after(callId: string): unknown };
+	outputs?: { before(callId: string, tool: string, args?: unknown, agent?: string | null): void; after(callId: string): unknown };
 	/** every tool name the main agent was offered */
 	listed: readonly string[];
 	revitTools: ReadonlySet<string>;
@@ -255,7 +255,7 @@ async function runLane(deps: LaneDeps, job: Job, signal: AbortSignal): Promise<L
 			const got = await deps.locks.acquire(key, owner, ctx.toolCall.id, sig ?? signal, job.label);
 			if (!got.ok) return { block: true, reason: got.reason };
 		}
-		deps.outputs?.before(ctx.toolCall.id, ctx.toolCall.name);
+		deps.outputs?.before(ctx.toolCall.id, ctx.toolCall.name, ctx.args ?? ctx.toolCall.arguments, job.agentId);
 		return undefined;
 	};
 	const after = async (ctx: { toolCall: { id: string } }) => {
