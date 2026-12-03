@@ -7,6 +7,10 @@
   (with its `.blockmap` and `latest.yml`).
 - **Only one version of each.** No older setups, no extra build folders (`release\build-*`), no second launching exe anywhere in
   the project folder. Build straight into `release\` (`npm run dist`), never into a side folder.
+- **No copies of this repo anywhere else.** No snapshot, clean checkout, `git archive` or build tree in `C:\Users\BD30\.claude\work\`
+  (or any other folder) to build, check or diff from. That is how `build-2.23.2` … `build-2.34.1`, `om-clean*`, `om-mine` and
+  `check-sheetcmp` piled up (~5 GB, 2026-12-03). Uncommitted edits from other sessions are not a reason to copy: build what is in
+  this folder, or say why it cannot be built and ask.
 - Before building, check that no `Projektesana.exe` from this folder is running
   (`Get-CimInstance Win32_Process -Filter "Name='Projektesana.exe'"`). A running app locks `release\win-unpacked`.
   Never kill his app: ask him to close it, then build. If it cannot be built in place, say so; do not make a second copy.
@@ -14,6 +18,14 @@
   `src/*-addon/projektesana/addon.json` carry it, and the setup file name follows it.
 - When the new setup is built, delete the previous setup files in `release\` (files only; the next build's output replaces them).
   Folders are never deleted by me (global rule): name any leftover folder and let Boris delete it.
+
+## Temporary files: use once, then remove
+
+- One-shot scripts, logs, extracts and probes go in the session scratchpad, never in `.claude\work\` or the repo.
+- When a temporary file has done its job (the edit applied, the check read, the build finished), remove it in the same session.
+  Files: send them to the Recycle Bin. Folders: never delete (global rule); list them in the final report with size, why they are no
+  longer needed, and a one-line delete command for Boris.
+- `.claude\work\` holds only what must outlive the session: backups before overwriting, briefs, plan checks Boris asked for.
 
 ## GitHub
 
