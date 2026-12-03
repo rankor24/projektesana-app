@@ -66,6 +66,7 @@ Task skills: `revit-modeling` (model elements), `revit-drafting` (views, sheets,
 ## Model state traps
 
 - Workshared model: diagnose the actual error, central access and ownership first — a workshared model with access edits normally. Central on another server / unreachable: writes fail or roll back → ask Boris to reopen with **Detach from Central** (detaching only with his OK).
+- **Code that kills Revit** (native AccessViolation: no try/catch, no rollback, unsaved work lost). Known: writing `Prefix`/`Suffix`/`Above`/`Below`/`ValueOverride` on a dimension or spot created in the same call before `document.Regenerate()` (2026-12-03; details in `revit-dimensioning` Traps). The Revit MCP refuses it before running. Save before risky batches.
 - `ElementId.Value` (long), not `IntegerValue`. `new ElementId(123L)`.
 - `BasicFileInfo.SavedInVersion` is gone in 2026 → `.Format`.
 - Angles that display `90.00°` can be off by 0.002° — compare with tolerance ≤ 1e-6 rad when geometry "should" be parallel.

@@ -139,6 +139,7 @@ If the user asks for `create_dimensions` anyway: grid ids in `elementIds` only, 
 | Type name | Not an identifier: `Diagonal - 2.5mm Arial` is 2.5 mm in AR, 2.0 mm in BK-02. Read the type first |
 | KCD BP heating, ventilation, ESS, UATS sheets | Carry no dimensions. Ask first: `revit-drafting` KCD checklist 6.7 |
 | Rounding or suffix in the type | Chain drifts from its overall (UCAK 5 or 10 mm, BK EB ` *`). Compare text with value |
+| Prefix, Suffix, Above, Below or ValueOverride on a dimension or spot made in the same call | **Kills Revit** (AccessViolation in `DimSegValue.getTextFields`, no try/catch helps, unsaved work lost; BD427 UR 2026-12-03, `NewSpotElevation` + `ChangeTypeId` + `s.Prefix = …`). The value text only exists after regeneration: create, `document.Regenerate()`, then set the text (several: create all, Regenerate once, set all), or set it in the next call. The Revit MCP refuses the unsafe order before running it. On dimensions that already exist it is safe |
 
 ## Which project is this
 
