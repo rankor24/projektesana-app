@@ -151,7 +151,10 @@ export async function inventoryTables(store: ProjectStore): Promise<{ sourceId: 
 		if (s.kind !== "document") continue;
 		const c = fixed[s.id];
 		if (c) {
-			out.push({ sourceId: s.id, title: s.title, table: { rows: c.rows, totals: (await roomTableOf(store, s.id).catch(() => null))?.totals ?? [], unread: [] }, state: "labots" as const, correctedBy: c.by });
+			// every room deleted = the document is taken out of the inventory (not a room table after all): its stated totals check
+			// nothing then, so they are dropped rather than shown as "0 ≠ 1378" everywhere. "Atjaunot no dokumenta" brings both back.
+			const totals = c.rows.length ? ((await roomTableOf(store, s.id).catch(() => null))?.totals ?? []) : [];
+			out.push({ sourceId: s.id, title: s.title, table: { rows: c.rows, totals, unread: [] }, state: "labots" as const, correctedBy: c.by });
 			continue;
 		}
 		if (!ROOM_ROLES.has(s.role)) continue;

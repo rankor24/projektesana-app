@@ -64,6 +64,8 @@ test("delete all leaves an empty table that can be restored; unknown ids are ref
 	const t = await rows(s);
 	assert.equal(t.state, "labots");
 	assert.equal(t.table.rows.length, 0);
+	// a document with no rooms left is out of the inventory: its stated totals check nothing (no "0 ≠ 1378")
+	assert.deepEqual(t.table.totals, []);
 	setCorrectedRooms(s, "s_kl", null, "user");
 	assert.equal((await rows(s)).table.rows.length, 4);
 });

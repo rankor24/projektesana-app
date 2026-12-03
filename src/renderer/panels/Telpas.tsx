@@ -328,12 +328,16 @@ function Inventory({ projectId }: { projectId: string }) {
 			{tables.error ? <Err error={tables.error} /> : null}
 			{tables.loading && <div className="dim small">{tr("lasa telpu tabulas…")}</div>}
 			{tables.data && tables.data.length === 0 && <Empty title={tr("no data")}>{tr("Īpašuma dokumentos telpu eksplikācija nav atrasta.")}</Empty>}
-			{tables.data?.map((t) => (
+			{/* documents with every room deleted (taken out of the inventory) go last: they are one line each, not a table */}
+			{tables.data && [...tables.data].sort((a, b) => Number(isRemoved(a)) - Number(isRemoved(b))).map((t) => (
 				<InventoryView key={t.sourceId} t={t} projectId={projectId} onErr={setErr} />
 			))}
 		</div>
 	);
 }
+
+/** A document whose rooms were all deleted: it is not a room table after all, so it is out of the inventory until restored. */
+const isRemoved = (t: InventoryTable) => t.state === "labots" && t.rows.length === 0;
 
 function InventoryView({ t, projectId, onErr }: { t: InventoryTable; projectId: string; onErr: (e: string) => void }) {
 	const sum = Math.round(t.rows.reduce((s, r) => s + r.area, 0) * 100) / 100;
@@ -371,6 +375,25 @@ function InventoryView({ t, projectId, onErr }: { t: InventoryTable; projectId: 
 		if (!window.confirm(tr("Atjaunot tabulu tādu, kādu to nolasa no dokumenta? Visi labojumi un dzēsumi šim dokumentam pazudīs."))) return;
 		call("rooms.restore", projectId, t.sourceId).then(() => setSel(new Set())).catch((e) => onErr(errText(e)));
 	};
+	/** every room of the document at once: the document is not a room table (a plan archive, a second copy) */
+	const removeDocument = () => {
+		if (busy) return;
+		if (!window.confirm(tr("Noņemt «{title}» no inventarizācijas? Visas tā {n} telpas tiek dzēstas; «Atjaunot no dokumenta» tās atgriež.", { title: t.title, n: t.rows.length }))) return;
+		setBusy(true);
+		call("rooms.delete", projectId, t.sourceId, "all")
+			.then(() => setSel(new Set()))
+			.catch((e) => onErr(errText(e)))
+			.finally(() => setBusy(false));
+	};
+	if (isRemoved(t))
+		return (
+			<div className="row small">
+				<span className="dim">{t.title}</span>
+				<Badge tone="warn">{tr("noņemts no inventarizācijas")}</Badge>
+				<span className="grow" />
+				<button className="small" onClick={restore}>{tr("Atjaunot no dokumenta")}</button>
+			</div>
+		);
 	return (
 		<div>
 			<div className="row">
@@ -384,6 +407,7 @@ function InventoryView({ t, projectId, onErr }: { t: InventoryTable; projectId: 
 				))}
 				<span className="grow" />
 				<button onClick={() => call("rooms.exportXlsx", projectId, t.sourceId).catch((e) => onErr(errText(e)))}>{tr("Eksportēt Excel")}</button>
+				<button className="danger" disabled={busy} title={tr("Šis dokuments nav telpu tabula: dzēst visas tā telpas")} onClick={removeDocument}>{tr("Noņemt dokumentu")}</button>
 			</div>
 			{/* a table code read from a scan is often wrong (OCR): say so, and one click gives the agent the job of reading it right */}
 			{t.state === "skenēts" && (
@@ -411,7 +435,6 @@ function InventoryView({ t, projectId, onErr }: { t: InventoryTable; projectId: 
 					<button className="small ghost" onClick={() => setSel(new Set())}>{tr("Noņemt atlasi")}</button>
 				</div>
 			)}
-			{t.rows.length === 0 && t.state === "labots" && <div className="dim small">{tr("Visas šī dokumenta telpas ir izdzēstas.")}</div>}
 			<table>
 				<thead>
 					<tr>
