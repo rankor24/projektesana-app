@@ -505,4 +505,47 @@ export const settings: Record<string, string> = {
 	"vārdi": "words",
 	"jēga": "meaning",
 	"nelasītas ziņas: {n}": "unread messages: {n}",
+	// agent save, team import, and skill import errors (trDyn)
+	"Galvenā aģenta pastāvīgais konteksts būtu {n} tokeni (limits {max}). Saīsini aģentu aprakstus vai noņem kādu aģentu.":
+		"The lead agent's fixed context would be {n} tokens (limit {max}). Shorten agent descriptions or remove an agent.",
+	"Aģenta {id} pastāvīgais konteksts ir {n} tokeni (limits {max}).":
+		"Agent {id}'s fixed context is {n} tokens (limit {max}).",
+	"Aģenta {id} pastāvīgais konteksts būtu {n} tokeni (limits {max}); teksts nav saglabāts.":
+		"Agent {id}'s fixed context would be {n} tokens (limit {max}); the text was not saved.",
+	"Lomas teksts {n} zīmes (limits {max}).":
+		"Role text is {n} characters (limit {max}).",
+	"Lomas teksts: līdz {max} zīmēm (ir {n}).":
+		"Role text: up to {max} characters (got {n}).",
+	"Kopējie noteikumi: līdz {max} zīmēm (ir {n}).":
+		"Shared rules: up to {max} characters (got {n}).",
+	"Norādi mapi ar komandas failiem.":
+		"Choose a folder with the team files.",
+	"Mape nav atrasta: {folder}":
+		"Folder not found: {folder}",
+	"Mapē nav neviena lomas faila (01_….md … 16_….md).":
+		"The folder has no role files (01_….md … 16_….md).",
+	"Identifikators {id} atkārtojas.":
+		"Duplicate id {id}.",
+	"{name}: nodaļa {dept} nav nodaļu sarakstā.":
+		"{name}: department {dept} is not in the departments list.",
+	"SKILL.md sākumā nav front matter ar name.":
+		"SKILL.md has no front matter with name at the top.",
+	"Nederīgs prasmes nosaukums: {name} (mazie burti, cipari, domuzīme).":
+		"Invalid skill name: {name} (lowercase letters, digits, hyphens).",
+	"Nosaukums {name} ir Windows rezervēts vārds; pārsauc prasmi.":
+		"The name {name} is a Windows reserved name; rename the skill.",
+	"Prasme {name} jau ir starp Revit prasmēm.":
+		"Skill {name} is already among the built-in Revit skills.",
+	"Nosaukums {name} šajā mapē atkārtojas.":
+		"Duplicate skill name {name} in this folder.",
+	"Neizdevās importēt: {err}. Palikusi pagaidu mape: {dir} (dzēs pats).":
+		"Import failed: {err}. Temporary folder left behind: {dir} (delete manually).",
+	"Neizdevās importēt: {err}.":
+		"Import failed: {err}.",
+	"Norādi mapi ar prasmēm.":
+		"Choose a folder with skills.",
+	"Prasme {name} nav atrasta biroja bibliotēkā.":
+		"Skill {name} was not found in the office library.",
+	"Prasmei {name} vēl ir {n} vietturi.":
+		"Skill {name} still has {n} placeholders.",
 };

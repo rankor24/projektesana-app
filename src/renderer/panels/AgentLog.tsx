@@ -77,8 +77,9 @@ async function copy(text: string): Promise<boolean> {
 
 function RunRow({ r, on: selected, onPick }: { r: LogRun; on: boolean; onPick: () => void }) {
 	const end = r.endedAt ?? Date.now();
+	const revitNote = r.revit ? `Revit pid ${r.revit.pid}${r.revit.document ? ` (${r.revit.document})` : ""}` : "";
 	return (
-		<button className={`alog-run ${selected ? "on" : ""} st-${r.status}`} onClick={onPick} title={`${r.runId}\n${r.model ?? ""}`}>
+		<button className={`alog-run ${selected ? "on" : ""} st-${r.status}`} onClick={onPick} title={[r.runId, r.model ?? "", revitNote].filter(Boolean).join("\n")}>
 			<span className="alog-run-top">
 				{r.status === "running" ? <span className="spin" aria-label={STATUS_LABEL.running()} /> : <span className={`alog-dot st-${r.status}`} aria-label={STATUS_LABEL[r.status]()} />}
 				<b>{r.agent || "—"}</b>
@@ -88,6 +89,7 @@ function RunRow({ r, on: selected, onPick }: { r: LogRun; on: boolean; onPick: (
 			<span className="alog-run-title">{r.title || "—"}</span>
 			<span className="dim small alog-run-meta">
 				{r.model ? `${r.model} · ` : ""}
+				{revitNote ? `${revitNote} · ` : ""}
 				{tr("{n} ieraksti · {t} rīki", { n: r.entries, t: r.tools })}
 				{r.errors ? <span className="alog-bad"> · {tr("{n} kļūdas", { n: r.errors })}</span> : null}
 				{r.usage.turns ? ` · ${fmtTokens(r.usage.input + r.usage.cacheRead)} → ${fmtTokens(r.usage.output)}${costOf(r.usage)}` : ""}

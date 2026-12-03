@@ -10,11 +10,16 @@ import { Coordinator } from "../src/agent/coordinator.ts";
 import { LockRegistry } from "../src/agent/locks.ts";
 import { createPiRuntime } from "../src/agent/pi/index.ts";
 import { ThreadRunner } from "../src/agent/thread-runner.ts";
+import { AgentLog } from "../src/core/agent-log.ts";
 import { Holds } from "../src/core/holds.ts";
 import { IncidentStore } from "../src/core/incidents.ts";
+import { ProjectStore } from "../src/core/store.ts";
 import { ThreadStore } from "../src/core/threads.ts";
+import { RevitClientPool } from "../src/revit/client.ts";
+import { pickSession } from "../src/revit/target.ts";
 import { DEFAULT_DEPARTMENTS } from "../src/shared/departments.ts";
 import { DEFAULT_SETTINGS, type RunEvent } from "../src/shared/types.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmp } from "./helpers.ts";
 
 test("29.3 LockRegistry: different Revit PIDs run in parallel with zero blocking", async () => {
@@ -210,4 +215,114 @@ test("29.3 Stop while afterBatch hangs on Revit: aborts promptly, frees locks, a
 	assert.deepEqual(hasRevitList, [true, true]);
 	assert.doesNotMatch(prompts[1]!, /Revit šobrīd lieto/, "same thread must never mistake its own stopped run for another chat");
 	void events;
+});
+
+test("29.3 RevitClientPool routes different PIDs to independent client queues without cross-PID blocking", async () => {
+	const dir = tmp("pool-pids-");
+	const regDir = join(dir, "reg");
+	mkdirSync(regDir, { recursive: true });
+	const p1 = process.pid;
+	// Use our own PID for both entries (both alive), distinct ports and paths
+	const docA = join(dir, "A_WORK.rvt");
+	const docB = join(dir, "B_WORK.rvt");
+	writeFileSync(join(regDir, "1001.json"), JSON.stringify({ schema: 1, pid: p1, host: "127.0.0.1", port: 8080, revitVersion: "2026", activeDocument: { title: "A_WORK", path: docA }, updatedAt: new Date().toISOString() }), "utf8");
+
+	const pool = new RevitClientPool(() => ({ serverJs: "fake", node: null }), process.execPath);
+	// Different PIDs get distinct RevitClient instances
+	assert.notEqual(pool.forPid(1111), pool.forPid(2222));
+	assert.equal(pool.forPid(1111), pool.forPid(1111));
+
+	// Patch internal sessions on two PIDs so we can prove PID 2222 finishes while PID 1111 is still blocked
+	let unblock1!: () => void;
+	const hold1 = new Promise<void>((r) => (unblock1 = r));
+	const origForPid = pool.forPid.bind(pool);
+	const c1 = origForPid(1111);
+	const c2 = origForPid(2222);
+	c1.session = (async (fn) => {
+		await hold1;
+		return fn({ call: async () => "pid1" });
+	}) as typeof c1.session;
+	c2.session = (async (fn) => fn({ call: async () => "pid2" })) as typeof c2.session;
+
+	const first = pool.session((r) => r.call("slow"), null, 1111);
+	const second = await pool.session((r) => r.call("fast"), null, 2222);
+	assert.equal(second, "pid2", "second PID finished while first PID was still blocked");
+	unblock1();
+	assert.equal(await first, "pid1");
+	// Prevent unused variable warning
+	void docB;
+	void pickSession;
+});
+
+test("29.3 ThreadRunner eagerly resolves revitPid from local registry and records revit metadata in AgentLog and onRevit", async () => {
+	const dir = tmp("eager-pid-");
+	const projectsDir = join(dir, "projects");
+	const regDir = join(dir, "reg");
+	mkdirSync(regDir, { recursive: true });
+	mkdirSync(join(projectsDir, "BD999"), { recursive: true });
+	writeFileSync(join(projectsDir, "BD999", "project.json"), JSON.stringify({ id: "BD999", name: "Test", root: join(dir, "office") }), "utf8");
+	const proj = ProjectStore.load(projectsDir, "BD999");
+	const workPath = join(proj.dir, "work", "Model_WORK.rvt");
+	// Two live sessions: current process PID holds BD999's work copy; spawn/use a fake second entry with same alive PID? No, pick distinct key via single entry or test pid resolution
+	writeFileSync(
+		join(regDir, `${process.pid}.json`),
+		JSON.stringify({ schema: 1, pid: process.pid, host: "127.0.0.1", port: 8091, revitVersion: "2026", activeDocument: { title: "Model_WORK", path: workPath }, updatedAt: new Date().toISOString() }),
+		"utf8",
+	);
+	const prevEnv = process.env.REVIT_MCP_REGISTRY_DIR;
+	process.env.REVIT_MCP_REGISTRY_DIR = regDir;
+	try {
+		const store = new ThreadStore(join(dir, "th"));
+		const rt = createPiRuntime({ path: join(dir, "pi.json"), apiKey: () => null });
+		const locks = new LockRegistry();
+		const agentLog = new AgentLog({ runsDir: join(dir, "runs") });
+		let seenHeldOnPid: string | null = null;
+		const seenRevit: unknown[] = [];
+
+		const runner = new ThreadRunner({
+			runtime: async () => rt,
+			settings: () => DEFAULT_SETTINGS,
+			toolsServer: () => ({ command: "node", args: [], env: {} }),
+			revit: () => ({ command: "node", args: [], env: {}, tools: ["create_level"], levels: { create_level: "confirm" } }),
+			isWorkCopyPath: (_pid, p) => p === workPath,
+			ctx: { projectsDir, dataDir: dir, appDir: dir },
+			agents: () => [],
+			runsDir: join(dir, "runs"),
+			chatDir: join(dir, "chat"),
+			agentLog,
+			emit: (runId, e, meta) => agentLog.event(runId, e, meta),
+			threads: () => store,
+			locks,
+			runAgent: async (o) => {
+				const content = [{ type: "toolCall", id: "c1", name: "create_level", arguments: {} }];
+				await o.beforeToolCall?.({ toolCall: content[0], args: {}, assistantMessage: { content } } as never, new AbortController().signal);
+				seenHeldOnPid = locks.revitHeldBy(process.pid);
+				await o.afterToolCall?.({ toolCall: { id: "c1" } } as never);
+				o.onEvent({ type: "done", text: "ok" });
+			},
+		});
+
+		const thread = store.create({ projectId: "BD999", agent: "lead", title: "Test", startedBy: "user" });
+		await runner.run({
+			runId: "r_eager",
+			thread,
+			spec: null,
+			text: "run",
+			focus: [],
+			files: { images: [], text: "", refs: [] },
+			wave: "w1",
+			signal: new AbortController().signal,
+			emit: (e) => agentLog.event("r_eager", e, { threadId: thread.id, agent: "lead", projectId: "BD999", wave: "w1" }),
+			ask: async () => true,
+			onRevit: (info) => seenRevit.push(info),
+		});
+
+		assert.equal(seenHeldOnPid, "run:r_eager", "lock must be acquired on the eagerly resolved Revit PID, never default");
+		assert.deepEqual(seenRevit[0], { pid: process.pid, document: "Model_WORK", port: 8091 });
+		const logged = agentLog.runs({ projectId: "BD999" });
+		assert.deepEqual(logged[0]?.revit, { pid: process.pid, document: "Model_WORK", port: 8091 });
+	} finally {
+		if (prevEnv === undefined) delete process.env.REVIT_MCP_REGISTRY_DIR;
+		else process.env.REVIT_MCP_REGISTRY_DIR = prevEnv;
+	}
 });

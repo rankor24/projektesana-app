@@ -392,7 +392,7 @@ export const Versijas = VersList;
 
 /** Revit: the working copy (the agent edits only it), exports of a view and of IFC, and a revision the user fixes themself. */
 function RevitSection({ projectId }: { projectId: string }) {
-	const status = useLoad(() => call("revit.status"), []);
+	const status = useLoad(() => call("revit.status", projectId), [projectId]);
 	const [views, setViews] = useState<{ id: string; name: string; type: string }[] | null>(null);
 	const [view, setView] = useState("");
 	const [busy, setBusy] = useState<string | null>(null);
@@ -412,8 +412,19 @@ function RevitSection({ projectId }: { projectId: string }) {
 			<div className="row small">
 				<Badge tone={st?.state === "savienots" ? "ok" : "dim"}>{st?.state ?? "…"}</Badge>
 				{st?.document && <span>{st.document}</span>}
+				{st?.matchedPid ? <Badge tone="ok" title={tr("Šī projekta modelis")}>{tr("pid {pid}", { pid: st.matchedPid })}</Badge> : null}
 				{st?.message && <span className="dim">{st.message}</span>}
 			</div>
+			{(st?.instances?.length ?? 0) > 1 && (
+				<div className="row small" style={{ flexWrap: "wrap", gap: 4 }}>
+					<span className="dim">{tr("Atvērtie Revit ({n}):", { n: st!.instances!.length })}</span>
+					{st!.instances!.map((inst) => (
+						<Badge key={inst.pid} tone={inst.projectId === projectId ? "ok" : "dim"} title={inst.documentPath ?? inst.document ?? undefined}>
+							{`pid ${inst.pid}: ${inst.document ?? tr("tukšs")}${inst.projectId && inst.projectId !== projectId ? ` (${inst.projectId})` : ""}`}
+						</Badge>
+					))}
+				</div>
+			)}
 			{st?.state === "savienots" && (
 				<>
 					<div className="row">
@@ -424,7 +435,7 @@ function RevitSection({ projectId }: { projectId: string }) {
 							{tr("Fiksēt revīziju")}</button>
 					</div>
 					<div className="row">
-						<button disabled={!!busy} onClick={() => run("Skati", () => call("revit.views").then((v) => (setViews(v), `${v.length} skati`)))}>{tr("Nolasīt skatus")}</button>
+						<button disabled={!!busy} onClick={() => run("Skati", () => call("revit.views", projectId).then((v) => (setViews(v), `${v.length} skati`)))}>{tr("Nolasīt skatus")}</button>
 						{views && (
 							<>
 								<select value={view} onChange={(e) => setView(e.target.value)}>

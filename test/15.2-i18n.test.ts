@@ -76,9 +76,18 @@ test("trDyn(): text built elsewhere is translated whole, per ' · ' part, and by
 	assert.equal(trDyn("3 kļūdas · 2 brīdinājumi · 1 info"), "3 errors · 2 warnings · 1 info");
 	assert.equal(trDyn("kavē 4 d."), "4 d. overdue");
 	assert.equal(trDyn("Vilnis apturēts: skrējienu limits"), "Wave stopped: run limit");
+	assert.equal(
+		trDyn("Galvenā aģenta pastāvīgais konteksts būtu 37381 tokeni (limits 18000). Saīsini aģentu aprakstus vai noņem kādu aģentu."),
+		"The lead agent's fixed context would be 37381 tokens (limit 18000). Shorten agent descriptions or remove an agent.",
+	);
+	assert.equal(trDyn("Aģenta ar pastāvīgais konteksts ir 49000 tokeni (limits 48000)."), "Agent ar's fixed context is 49000 tokens (limit 48000).");
 	assert.equal(trDyn("Kaut kas pavisam cits"), "Kaut kas pavisam cits");
 	setLang("lv");
 	assert.equal(trDyn("3 kļūdas · 2 brīdinājumi"), "3 kļūdas · 2 brīdinājumi");
+	assert.equal(
+		trDyn("Galvenā aģenta pastāvīgais konteksts būtu 37381 tokeni (limits 18000). Saīsini aģentu aprakstus vai noņem kādu aģentu."),
+		"Galvenā aģenta pastāvīgais konteksts būtu 37381 tokeni (limits 18000). Saīsini aģentu aprakstus vai noņem kādu aģentu.",
+	);
 	setLang(was);
 });
 

@@ -11,13 +11,16 @@ export const SHARED_MAX = 6_000; // characters of the shared rules
  *  30 000 since 2.22.0: the Revit rules grew (11: a loading Revit is waited for, 12: phases, 13: types), every Revit reader got 3 tools and every modeller 8 (phases, types), so AR with a role
  *  text of the longest allowed size measured ~29 300 (BPV was already 28 022 after 2.20.1).
  *  36 000 since 2.23.0: free modelling (revit-edit.ts) gave every modeller 12 more tools and AR 18, plus rules 14 and 15; AR with the longest role text measured 30 543.
- *  38 000 since 2.32.0: point clouds gave every Revit reader 2 tools and every modeller 7 (counted at REVIT_DECLARATION_TOKENS each) plus rule 16; AR with the longest role text measured 36 321. */
-export const SPECIALIST_FIXED_MAX = 38_000; // tokens
-/** The same for the lead (standing text with the roster and skills list + its declarations); the 0.6 guard holds it, and saving specialists is refused past it (R49).
+ *  38 000 since 2.32.0: point clouds gave every Revit reader 2 tools and every modeller 7 (counted at REVIT_DECLARATION_TOKENS each) plus rule 16; AR with the longest role text measured 36 321.
+ *  48 000: after the 6 scan-to-BIM point-cloud read tools, AR with all 34 BD+synced ready skills measures ~38 118 on its real role and ~42 200 at ROLE_MAX + SHARED_MAX; 48 000 leaves headroom while keeping a runaway guard well under 20% of a 262k window. */
+export const SPECIALIST_FIXED_MAX = 48_000; // tokens
+/** The same for the lead's standing text (system prompt, rules, roster, and skills list); saving specialists is refused past it (R49).
  *  16 000 since the team import: the lead's declarations alone (the app's tools and the app_calls catalog) measure ~12 100 tokens and its standing text ~1 400, so the old
  *  10 000 refused every added agent ("a save that makes the lead heavier is refused while it is over") and the 16 BD roles could not be saved. A roster line costs ~12 tokens, so
  *  16 000 leaves room for ~120 more agents. 18 000 since 2.8.0: the Chief's tools (tasks, incidents), memory, routines and search added ~2 000 to the declarations,
- *  and the 16 roles with their descriptions came to 16 011; a guard against a runaway text, far under any model's context. */
+ *  and the 16 roles with their descriptions came to 16 011; a guard against a runaway text, far under any model's context.
+ *  Now caps the lead's standing text alone (~7 900 tokens with the 16 BD roles) and excludes the app's built-in tool declarations (`declarationTokens(null)`),
+ *  which team settings do not control, so adding app tools cannot break team import or agent saves. */
 export const LEAD_FIXED_MAX = 18_000; // tokens
 
 export interface AgentSpec {

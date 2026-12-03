@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSyn
 import { join } from "node:path";
 import type { RunEvent } from "../shared/types.js";
 import type { RunMeta } from "../shared/thread-types.js";
-import { MAX_BODY, redact, logMarkdown, type LogEntry, type LogKind, type LogLane, type LogNotice, type LogRun, type LogStart, type LogStatus } from "../shared/agent-log.js";
+import { MAX_BODY, redact, logMarkdown, type LogEntry, type LogKind, type LogLane, type LogNotice, type LogRun, type LogStart, type LogStatus, type RunRevitInfo } from "../shared/agent-log.js";
 import { safeFileName } from "./thread-export.js";
 
 export interface LogDeps {
@@ -71,6 +71,7 @@ const laneKey = (l?: LogLane) => l?.id ?? "";
 
 export class AgentLog {
 	private states = new Map<string, State>();
+	private pendingRevit = new Map<string, RunRevitInfo | null>();
 	private now: () => number;
 
 	constructor(private d: LogDeps) {
@@ -181,6 +182,27 @@ export class AgentLog {
 	note(runId: string, title: string, text?: string): void {
 		const st = this.states.get(runId);
 		if (st) this.add(st, "note", title, { text });
+	}
+
+	/** Records the Revit session (PID, active document, port) bound to this run in log.json and notifies the window. */
+	setRevit(runId: string, info: RunRevitInfo | null): void {
+		const st = this.states.get(runId);
+		if (!st) {
+			if (info) this.pendingRevit.set(runId, info);
+			else this.pendingRevit.delete(runId);
+			return;
+		}
+		const next = info ? { pid: info.pid, ...(info.document !== undefined ? { document: info.document } : {}), ...(info.port !== undefined ? { port: info.port } : {}) } : undefined;
+		const prev = st.run.revit;
+		if (prev?.pid === next?.pid && prev?.document === next?.document && prev?.port === next?.port) return;
+		if (next) st.run.revit = next;
+		else delete st.run.revit;
+		this.writeMeta(st, true);
+		try {
+			this.d.send?.({ run: { ...st.run }, entry: null });
+		} catch {
+			// a window already gone
+		}
 	}
 
 	// ---- reading ------------------------------------------------------------------------------------------------------
@@ -313,6 +335,11 @@ export class AgentLog {
 			usage: { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: null },
 		};
 		if (!run.title && prompt) run.title = firstLine(prompt);
+		if (this.pendingRevit.has(runId)) {
+			const pending = this.pendingRevit.get(runId);
+			this.pendingRevit.delete(runId);
+			if (pending) run.revit = { pid: pending.pid, ...(pending.document !== undefined ? { document: pending.document } : {}), ...(pending.port !== undefined ? { port: pending.port } : {}) };
+		}
 		// a run an older process began: numbering goes on after its last line, the size cap counts what the file already holds
 		const was = old ? this.scan(runId) : { n: 0, bytes: 0 };
 		st = { run, n: Math.max(old?.entries ?? 0, was.n), bytes: was.bytes, blocks: new Map(), calls: new Map(), metaAt: 0, full: false };

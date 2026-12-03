@@ -20,7 +20,7 @@ export const officeSkillsDir = (appDir: string): string => join(appDir, "skills"
 
 /** name and description from the SKILL.md front matter. */
 export function frontMatter(text: string): { name?: string; description?: string } {
-	const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+	const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text);
 	if (!m) return {};
 	const get = (k: string) => new RegExp(`^${k}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim().replace(/^["']|["']$/g, "");
 	return { name: get("name"), description: get("description") };

@@ -22,6 +22,7 @@ import { claudeBaseEnv } from "./login.js";
 import { catalogProvider, claudeEffort, CLAUDE_SUB, NOT_CONNECTED } from "./provider.js";
 import { toolServer } from "./tools.js";
 import { STALL_MS, STALL_NOTE, STALL_RESUME, StallWatch, stallError } from "../stall.js";
+import { deferredToolNames } from "../toolsets.js";
 
 export interface ClaudeEngineConfig {
 	/** The user's setup-token (stored encrypted by the settings); null = none pasted. */
@@ -129,7 +130,10 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 			const ids = new Map<string, string[]>();
 			let anon = 0;
 			const nextId = (tool: string) => ids.get(tool)?.shift() ?? `call-${++anon}`;
-			const bridge = toolServer(TOOL_SERVER, uniqueTools([...mcp.tools, ...(o.extraTools ?? [])], (t) => t.name), nextId, abort.signal);
+			const allPool = uniqueTools([...mcp.tools, ...(o.extraTools ?? [])], (t) => t.name);
+			const deferredSet = deferredToolNames(allPool, o.deferred);
+			const hasDeferred = deferredSet.size > 0;
+			const bridge = toolServer(TOOL_SERVER, allPool, nextId, abort.signal, hasDeferred ? deferredSet : undefined);
 			const offered = new Set(bridge.names);
 			const batches = new Batches();
 			const builtins = o.builtins === true;
@@ -142,6 +146,7 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 
 			const canUseTool: CanUseTool = async (sdkName, input, opt) => {
 				const name = toolNameOf(sdkName);
+				if (hasDeferred && name === "ToolSearch") return { behavior: "allow", updatedInput: input };
 				const own = offered.has(name);
 				if (!own && !builtins) return { behavior: "deny", message: `Rīks ${sdkName} šajā lietotnē nav pieejams.` };
 				// Auto mode: a Claude Code tool that only reads runs as freely as the app's read tools
@@ -186,9 +191,8 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 						model: model.id,
 						...(effort ? { effort } : {}),
 						systemPrompt: o.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
-						// no settings files or CLAUDE.md, no other MCP servers. Claude Code's own tools (Bash, Edit, Task…) only in Auto mode; the app's tools then stay loaded
-						// up front (no ToolSearch in front of them, ENABLE_TOOL_SEARCH in the env below), as without them
-						tools: builtins ? { type: "preset", preset: "claude_code" } : [],
+						// no settings files or CLAUDE.md, no other MCP servers. Claude Code's own tools (Bash, Edit, Task…) only in Auto mode; when deferred tools exist, ToolSearch stays active
+						tools: builtins ? { type: "preset", preset: "claude_code" } : hasDeferred ? ["ToolSearch"] : [],
 						...(builtins ? { disallowedTools: [...CLAUDE_BUILTIN_DISALLOWED] } : {}),
 						settingSources: [],
 						strictMcpConfig: true,
@@ -200,7 +204,7 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 						maxTurns,
 						...(resume ? { resume } : {}),
 						...(cfg.executable ? { pathToClaudeCodeExecutable: cfg.executable } : {}),
-						env: builtins ? { ...claudeEnv(token, cfg), ENABLE_TOOL_SEARCH: "false" } : claudeEnv(token, cfg),
+						env: builtins && !hasDeferred ? { ...claudeEnv(token, cfg), ENABLE_TOOL_SEARCH: "false" } : claudeEnv(token, cfg),
 						stderr: (d) => cfg.log?.(d),
 					},
 				});

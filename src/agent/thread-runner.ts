@@ -11,6 +11,7 @@ import type { ChatAttachmentRef, ChatEntry, ChatMail, ContextInfo, FocusItem, La
 import { autoPowers } from "../shared/auto-mode.js";
 import { findSpec, type AgentSpec } from "../shared/agent-types.js";
 import { LEAD_ID, type IncidentView, type RunMeta, type Thread } from "../shared/thread-types.js";
+import type { RunRevitInfo } from "../shared/agent-log.js";
 import type { CheckUsage, RunEvent, Settings } from "../shared/types.js";
 import type { PreparedAttachments } from "./attachments.js";
 import { compactMessages, summarize, type Complete } from "./compact.js";
@@ -43,7 +44,8 @@ import { Gate, OWN_DATA_TOOLS, makeLevelOf, offered, rvtPathsOf, type ConfirmReq
 import { freeWrite, officeBlock, resolveWrite } from "./tools/project-write.js";
 import { revitWorkEnvFor } from "../revit/revision.js";
 import { elementIdsOf, openModelCardLine, openModelCopyBlock, openModelLaneRefusal, openModelSaveBlock, ownershipRefusal, ownershipUserLine, revitArgsBlock } from "../revit/open-model.js";
-import { choiceFile, pickSession, readChoice } from "../revit/target.js";
+import { readLocalRevitInstances, resolveLocalSession } from "../revit/registry.js";
+import { choiceFile, pickSession, readChoice, SESSION_TOOLS, type SessionPickInfo } from "../revit/target.js";
 import { agentPopupTools, DIALOG_NOTICES_TOOL, dialogNoticesTool, Notices, ownPathOf, popupKit, startRevitDialogWatch, type PopupKit } from "./dialog-watch.js";
 import { POPUP_TOOLS } from "./dialog-agent.js";
 import { pinsText } from "./tools/pins.js";
@@ -58,6 +60,7 @@ import { holdsChiefTools, minLevel, type Level as CapLevel } from "../core/chief
 import { CHECKER_SYSTEM, CHECK_MAX_MS, addTally, addTurn, afterCheck, noUsage, checkBrief, fixBrief, readVerdict, roundsOf, worthChecking } from "../core/check-work.js";
 import { limitsOf, openTasks, openTopicsOf, topicsLine, type Mailbox } from "../core/messages.js";
 import type { OpenModelOffer, RevitWorkState, SessionDeps, ToolServer } from "./session.js";
+import { CALL_TOOL_NAME, LOAD_TOOLS_NAME, REVIT_APP_EDIT_TOOLS, REVIT_APP_TOOLS, REVIT_MCP_EDIT_TOOLS, hasRevitSpecialist, planDeferredTools } from "./toolsets.js";
 
 /** The process tools that change the process file (not `process_status`); the name may carry the tools server's prefix. */
 const PROCESS_TOOL = /process_(request_gate|skip_stage|set_profile|review_done|change_impact)$/;
@@ -149,6 +152,8 @@ export interface RunInput {
 	onSteer?: (h: RunSteer | null) => void;
 	/** the run was started by other agents' mail: the transcript stamps the request line with it, and the chat shows it as agent mail, not as the user's words */
 	mail?: ChatMail[];
+	/** called when this run binds to (or switches) a Revit session PID, for queue / Activity UI observability */
+	onRevit?: (info: RunRevitInfo) => void;
 }
 
 export interface Conversation {
@@ -170,6 +175,8 @@ export class ThreadRunner {
 	private compactions = new Map<string, number>();
 	/** where each thread's last run really went (its backup while its provider was held, the checker's provider for eks): the context meter and the attachment limits describe that model */
 	private lastOn = new Map<string, Target>();
+	/** deferred toolset group IDs activated in each thread so later turns keep them active */
+	private activeToolsets = new Map<string, Set<string>>();
 
 	constructor(private d: SessionDeps & { threads: (projectId: string | null) => ThreadStore; locks: LockRegistry; mail?: (projectId: string | null) => Mailbox; failover?: Failover; /** the words a handoff to a paused agent is refused with (null = it may work) */ held?: (agent: string) => string | null; /** the open incidents of a project, and an agent's Retry of one (coordinator.ts) */ incidents?: (projectId: string | null) => IncidentView[]; retryIncident?: (id: string, by: { agent: string; projectId: string | null }) => { runId: string | null; queued: boolean } }) {}
 
@@ -212,9 +219,9 @@ export class ThreadRunner {
 
 	/** What every request starts with, built by standingFor (agents.ts): the lead's rules, roster and skills, or a specialist's shared rules, role,
 	 *  own roster and own skills. `revitTools` are the Revit tools this run really has. */
-	private standing(s: Settings, spec: AgentSpec | null, revitTools?: ReadonlySet<string>, lane = false, projectId: string | null = null): string {
+	private standing(s: Settings, spec: AgentSpec | null, revitTools?: ReadonlySet<string>, lane = false, projectId: string | null = null, toolsetsText?: string): string {
 		// a delegate lane has nobody to write to and no part in the process: no status for it
-		return standingFor(spec, { ...this.standingDeps(s, spec, revitTools, lane ? null : projectId), lane });
+		return standingFor(spec, { ...this.standingDeps(s, spec, revitTools, lane ? null : projectId, toolsetsText), lane });
 	}
 
 	/** Process mode (14.5): an agent of the profile carries the project's status, the stage's leader also the stage card. Read at each run, so a gate or a mode switch shows in
@@ -233,13 +240,13 @@ export class ThreadRunner {
 		}
 	}
 
-	private standingDeps(s: Settings, spec: AgentSpec | null, revitTools?: ReadonlySet<string>, projectId: string | null = null): Parameters<typeof standingFor>[1] {
+	private standingDeps(s: Settings, spec: AgentSpec | null, revitTools?: ReadonlySet<string>, projectId: string | null = null, toolsetsText?: string): Parameters<typeof standingFor>[1] {
 		// a specialist carries what the office wrote down for it (13.4); the lead's text stays as the 0.6 guard measures it: it reads office memory with read_notes
 		const knowledge = spec ? knowledgeFor(new OfficeMemory(join(this.d.ctx.appDir, "memory")), spec.id) : "";
 		const specs = this.d.agents?.() ?? DEFAULT_AGENTS;
 		// BPV and a department's lead hold the Chief's tools, so their text carries the line on incidents
 		const chief = !!spec && holdsChiefTools(spec.id, specs, this.d.departments?.() ?? []);
-		return { appDir: this.d.ctx.appDir, userName: s.userName, specs, chief, skills: listSkills(this.d.ctx.skillsDir ?? "", officeSkillsDir(this.d.ctx.appDir)), knowledge, revitTools, ...this.processText(projectId, spec ? spec.id : LEAD_ID) };
+		return { appDir: this.d.ctx.appDir, userName: s.userName, specs, chief, skills: listSkills(this.d.ctx.skillsDir ?? "", officeSkillsDir(this.d.ctx.appDir)), knowledge, revitTools, ...(toolsetsText ? { toolsetsText } : {}), ...this.processText(projectId, spec ? spec.id : LEAD_ID) };
 	}
 
 	/** The cheap ways to keep a stored conversation small, always applied: old screenshots out, old tool results cut. Idempotent. */
@@ -279,6 +286,7 @@ export class ThreadRunner {
 			// the original stays in the threads database, whole; no summary replaces a conversation that could not be kept
 			const archive = this.store(o.thread).archive(o.thread.id, { engine: "pi", tokens: { before, after: c.tokensAfter }, summary: c.summary, body: archiveBody(o.history) });
 			this.rememberCompaction(o.thread, c.summary, before, c.tokensAfter, { archive });
+			this.activeToolsets.delete(o.thread.id);
 			o.emit?.({ type: "compact", phase: "done", before, after: c.tokensAfter });
 			return c.messages;
 		} catch (e) {
@@ -335,6 +343,7 @@ export class ThreadRunner {
 			this.rememberCompaction(o.thread, text, o.before, after, { archive, keep: plan.kept });
 			// no session id: the next run opens a new session and seeds it from the summary and the last lines
 			this.conversations.set(o.thread.id, { key: o.key, messages: [], lastAdded: null });
+			this.activeToolsets.delete(o.thread.id);
 			o.emit?.({ type: "compact", phase: "done", before: o.before, after });
 			return true;
 		} catch (e) {
@@ -371,17 +380,39 @@ export class ThreadRunner {
 		const choicePath = choiceFile(this.d.ctx.appDir, thread.id);
 		let revitChoice = readChoice(choicePath);
 		let revitPid: number | null = typeof revitChoice?.pid === "number" ? revitChoice.pid : null;
+		let revitInfo: RunRevitInfo | null = revitPid != null ? { pid: revitPid } : null;
 		const agentIdForLock = spec ? spec.id : LEAD_ID;
 		const lockMeta = (): LockOwnerMeta => ({ threadId: thread.id, agentId: agentIdForLock, projectId, revitPid });
+		const notifyRevitBound = (info: RunRevitInfo) => {
+			if (revitInfo?.pid === info.pid && revitInfo?.document === info.document && revitInfo?.port === info.port) return;
+			revitInfo = info;
+			i.onRevit?.(info);
+			this.d.agentLog?.setRevit(runId, info);
+		};
+		const readLocal = () => (this.d.isWorkCopyPath || process.env.REVIT_MCP_REGISTRY_DIR ? readLocalRevitInstances() : []);
+		const isRunWorkPath = (p: string) => (this.d.isWorkCopyPath?.(projectId, p) ?? false) || this.d.isOpenModelPath?.(projectId, p) === true;
+		const resolveRevitPidNow = (): number | null => {
+			const local = readLocal();
+			if (local.length) {
+				const res = resolveLocalSession({ choice: revitChoice, isWork: isRunWorkPath }, local);
+				if (res.kind === "picked") {
+					revitPid = res.instance.pid;
+					notifyRevitBound({ pid: res.instance.pid, document: res.instance.document, port: res.instance.port });
+				}
+			}
+			return revitPid;
+		};
 		let failed = false;
 		let heldDone = false;
 		// the lane dependencies of the latest attempt (its model, its tools, its locks): what a check turn runs with
 		let lastLaneDeps: LaneDeps | null = null;
 		let batchOpen = false;
+		let batchPid: number | null | undefined = undefined;
 		// Revit calls of this run in flight (and when one last moved): the popup watch acts only while an agent call waits for Revit (agent/dialog-watch.ts)
 		const revitFlight = { open: new Set<string>(), last: 0, n: 0 };
 		// (the cast keeps TypeScript from reading it as always null: it is assigned inside the attempt's closure)
 		let stopDialogWatch = null as (() => void) | null;
+		let drainAddin = null as (() => void) | null;
 		let kit = undefined as PopupKit | null | undefined;
 		// true while an agent tool (open_document / Windows files.open on Rule 11) is opening the project's working copy (<name>_WORK.rvt)
 		let openingWork = false;
@@ -390,6 +421,7 @@ export class ThreadRunner {
 		const notices = new Notices();
 		// who this run is, for the agent log
 		const logMeta: RunMeta = { threadId: thread.id, agent: thread.agent, projectId, wave: i.wave };
+		if (this.d.revit()) resolveRevitPidNow();
 		// the run's end frees whatever its tool calls or its Revit batch still hold, whatever way it ends
 		try {
 			try {
@@ -407,21 +439,26 @@ export class ThreadRunner {
 
 				const envOf = (agent: string) => ctxEnv({ ...this.d.ctx, projectId, runDir, agent, thread: thread.id });
 				const env = envOf(spec ? spec.id : LEAD_ID);
-				const appTools = allTools().map((t) => t.name);
+				const allAppTools = allTools().map((t) => t.name);
 				const app = appLevels();
-				const appSet = new Set(appTools);
 				// what this run is offered, with the Revit server or without it. A specialist's own tool list is what `delegate` gives its lanes plus,
 				// when its spec says maxLevel "confirm", its confirm tools (its gate asks the user); `never` and the main process's tools stay out.
 				const planFor = (rv: ToolServer | null) => {
+					const revitConnected = !!rv && (this.d.revitLive ? this.d.revitLive() : true);
+					// when no Revit MCP server exists at all, drop the 47 app-side Revit tools for every agent
+					const appToolsForRun = rv ? allAppTools : allAppTools.filter((n) => !REVIT_APP_TOOLS.has(n));
 					const levelOf = makeLevelOf(MAIN_TOOL_LEVELS, app, rv?.levels ?? {});
 					const revitTools = new Set(rv?.tools ?? []);
-					const listed = [...offered(appTools, levelOf), ...(rv ? offered(rv.tools, levelOf) : [])];
+					const listed = [...offered(appToolsForRun, levelOf), ...(rv ? offered(rv.tools, levelOf) : [])];
 					const own = spec ? new Set(full ? fullOwnTools(listed, levelOf, revitTools, spec) : ownTools(listed, levelOf, revitTools, spec, minLevel(capOf(spec) as CapLevel, i.levelCap) ?? capOf(spec))) : null;
-					return { revit: rv, levelOf, revitTools, listed, own };
+					const specs = this.d.agents?.() ?? DEFAULT_AGENTS;
+					const leadDelegatedRevitEdit = !spec && !full && !!rv && hasRevitSpecialist(specs);
+					return { revit: rv, revitConnected, appToolsForRun, levelOf, revitTools, listed, own, leadDelegatedRevitEdit };
 				};
 				const plan = planFor(this.d.revit());
 				// Multi-Revit: every run keeps its Revit tools and binds to its own Revit PID via pickSession; write/batch locks are per-PID (locks.ts), never one global seat.
-				const { revit, levelOf, revitTools, listed, own } = plan;
+				const { revit, revitConnected, appToolsForRun, levelOf, revitTools, listed, own, leadDelegatedRevitEdit } = plan;
+				const appSet = new Set(appToolsForRun);
 				const mcp: Record<string, McpLaunchSpec & { allow: readonly string[] }> = {};
 				// The working-copy check of a batch that changes the Revit model: `refusal` = what the agent is told, `offer` = the open model the user may allow (the gate asks with a
 				// card), neither = it may run (the project's working copy, or the open model the user allowed: revit/open-model.ts). The run's own gate and its lanes (helpers,
@@ -429,7 +466,10 @@ export class ThreadRunner {
 				const revitWorkCheck = async (batch: readonly { tool: string; args: unknown }[] = []): Promise<{ refusal?: string; offer?: OpenModelOffer }> => {
 					if (!this.d.revitWork) return {};
 					const w: RevitWorkState = await this.d.revitWork(projectId, revitChoice, elementIdsOf(batch)).catch((e: Error) => ({ ok: false, title: e.message, pid: null as number | null }));
-					if (w.pid != null) revitPid = w.pid;
+					if (w.pid != null) {
+						revitPid = w.pid;
+						if (revitInfo?.pid !== w.pid) notifyRevitBound({ pid: w.pid, ...(w.title ? { document: w.title } : {}) });
+					}
 					const say = (text: string) => emit({ type: "text", text: `\n\n[lietotne] ${text}\n\n` });
 					if (w.ok) {
 						// the user's open model: never saved (no click lifts it), and nothing Revit would roll back for another user's borrow
@@ -451,6 +491,11 @@ export class ThreadRunner {
 						if (save) return { refusal: save };
 						return { offer: { title: w.title, path: w.path ?? "", pid: w.pid ?? null, workshared: w.workshared === true } };
 					}
+					// If the active model belongs to another project's working copy, never tell the agent to revit_save_copy it into this project.
+					if (!w.hint && w.path && /[\\/]projects[\\/][^\\/]+[\\/]work[\\/][^\\/]+_WORK\.rvt$/i.test(w.path) && !isRunWorkPath(w.path)) {
+						say(`Revit izmaiņa nav izpildīta: aktīvais dokuments (${w.title}) ir cita projekta darba kopija.`);
+						return { refusal: `Revit izmaiņa NAV izpildīta, un lietotājs partiju NENORAIDĪJA: aktīvais dokuments «${w.title}» (${w.path}) ir cita projekta darba kopija. Pārslēdzies uz šī projekta Revit sesiju ar select_revit_instance vai lūdz lietotāju atvērt šī projekta modeli; neveido no cita projekta faila darba kopiju ar revit_save_copy.` };
+					}
 					// Not an `error` event: that ends the run in the window (card, chat, activity) while the run goes on. A text line tells the user; the agent gets the real reason, never "the user refused".
 					say(w.hint ? "Revit izmaiņa nav izpildīta: darbojas vairākas Revit sesijas, un lietotne nevar droši pateikt, kurā strādāt. Aģents zina, kuras sesijas ir atvērtas." : `Revit izmaiņa nav izpildīta: aktīvais Revit dokuments (${w.title}) nav šī projekta darba kopija. Izveido to: Versijas → Revit → Darba kopija.`);
 					return { refusal: w.hint ?? workCopyRefusal(w.title) };
@@ -462,15 +507,31 @@ export class ThreadRunner {
 				};
 				// the agent's own Revit server is put on its session before each of its tools, by the same rules as the app's check, so both mean one session
 				const isWork = this.d.isWorkCopyPath;
-				const pick = isWork ? pickSession(() => ({ choice: revitChoice, isWork: (p) => isWork(projectId, p) || this.d.isOpenModelPath?.(projectId, p) === true }), (pid) => (revitPid = pid)) : undefined;
+				const pick = isWork
+					? pickSession(
+							() => ({ choice: revitChoice, isWork: isRunWorkPath }),
+							(pid, info) => {
+								revitPid = pid;
+								notifyRevitBound(info ? { pid: info.pid, document: info.document, port: info.port } : { pid });
+							},
+							{ local: readLocal },
+						)
+					: undefined;
+				const afterRevitResult = (toolName: string) => {
+					if (SESSION_TOOLS.has(toolName)) return null;
+					drainAddin?.();
+					const items = notices.takeDetailed();
+					if (!items.length) return null;
+					return { notices: items.map((x) => x.text), forceError: items.some((x) => x.critical) };
+				};
 				// the run's Revit MCP server works in the project's own folders (2.27.0): new and edited families in <project>\work\families, local copies in <project>\work
 				const revitEnv = revitWorkEnvFor(this.d.ctx.projectsDir, projectId, (dir, id) => ProjectStore.load(dir, id));
 				const withWorkEnv = (rv: ToolServer): ToolServer => ({ ...rv, env: { ...(rv.env ?? {}), ...revitEnv } });
 				if (own) {
 					const mine = [...own].filter((n) => appSet.has(n));
-					if (mine.length) mcp["projektesana-tools"] = { ...this.d.toolsServer(env), allow: mine };
+					if (mine.length) mcp["projektesana-tools"] = { ...this.d.toolsServer(env), allow: mine, afterResult: (name) => (name.startsWith("revit_") ? afterRevitResult(name) : null) };
 					const theirs = [...own].filter((n) => revitTools.has(n));
-					if (revit && theirs.length) mcp["revit"] = { ...withWorkEnv(revit), allow: theirs, pick };
+					if (revit && theirs.length) mcp["revit"] = { ...withWorkEnv(revit), allow: theirs, pick, afterResult: afterRevitResult };
 					// the agent's own MCP servers (agent-mcp.ts), this agent's thread only: never a lane (`delegate`), never another agent. Their tools are `confirm` (or `read`
 					// where the user marked them); `app` (this run's own table of the app's levels) and `own` take the names, so the level lookup and the gate below know them.
 					if (spec?.mcp?.length) {
@@ -480,12 +541,14 @@ export class ThreadRunner {
 						for (const n of Object.keys(mine.levels)) own.add(n);
 					}
 				} else {
-					mcp["projektesana-tools"] = { ...this.d.toolsServer(env), allow: offered(appTools, levelOf).filter((n) => !PROCESS_OWN_TOOLS.has(n)) };
-					if (revit) mcp["revit"] = { ...withWorkEnv(revit), allow: offered(revit.tools, levelOf), pick };
+					const leadAppAllow = offered(appToolsForRun, levelOf).filter((n) => !PROCESS_OWN_TOOLS.has(n) && (!leadDelegatedRevitEdit || !REVIT_APP_EDIT_TOOLS.has(n)));
+					const leadRevitAllow = revit ? offered(revit.tools, levelOf).filter((n) => !leadDelegatedRevitEdit || !REVIT_MCP_EDIT_TOOLS.has(n)) : [];
+					mcp["projektesana-tools"] = { ...this.d.toolsServer(env), allow: leadAppAllow, afterResult: (name) => (name.startsWith("revit_") ? afterRevitResult(name) : null) };
+					if (revit && leadRevitAllow.length) mcp["revit"] = { ...withWorkEnv(revit), allow: leadRevitAllow, pick, afterResult: afterRevitResult };
 				}
 
 				// a specialist's own thread in Auto mode also has run_subagent and delegate (`extraTools` below)
-				const gate = new Gate(own ? (n) => (own.has(n) || n === DIALOG_NOTICES_TOOL || POPUP_TOOLS.includes(n) || Object.hasOwn(MAIL_TOOL_LEVELS, n) || (full && MAIN_TOOLS.has(n)) ? levelOf(n) : "never") : (n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
+				const gate = new Gate(own ? (n) => (own.has(n) || n === LOAD_TOOLS_NAME || n === CALL_TOOL_NAME || n === DIALOG_NOTICES_TOOL || POPUP_TOOLS.includes(n) || Object.hasOwn(MAIL_TOOL_LEVELS, n) || (full && MAIN_TOOLS.has(n)) ? levelOf(n) : "never") : (n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
 					if (signal.aborted) return false;
 					const hasRevit = req.batch.some((b) => revitTools.has(b.tool) || b.tool.startsWith("revit_"));
 					// a batch that changes the Revit model runs only on this project's working copy (never the office file)
@@ -527,7 +590,9 @@ export class ThreadRunner {
 						// a confirmed Revit batch stays whole on its Revit session: other agents targeting the same Revit PID wait until it ends; other Revit PIDs run in parallel
 						if (hasRevit) {
 							try {
-								this.d.locks.beginBatch(owner, holder, revitPid, lockMeta());
+								const pid = resolveRevitPidNow();
+								this.d.locks.beginBatch(owner, holder, pid, lockMeta());
+								batchPid = pid;
 								batchOpen = true;
 							} catch (e) {
 								emit({ type: "text", text: `\n\n[lietotne] Revit izmaiņa nav izpildīta: ${(e as Error).message}\n\n` });
@@ -575,7 +640,8 @@ export class ThreadRunner {
 					if (!MAIN_TOOLS.has(ctx.toolCall.name)) {
 						const key = lockKeyOf(ctx.toolCall.name, levelOf(ctx.toolCall.name), revitTools);
 						if (key) {
-							const got = await locks.acquire(projectId, key, owner, ctx.toolCall.id, sig ?? signal, holder, revitPid, lockMeta());
+							const lockPid = key === "revit" ? resolveRevitPidNow() : revitPid;
+							const got = await locks.acquire(projectId, key, owner, ctx.toolCall.id, sig ?? signal, holder, lockPid, lockMeta());
 							if (!got.ok) return { block: true, reason: got.reason };
 						}
 					}
@@ -590,6 +656,8 @@ export class ThreadRunner {
 						} catch {
 							// the folder cannot be written: the tools server then goes by the working copy alone
 						}
+						resolveRevitPidNow();
+						if (revitPid != null) notifyRevitBound({ pid: revitPid });
 					}
 					// the output register's catch-all (core/output-watch.ts): for a call that can write any file, the agent's output folders are listed before it and what it made is recorded after it
 					outputs.before(ctx.toolCall.id, ctx.toolCall.name, ctx.args ?? ctx.toolCall.arguments);
@@ -665,12 +733,6 @@ export class ThreadRunner {
 				const autoLine = (claudeEngine: boolean) => (full ? `
 
 ${autoFullText(claudeEngine)}` : "");
-				const standing = this.standing(s, spec, revitTools, false, projectId) + autoLine(isClaudeSub(shape.provider));
-				// a resumed SDK session already holds the conversation: the earlier lines are not repeated (history stays [] for that engine)
-				const seedFor = (sh: typeof shape) => {
-					const seed = sh.resume ? { summary: null, earlier: [] } : this.transcriptSeed(thread);
-					return { seed, seeded: seed.summary ? withSummary(standing, seed.summary) : standing };
-				};
 				// send_message, close_topic and the task tools: the lead's threads and a specialist's alike, never a lane
 				const md: MailDeps | null = mailbox ? ({
 							mailbox,
@@ -717,7 +779,6 @@ ${autoFullText(claudeEngine)}` : "");
 				let fixTally: CheckUsage | null = null;
 				const attempt = async (h: AgentMessage[], sh: typeof shape) => {
 					const { provider, modelId, effort, key, claude, engine, resume } = sh;
-					const { seed, seeded } = seedFor(sh);
 					st.overflowed = null;
 					const base = estimateContext(h).tokens;
 					const handle = (e: RunEvent): void => {
@@ -864,7 +925,8 @@ ${autoFullText(claudeEngine)}` : "");
 							active: revitActive,
 							waiting: () => revitFlight.open.size > 0,
 							maxTurns: 14,
-							tell: (text) => (steerNow ? steerNow.push({ text }, () => undefined) : notices.push(text)),
+							tell: (text, critical) => (steerNow ? steerNow.push({ text }, () => undefined) : notices.push(text, critical)),
+							onDrain: (fn) => (drainAddin = fn),
 						});
 					}
 					const lanes = spec && !full ? [] : subagentTools(laneDeps);
@@ -873,7 +935,29 @@ ${autoFullText(claudeEngine)}` : "");
 					// the agent's own computer use on Revit's popups, for one still open after its call ended (the user's ruling of 2026-11-26; the rules say when, rule 10)
 					const popups = mcp["revit"] && kit ? agentPopupTools(kit, { act: popupAct }) : [];
 					const extraTools = [...lanes, ...mail, ...(mcp["revit"] ? [dialogNoticesTool(notices)] : []), ...popups];
-					const systemPrompt = h.length ? standing : withEarlier(seeded, seed.earlier);
+					const mode = isClaudeSub(provider) ? "tool_search" : isAntigravity(provider) ? "load_and_call" : "load_tools";
+					const offeredAll = new Set([...Object.values(mcp).flatMap((m) => [...m.allow]), ...extraTools.map((t) => t.name)]);
+					const initialActive = new Set(this.activeToolsets.get(thread.id) ?? []);
+					if (spec?.id === EKS) initialActive.add("expert");
+					const revitActiveOnTurn1 = revitConnected && (mode === "tool_search" ? [...offeredAll].some((n) => revitTools.has(n) || REVIT_APP_TOOLS.has(n)) : initialActive.has("revit_read") || initialActive.has("revit_edit"));
+					const standingRevitTools = revitActiveOnTurn1 ? new Set([...revitTools, ...REVIT_APP_TOOLS]) : new Set<string>();
+					const deferredPlan = planDeferredTools({
+						offered: offeredAll,
+						initialActive,
+						includeRevitRulesHint: !revitActiveOnTurn1,
+						revitConnected,
+						leadDelegatedRevitEdit,
+						mode,
+						onActivate: (gid) => {
+							const cur = this.activeToolsets.get(thread.id) ?? new Set<string>();
+							cur.add(gid);
+							this.activeToolsets.set(thread.id, cur);
+						},
+					});
+					const standingForAttempt = this.standing(s, spec, standingRevitTools, false, projectId, deferredPlan.summaryText) + autoLine(isClaudeSub(provider));
+					const seed = resume ? { summary: null, earlier: [] } : this.transcriptSeed(thread);
+					const seeded = seed.summary ? withSummary(standingForAttempt, seed.summary) : standingForAttempt;
+					const systemPrompt = h.length ? standingForAttempt : withEarlier(seeded, seed.earlier);
 					// the agent log: what this attempt sends (the model, the system text, the prompt, the tools); everything that comes back arrives as events
 					this.d.agentLog?.start(runId, logMeta, { provider, model: modelId, engine: isAntigravity(provider) ? "antigravity" : claude ? "claude" : "pi", ...(effort ? { effort } : {}), system: systemPrompt, prompt, tools: [...Object.values(mcp).flatMap((m) => [...m.allow]), ...extraTools.map((t) => t.name)], history: h.length, ...(resume ? { resumed: true } : {}), ...(retried ? { backup: true } : {}), ...(turnImages.length ? { images: turnImages.length } : {}) });
 					try {
@@ -901,6 +985,7 @@ ${autoFullText(claudeEngine)}` : "");
 								: { onMessages: (messages: AgentMessage[]) => this.conversations.set(thread.id, { key, messages, lastAdded: Math.max(0, estimateContext(messages).tokens - base) }) }),
 							onEvent: handle,
 							extraTools: extraTools.length ? extraTools : undefined,
+							...(deferredPlan.config ? { deferred: deferredPlan.config } : {}),
 							// a message the user writes while this attempt goes is read after its current step: the engine reads it (pi's steer), the thread keeps it from that moment
 							// always taken: the popup watch uses the same handle to tell the agent what the app did in Revit (steerNow), the user's own messages go on as before
 							onSteer: (h: SteerHandle | null) => {
@@ -1098,7 +1183,7 @@ ${autoFullText(claudeEngine)}` : "");
 			}
 			// the agent's model edits are done: end the batch hold before afterBatch (revision capture only reads Revit and can wait on a popup)
 			if (batchOpen) {
-				this.d.locks.endBatch(owner);
+				this.d.locks.endBatch(owner, batchPid);
 				batchOpen = false;
 			}
 			// after a batch the user confirmed: the app captures a revision and runs the room check (6.2, 6.5)
@@ -1125,7 +1210,7 @@ ${autoFullText(claudeEngine)}` : "");
 			// the seat first (after afterBatch, which ran above): a throw in endBatch or releaseOwner must not keep the next run off Revit for good
 			this.d.locks.releaseSeat(owner);
 			try {
-				if (batchOpen) this.d.locks.endBatch(owner);
+				if (batchOpen) this.d.locks.endBatch(owner, batchPid);
 			} finally {
 				this.d.locks.releaseOwner(owner);
 			}
@@ -1157,6 +1242,7 @@ ${autoFullText(claudeEngine)}` : "");
 	reset(threadId: string) {
 		this.conversations.delete(threadId);
 		this.compactions.delete(threadId);
+		this.activeToolsets.delete(threadId);
 	}
 
 	/** What the next request carries, where the limits are, and what the message being typed would add. */
@@ -1219,6 +1305,7 @@ ${autoFullText(claudeEngine)}` : "");
 		const archive = this.store(thread).archive(thread.id, { engine: "pi", tokens: { before, after: c.tokensAfter }, summary: c.summary, body: archiveBody(conv.messages) });
 		this.rememberCompaction(thread, c.summary, before, c.tokensAfter, { archive });
 		this.conversations.set(thread.id, { key: conv.key, messages: c.messages, lastAdded: null });
+		this.activeToolsets.delete(thread.id);
 		return { before, after: c.tokensAfter };
 	}
 }

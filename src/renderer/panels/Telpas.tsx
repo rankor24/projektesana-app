@@ -204,7 +204,7 @@ export function TelpasPlan() {
 								if (moved.current) return; // the mouse went up after a pan, not after a click
 								commentSubject.pick({ thing: "room", no: x.room.no, floor: cur }, `telpa ${x.room.no}`);
 								ui.focusAdd({ kind: "room", id: x.room.no, label: `telpa ${x.room.no}${x.room.diff ? `: ${DIFF_LABEL[x.room.diff as DiffKind]}` : ""}`, data: { floor: cur, name: x.room.name, area: x.room.area, diff: x.room.diff } });
-								if (x.room.modelId) call("revit.select", [Number(x.room.modelId)]).catch((e) => setErr(errText(e)));
+								if (x.room.modelId) call("revit.select", [Number(x.room.modelId)], projectId).catch((e) => setErr(errText(e)));
 							}}
 						>
 							{p.width > 22 && p.height > 16 && <b>{x.room.no}</b>}
@@ -263,7 +263,7 @@ function Compare({ projectId, withInvArea = true }: { projectId: string; withInv
 								<td className="small">{x.model ? tr("{level} · {name} · {area} m²", { level: x.model.level, name: x.model.name, area: x.model.area }) : "—"}</td>
 								<td>
 									{x.model && (
-										<button className="small" onClick={() => call("revit.select", [Number(x.model!.id)]).catch((e) => setErr(errText(e)))}>
+										<button className="small" onClick={() => call("revit.select", [Number(x.model!.id)], projectId).catch((e) => setErr(errText(e)))}>
 											{tr("Revit")}</button>
 									)}
 									<button className="small ghost" onClick={() => ui.focusAdd({ kind: "room", id: x.no, label: `telpa ${x.no}: ${KIND[x.kind] ?? x.kind}`, data: { ...x } })}>{tr("→ aģentam")}</button>

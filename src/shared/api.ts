@@ -285,6 +285,17 @@ export interface InventoryTable {
 	correctedBy?: "user" | "agent" | "app";
 }
 
+export interface RevitSessionInfo {
+	pid: number;
+	version: string;
+	document: string | null;
+	documentPath: string | null;
+	activeView: string | null;
+	port?: number;
+	projectId?: string | null;
+	isWorkCopy?: boolean;
+}
+
 export interface RevitStatusRow {
 	state: "nav konfigurēts" | "nav savienojuma" | "savienots";
 	document: string | null;
@@ -293,6 +304,10 @@ export interface RevitStatusRow {
 	message?: string;
 	/** the MCP server the app starts, and how it was found */
 	server?: { serverJs: string; node: string | null; source: "iestatījumi" | "automātiski" | "iekļauts" } | null;
+	/** all running Revit instances (multi-Revit) */
+	instances?: RevitSessionInfo[];
+	/** when queried for a projectId, the PID of the instance holding that project's model (if any) */
+	matchedPid?: number | null;
 }
 
 /** Where the Faili tab can look (task 8.3): the office folder, the drafts' staging, the app's own data for the project. */
@@ -758,12 +773,12 @@ export interface ApiSpec {
 	"notes.review": (id: string, noteId: string) => Note;
 	/** the user cancels a decision: a new decision note that names it; nothing is deleted */
 	"notes.cancel": (id: string, noteId: string, reason: string) => Note;
-	"revit.status": () => RevitStatusRow;
+	"revit.status": (projectId?: string) => RevitStatusRow;
 	/** the Revit add-in years shipped with the app / already installed */
 	"revit.addins": () => { year: string; available: boolean; installed: boolean }[];
 	/** copies the shipped add-in into the user's Revit add-ins folder; one line per year */
 	"revit.installAddins": (years: string[]) => string[];
-	"revit.views": () => { id: string; name: string; type: string }[];
+	"revit.views": (projectId?: string) => { id: string; name: string; type: string }[];
 	"revit.exportView": (id: string, viewId: string, name: string) => string;
 	"revit.exportIfc": (id: string) => string;
 	"revit.workCopy": (id: string) => string;
@@ -894,8 +909,8 @@ export interface ApiSpec {
 	"files.open": (id: string, root: FileRoot["key"], rel: string) => void;
 	"models.diff": (id: string, a: string, b: string) => { added: string[]; removed: string[]; changed: { guid: string; props: string[]; moved: number; reshaped: boolean }[]; same: number; dupes: number };
 	"revisions.ifc": (id: string, revisionId: string) => Uint8Array;
-	"revit.rooms": () => RevitRoomRow[];
-	"revit.select": (elementIds: number[]) => void;
+	"revit.rooms": (projectId?: string) => RevitRoomRow[];
+	"revit.select": (elementIds: number[], projectId?: string) => void;
 	"rooms.compare": (id: string) => RoomCompareRow;
 	"rooms.invAreaPlan": (id: string) => InvAreaRow[];
 	"rooms.geometry": (id: string, sourceId: string) => { page: number; floor: string | null; fractions: { x1: number; y1: number; x2: number; y2: number }[]; segments: number }[];

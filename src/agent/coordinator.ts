@@ -14,6 +14,7 @@ import { autoPowers } from "../shared/auto-mode.js";
 import { LEAD_ID, type IncidentView, type SteerView, type PauseTarget, type Thread, type RunMeta, type StartInput, type QueueView, type WaitingItem, type Wave } from "../shared/thread-types.js";
 import { waitingItems } from "../shared/waiting.js";
 import type { RunEvent, Settings } from "../shared/types.js";
+import type { RunRevitInfo } from "../shared/agent-log.js";
 import { answered, inboxOf, limitsOf, pendingOf, runDepth, shouldWake, deliveryText, type Mailbox, type Message } from "../core/messages.js";
 import { EKS } from "../core/process-def.js";
 import { Holds, handoffText, refusalText, type HeldBy } from "../core/holds.js";
@@ -103,6 +104,8 @@ interface Live {
 	say?: (e: RunEvent) => void;
 	/** ends the run's bookkeeping now, whether or not the engine has finished */
 	wrapUp?: () => void;
+	/** bound Revit session for multi-Revit UI observability */
+	revit?: RunRevitInfo;
 }
 
 /** How long a stopped run's engine gets to wind down by itself before the run is ended without it (ms). */
@@ -275,7 +278,7 @@ export class Coordinator {
 
 	private running(): Running[] {
 		const waiting = new Set([...this.confirms.values()].map((c) => c.live));
-		return [...this.live.values()].filter((l) => !l.stopped).map((l) => ({ runId: l.runId, threadId: l.thread.id, agent: l.thread.agent, projectId: l.thread.projectId, wave: l.wave, waitingConfirm: waiting.has(l) }));
+		return [...this.live.values()].filter((l) => !l.stopped).map((l) => ({ runId: l.runId, threadId: l.thread.id, agent: l.thread.agent, projectId: l.thread.projectId, wave: l.wave, waitingConfirm: waiting.has(l), ...(l.revit ? { revit: l.revit } : {}) }));
 	}
 
 	view(): QueueView {
@@ -585,8 +588,18 @@ export class Coordinator {
 		};
 		live.say = emit;
 		live.wrapUp = wrapUp;
+		const onRevit = (info: RunRevitInfo) => {
+			if (live.over) return;
+			if (live.revit?.pid === info.pid && live.revit?.document === info.document && live.revit?.port === info.port) return;
+			live.revit = info;
+			try {
+				this.d.onQueue?.(this.view());
+			} catch {
+				// a window already gone
+			}
+		};
 		live.done = this.d.runner
-			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), ...(chatMail.length ? { mail: chatMail } : {}), wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer })
+			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), ...(chatMail.length ? { mail: chatMail } : {}), wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer, onRevit })
 			.then(
 				(r) => {
 					ok = r.ok;

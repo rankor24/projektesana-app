@@ -10,7 +10,7 @@ import { revitExport } from "../../revit/exports.js";
 import { stageRevitIfc, stageRevitSheets } from "../../revit/stage.js";
 import { projectSession } from "../../revit/revision.js";
 import type { ProjectStore } from "../../core/store.js";
-import type { RevitClient } from "../../revit/client.js";
+import type { RevitSessionClient } from "../../revit/client.js";
 import { copyDelivery, copyPlan } from "../../sources/deliver-copy.js";
 import { refreshDeliveries } from "../../sources/pipeline.js";
 import { runChecks } from "../../checks/run.js";
@@ -21,7 +21,7 @@ export interface DeliveryDeps {
 	registry: Registry;
 	dataDir: string;
 	emit<E extends EventName>(event: E, payload: EventSpec[E]): void;
-	revit: RevitClient;
+	revit: RevitSessionClient;
 	openPath(p: string): Promise<string>;
 }
 
@@ -30,7 +30,7 @@ type K = "deliveries.copyPlan" | "deliveries.copy" | "deliveries.checklist" | "d
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** The model's sheets for the checklist, or why not: a page load does not wait the 120 s a Revit call may take. */
-async function sheetsOrNote(revit: RevitClient, store: ProjectStore, ms = 8000): Promise<{ sheets: SheetRow[] | null; note: string | null }> {
+async function sheetsOrNote(revit: RevitSessionClient, store: ProjectStore, ms = 8000): Promise<{ sheets: SheetRow[] | null; note: string | null }> {
 	if (!revit.where()) return { sheets: null, note: "Revit MCP nav konfigurēts" };
 	let timer: NodeJS.Timeout | undefined;
 	try {

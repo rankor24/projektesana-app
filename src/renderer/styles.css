@@ -1157,8 +1157,11 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .groutine { position: absolute; top: 12px; height: 8px; border-radius: 2px; background: var(--info); opacity: 0.85; pointer-events: auto; }
 .groutine.idle { background: transparent; border: 1px dashed var(--info); }
 /* Aģenti (panels/Agenti.tsx): the team by department, one card per agent; the agent dialog (panels/AgentDialog.tsx) */
-.ag-toolbar { flex-wrap: wrap; }
-.ag-report { margin: 6px 0; }
+.ag-toolbar { flex-wrap: wrap; min-width: 0; }
+.ag-report { margin: 6px 0; min-width: 0; }
+.ag-report-head { flex-wrap: nowrap; min-width: 0; }
+.ag-path { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.team-offer button { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
 .ag-dept { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 6px; border-radius: 8px; border: 1px solid transparent; }
 .ag-dept.drop-into { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .ag-dept-head { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 2px 4px; border-bottom: 1px solid var(--border); }

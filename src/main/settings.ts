@@ -93,7 +93,7 @@ export class AppSettings {
 	}
 
 	saveAgentSpecs(specs: AgentSpec[]): void {
-		writeFileSync(join(this.dir, "agents.json"), JSON.stringify(specs, null, 2), "utf8");
+		writeAtomic(join(this.dir, "agents.json"), JSON.stringify(specs, null, 2));
 	}
 
 	/** the departments (nodaļas), ordered: the saved list, or the plan's eight until the user changes them. Kept apart from agents.json so an agent list saved from an older

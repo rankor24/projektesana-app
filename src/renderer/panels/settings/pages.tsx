@@ -564,12 +564,19 @@ function ComponentsPage({ x }: { x: SettingsCtx }) {
 								<td>
 									<div>
 										{tr("Lasa un raksta atvērto Revit modeli.")}
-										{r?.document && (
-											<>
-												{" "}
-												{r.document}
-												{r.version ? tr(" · Revit {version}", { version: r.version }) : ""}
-											</>
+										{(r?.instances?.length ?? 0) > 1 ? (
+											<div className="dim">
+												{tr("{n} sesijas:", { n: r!.instances!.length })}{" "}
+												{r!.instances!.map((inst) => `pid ${inst.pid} ${inst.document ?? tr("tukšs")}${inst.projectId ? ` (${inst.projectId})` : ""}`).join(" · ")}
+											</div>
+										) : (
+											r?.document && (
+												<>
+													{" "}
+													{r.document}
+													{r.version ? tr(" · Revit {version}", { version: r.version }) : ""}
+												</>
+											)
 										)}
 									</div>
 									{r?.server && (

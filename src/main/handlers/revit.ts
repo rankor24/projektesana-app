@@ -1,16 +1,16 @@
 // Revit read state for the panels: connection status and the open model's rooms.
-import { bundledRevitDir, defaultServerJs, localAppDataDir, type RevitCaller, type RevitClient } from "../../revit/client.js";
+import { bundledRevitDir, defaultServerJs, localAppDataDir, type RevitCaller, type RevitSessionClient } from "../../revit/client.js";
 import { addinStatus, installAddins } from "../../revit/addin-install.js";
 import { noSessionMessage, revitRead, revitSelect, writeInvArea } from "../../revit/commands.js";
 import type { Registry } from "../../core/registry.js";
 import { compareRooms, normNo } from "../../checks/checks/rooms.js";
 import { inventoryTables } from "../../sources/room-table.js";
-import type { Handlers } from "../../shared/api.js";
+import type { Handlers, RevitSessionInfo } from "../../shared/api.js";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { revitExport } from "../../revit/exports.js";
 import { exportIfcToOutput, exportViewsToOutputs } from "../../revit/output-export.js";
 import { outRefPath } from "../../core/outputs.js";
-import { captureRevision, makeWorkCopy, onWorkCopy, projectSession } from "../../revit/revision.js";
+import { captureRevision, isWorkCopy, makeWorkCopy, onWorkCopy, projectSession } from "../../revit/revision.js";
 import { TASKS } from "../../agent/tasks.js";
 import { OpenModelLeases } from "../../revit/open-model.js";
 import { join } from "node:path";
@@ -24,12 +24,12 @@ import type { FileRoot } from "../../shared/api.js";
 
 type K = "revit.openModels" | "revit.openModelOff" | "revit.views" | "revit.exportView" | "revit.exportIfc" | "revit.workCopy" | "revisions.capture" | "tasks.list" | "models.list" | "sheets.sets" | "revit.files" | "models.bytes" | "revisions.list" | "revisions.ifc" | "revit.status" | "revit.addins" | "revit.installAddins" | "revit.rooms" | "revit.select" | "rooms.compare" | "rooms.invAreaPlan" | "rooms.writeInvArea";
 
-export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcraftApp: string; openPath(p: string): Promise<string>; openModels?: OpenModelLeases }): Pick<Handlers, K> {
+export function revitHandlers(d: { revit: RevitSessionClient; registry: Registry; bimcraftApp: string; openPath(p: string): Promise<string>; openModels?: OpenModelLeases }): Pick<Handlers, K> {
 	const openModels = d.openModels ?? new OpenModelLeases();
 	const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
-	/** A project's own Revit work: with several sessions open it goes to the one whose active document is this project's working copy (or the open model the user
-	 *  allowed, revit/open-model.ts), for every call inside `fn`. */
-	const inProject = <T>(id: string, fn: (r: RevitCaller) => Promise<T>): Promise<T> => d.revit.session(fn, projectSession(d.registry.store(id), null, undefined, (p) => openModels.coversPath(id, p)));
+	/** A project's own Revit work: with several sessions open it goes to the one whose active document is this project's working copy (or user-allowed open model), for every call inside `fn`. */
+	const inProject = <T>(id: string, fn: (r: RevitCaller) => Promise<T>): Promise<T> =>
+		d.revit.session(fn, projectSession(d.registry.store(id), null, undefined, (p) => openModels.coversPath(id, p)));
 	return {
 		"tasks.list": () => TASKS,
 		"revit.openModels": () => {
@@ -41,7 +41,7 @@ export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcr
 			if (had) d.registry.store(projectId).log({ kind: "revit.openModelOff", by: "user" });
 			return had;
 		},
-		"revit.views": () => revitExport.listViews(d.revit),
+		"revit.views": (id) => (id ? inProject(id, (r) => revitExport.listViews(r)) : revitExport.listViews(d.revit)),
 		// the user's own exports go through the output register too (core/outputs.ts): exports\<STAGE>\<YYMMDD>_<HHMM>\<set>\, one PDF per view, each a version of its series
 		"revit.exportView": async (id, viewId, name) => {
 			const store = d.registry.store(id);
@@ -61,18 +61,37 @@ export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcr
 		"models.list": (id) => projectModels(d.registry.store(id)),
 		"sheets.sets": async (id) => drawingSets(await listProjectFiles(d.registry.store(id).project.root, [".pdf", ".dwg"])),
 		"revit.files": async (id) => {
-			const root = d.registry.store(id).project.root;
+			const store = d.registry.store(id);
+			const root = store.project.root;
 			const all = await listProjectFiles(root, [".rvt"]);
 			const files = all.filter((f) => !isRevitBackup(f.name));
-			// the open document's full path (Revit's PathName), so the file is known by where it is, not guessed from its title
+			// the open document's full path (Revit's PathName), matched to this project across open Revit instances
 			let open = null;
 			let message: string | null = null;
 			if (!d.revit.where()) message = "Revit MCP serveris nav atrasts (Iestatījumi → Integrācijas).";
 			else
 				try {
-					const doc = await revitExport.docInfo(d.revit);
-					const m = openRevitMatch(files, root, doc);
-					open = { title: doc.title, path: doc.path, rel: m?.rel ?? null, by: m?.by ?? null };
+					const r = await revitRead.instances(d.revit);
+					if (!r.instances.length) {
+						message = noSessionMessage(r.pending);
+					} else {
+						const hit =
+							r.instances.find((x) => x.documentPath && isWorkCopy(store, x.documentPath)) ??
+							r.instances.find((x) => x.documentPath && openModels.coversPath(id, x.documentPath)) ??
+							r.instances.find((x) => x.documentPath && openRevitMatch(files, root, { title: x.document ?? "", path: x.documentPath }) !== null) ??
+							(r.instances.length === 1 ? r.instances[0] : undefined);
+						if (!hit) {
+							message = `Atvērtas ${r.instances.length} Revit sesijas, nevienā nav šī projekta modeļa: ${r.instances.map((x) => `pid ${x.pid} (${x.document ?? "tukšs"})`).join(", ")}.`;
+						} else if (hit.documentPath) {
+							const doc = { title: hit.document ?? "", path: hit.documentPath };
+							const m = openRevitMatch(files, root, doc);
+							open = { title: doc.title, path: doc.path, rel: m?.rel ?? null, by: m?.by ?? null };
+						} else {
+							const doc = await d.revit.session((rv) => revitExport.docInfo(rv), null);
+							const m = openRevitMatch(files, root, doc);
+							open = { title: doc.title, path: doc.path, rel: m?.rel ?? null, by: m?.by ?? null };
+						}
+					}
 				} catch (e) {
 					message = (e as Error).message;
 				}
@@ -116,21 +135,55 @@ export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcr
 		},
 		"revit.addins": async () => addinStatus(bundledRevitDir()),
 		"revit.installAddins": async (years) => installAddins(bundledRevitDir(), years, join(localAppDataDir(), "Projektesana", "revit-backups", stamp())),
-		"revit.status": async () => {
+		"revit.status": async (projectId) => {
 			const w = d.revit.where();
 			if (!w) return { state: "nav konfigurēts", document: null, activeView: null, version: null, server: null, message: `Revit MCP serveris nav atrasts: ne Iestatījumos norādītajā ceļā, ne standarta instalācijā (pārbaudīts: ${defaultServerJs()}), ne lietotnes mapē (${bundledRevitDir() ?? "nav iekļauts šajā versijā"}).` };
 			const server = { serverJs: w.serverJs, node: w.node, source: w.source ?? "iestatījumi" } as const;
 			try {
 				const r = await revitRead.instances(d.revit);
-				const i = r.instances.find((x) => x.pid === r.selectedPid) ?? r.instances[0];
-				if (!i) return { state: "nav savienojuma", document: null, activeView: null, version: null, server, message: noSessionMessage(r.pending) };
-				return { state: "savienots", document: i.document, activeView: i.activeView, version: i.version, server };
+				if (!r.instances.length) return { state: "nav savienojuma", document: null, activeView: null, version: null, server, message: noSessionMessage(r.pending) };
+				const projects = d.registry.list();
+				const instances: RevitSessionInfo[] = r.instances.map((x) => {
+					let ownerProj: string | null = null;
+					let work = false;
+					if (x.documentPath) {
+						for (const p of projects) {
+							try {
+								const st = d.registry.store(p.id);
+								if (isWorkCopy(st, x.documentPath)) {
+									ownerProj = p.id;
+									work = true;
+									break;
+								}
+								if (openModels.coversPath(p.id, x.documentPath)) {
+									ownerProj = p.id;
+									break;
+								}
+							} catch {
+								// unreadable project store
+							}
+						}
+					}
+					return {
+						pid: x.pid,
+						version: x.version,
+						document: x.document,
+						documentPath: x.documentPath,
+						activeView: x.activeView,
+						...(x.port !== undefined ? { port: x.port } : {}),
+						projectId: ownerProj,
+						isWorkCopy: work,
+					};
+				});
+				const matched = projectId ? instances.find((x) => x.projectId === projectId) : undefined;
+				const i = matched ?? instances.find((x) => x.pid === r.selectedPid) ?? instances[0]!;
+				return { state: "savienots", document: i.document, activeView: i.activeView, version: i.version, server, instances, matchedPid: projectId ? (matched?.pid ?? null) : null };
 			} catch (e) {
 				return { state: "nav savienojuma", document: null, activeView: null, version: null, server, message: (e as Error).message };
 			}
 		},
-		"revit.rooms": async () => (await revitRead.rooms(d.revit)).map((r) => ({ id: r.id, uniqueId: r.uniqueId, number: r.number, name: r.name, level: r.level, areaM2: r.areaM2, phase: r.phase })),
-		"revit.select": (ids) => revitSelect(d.revit, ids),
+		"revit.rooms": async (id) => (await (id ? inProject(id, (r) => revitRead.rooms(r)) : revitRead.rooms(d.revit))).map((r) => ({ id: r.id, uniqueId: r.uniqueId, number: r.number, name: r.name, level: r.level, areaM2: r.areaM2, phase: r.phase })),
+		"revit.select": (ids, id) => (id ? inProject(id, (r) => revitSelect(r, ids)) : revitSelect(d.revit, ids)),
 		"rooms.invAreaPlan": async (id) => {
 			const tables = await inventoryTables(d.registry.store(id));
 			const inv = new Map(tables.flatMap((t) => t.table.rows).map((r) => [normNo(r.no), r]));

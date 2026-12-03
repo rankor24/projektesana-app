@@ -621,3 +621,40 @@ test("the screen helper switched off in the settings: the user is still told tha
 	assert.match(told, /gaida tevi.*izslēgts/s);
 	assert.equal(runs, 1, "no screen helper run");
 });
+
+test("multi-Revit: DialogWatch.drainAddin filters add-in lines strictly by sessionPid and marks rollback notices as critical", async () => {
+	const seenAddin: DialogLogLine[] = [];
+	const lines: DialogLogLine[] = [
+		{ at: "2026-12-03T08:52:26Z", source: "addin", pid: 2002, action: "rollback", title: "transaction failed", text: "Other Revit rollback" },
+		{ at: "2026-12-03T08:52:27Z", source: "addin", pid: 1001, action: "rollback", title: "transaction failed", text: "Own Revit rollback" },
+	];
+	let cursor = 0;
+	const w = new DialogWatch({
+		screen: { popups: async () => [] },
+		help: async () => ({ cleared: true, person: false, report: "" }),
+		log: () => undefined,
+		act: () => true,
+		owners: new PopupOwners(async () => true),
+		sessionPid: () => 1001,
+		tail: () => {
+			const batch = lines.slice(cursor);
+			cursor = lines.length;
+			return batch;
+		},
+		onAddin: (l) => seenAddin.push(l),
+	});
+	w.drainAddin();
+	assert.equal(seenAddin.length, 1);
+	assert.equal(seenAddin[0]?.pid, 1001);
+	assert.equal(seenAddin[0]?.text, "Own Revit rollback");
+
+	// Notices tracks critical rollback flags and drains cleanly once
+	const n = new Notices();
+	n.push("[lietotne] parasta ziņa");
+	n.push("[lietotne] Revit atcēla darbību", true);
+	const detailed = n.takeDetailed();
+	assert.equal(detailed.length, 2);
+	assert.equal(detailed[0]?.critical, false);
+	assert.equal(detailed[1]?.critical, true);
+	assert.deepEqual(n.takeDetailed(), []);
+});

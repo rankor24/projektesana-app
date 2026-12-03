@@ -17,7 +17,7 @@ export interface ToolBridge {
 }
 
 /** `nextId` gives the tool_use id the permission check saw for this tool (run.ts), so execute gets the same id pi would give it. */
-export function toolServer(name: string, tools: readonly AgentTool<any>[], nextId: (tool: string) => string, signal: AbortSignal): ToolBridge {
+export function toolServer(name: string, tools: readonly AgentTool<any>[], nextId: (tool: string) => string, signal: AbortSignal, deferredNames?: ReadonlySet<string>): ToolBridge {
 	const byName = new Map(tools.map((t) => [t.name, t]));
 	const server = new McpServer({ name, version: "1.0.0" });
 	const low = server.server;
@@ -25,8 +25,8 @@ export function toolServer(name: string, tools: readonly AgentTool<any>[], nextI
 	low.setRequestHandler(ListToolsRequestSchema, () => ({
 		tools: tools.map((t) => {
 			const { $schema: _drop, ...schema } = (t.parameters ?? {}) as Record<string, unknown>;
-			// always in the prompt, never deferred behind Claude Code's tool search: a run has a few dozen tools at most (sdk.d.ts, alwaysLoad)
-			return { name: t.name, description: t.description, inputSchema: (Object.keys(schema).length ? schema : { type: "object", properties: {} }) as { type: "object" }, _meta: { "anthropic/alwaysLoad": true } };
+			// core tools stay loaded up front; deferred tools use ToolSearch (sdk.d.ts, alwaysLoad)
+			return { name: t.name, description: t.description, inputSchema: (Object.keys(schema).length ? schema : { type: "object", properties: {} }) as { type: "object" }, _meta: { "anthropic/alwaysLoad": !deferredNames?.has(t.name) } };
 		}),
 	}));
 	low.setRequestHandler(CallToolRequestSchema, async (req): Promise<CallToolResult> => {

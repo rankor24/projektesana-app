@@ -100,11 +100,24 @@ export class DialogWatch {
 
 	constructor(private d: WatchDeps) {}
 
+	/** Drains new add-in log lines belonging to this watcher's Revit session (never another Revit PID). */
+	drainAddin(): void {
+		const session = this.d.sessionPid ? this.d.sessionPid() : undefined;
+		for (const l of this.d.tail?.() ?? []) {
+			if (l.source !== "addin") continue;
+			if (session !== undefined) {
+				if (session === null) continue;
+				if (l.pid !== undefined && l.pid !== session) continue;
+			}
+			this.d.onAddin?.(l);
+		}
+	}
+
 	async tick(): Promise<void> {
 		if (this.busy) return;
 		this.busy = true;
 		try {
-			for (const l of this.d.tail?.() ?? []) if (l.source === "addin") this.d.onAddin?.(l);
+			this.drainAddin();
 			if (this.d.active && !this.d.active()) {
 				this.seen.clear();
 				return;
@@ -278,7 +291,9 @@ export interface StartWatch extends KitOptions {
 	/** is a Revit call of this run waiting right now? Only then does the helper act on the screen */
 	waiting?: () => boolean;
 	/** puts a message into the running conversation (the agent reads it after its current step); absent = the engine cannot */
-	tell?: (text: string) => void;
+	tell?: (text: string, critical?: boolean) => void;
+	/** receives a synchronous add-in log drain function so a Revit tool result can surface rollbacks right away */
+	onDrain?: (fn: () => void) => void;
 	maxTurns?: number;
 	intervalMs?: number;
 	/** the run's kit, shared with the agent's own popup tools (default: a new one) */
@@ -305,11 +320,12 @@ export function startRevitDialogWatch(o: StartWatch): () => void {
 		if (l.action === "seen" || l.action === "installed") return;
 		o.emit({ type: "text", text: `\n[lietotne] ${chatLine(l)}\n` });
 		// a rolled-back transaction means the change did not happen, and the call that made it may have reported success
-		if (l.action === "rollback") o.tell?.(`[lietotne] Revit atcēla darbību (kļūda, ko nevar ignorēt): ${(l.text ?? "").slice(0, 300)}. Izmaiņa NENOTIKA. Pārbaudi modeļa stāvokli un izlabo cēloni; neatkārto to pašu partiju neizmainītu.`);
+		if (l.action === "rollback") o.tell?.(`[lietotne] Revit atcēla darbību (kļūda, ko nevar ignorēt): ${(l.text ?? "").slice(0, 300)}. Izmaiņa NENOTIKA. Pārbaudi modeļa stāvokli un izlabo cēloni; neatkārto to pašu partiju neizmainītu.`, true);
 		// the add-in answered Revit's failures window itself (Cancel): the same, the change was rolled back
-		if (l.action === "answered" && /DocWarnDialog|ExtendedErrorDialog/i.test(l.title ?? "")) o.tell?.(`[lietotne] Revit rādīja kļūdas logu, un spraudnis to atcēla (Cancel). Izmaiņa NENOTIKA. Pārbaudi modeļa stāvokli un izlabo cēloni; neatkārto to pašu partiju neizmainītu.`);
+		if (l.action === "answered" && /DocWarnDialog|ExtendedErrorDialog/i.test(l.title ?? "")) o.tell?.(`[lietotne] Revit rādīja kļūdas logu, un spraudnis to atcēla (Cancel). Izmaiņa NENOTIKA. Pārbaudi modeļa stāvokli un izlabo cēloni; neatkārto to pašu partiju neizmainītu.`, true);
 	};
 	const watch = new DialogWatch({ screen, help, log, act: o.act, active: o.active, waiting: o.waiting, tail: () => tail.read(), onAddin, owners: kit.owners, sessionPid: kit.sessionPid });
+	o.onDrain?.(() => watch.drainAddin());
 	const timer = setInterval(() => void watch.tick(), o.intervalMs ?? 3000);
 	timer.unref?.();
 	const stop = () => clearInterval(timer);
@@ -320,13 +336,22 @@ export function startRevitDialogWatch(o: StartWatch): () => void {
 /** What the app did in Revit that the agent must know (an answered popup, a rolled-back change). The pi engine takes it as a message at once (steer); the Claude and
  *  Antigravity engines cannot be steered, so the notice waits here until the agent calls `dialog_notices` (the Revit rules say to do so after a timeout or an error). */
 export class Notices {
-	private list: string[] = [];
-	push(text: string): void {
-		if (!this.list.includes(text)) this.list.push(text);
+	private list: { text: string; critical: boolean }[] = [];
+	push(text: string, critical = false): void {
+		const existing = this.list.find((x) => x.text === text);
+		if (existing) {
+			if (critical) existing.critical = true;
+			return;
+		}
+		this.list.push({ text, critical });
 		if (this.list.length > 20) this.list.shift();
 	}
 	/** Takes all of them (each is told once). */
 	take(): string[] {
+		return this.takeDetailed().map((x) => x.text);
+	}
+	/** Takes all notices with whether any marks a rolled-back / cancelled transaction. */
+	takeDetailed(): { text: string; critical: boolean }[] {
 		const out = this.list;
 		this.list = [];
 		return out;

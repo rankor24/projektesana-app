@@ -73,6 +73,12 @@ export interface LogEntry {
 
 export type LogStatus = "running" | "ok" | "failed" | "stopped";
 
+export interface RunRevitInfo {
+	pid: number;
+	document?: string | null;
+	port?: number;
+}
+
 /** A run in the list on the left of the log. */
 export interface LogRun {
 	runId: string;
@@ -88,6 +94,8 @@ export interface LogRun {
 	/** `provider/model`, as the run started on it */
 	model?: string;
 	effort?: string;
+	/** bound Revit session (PID, active document, port) for multi-Revit observability */
+	revit?: RunRevitInfo;
 	entries: number;
 	tools: number;
 	errors: number;

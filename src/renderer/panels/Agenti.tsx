@@ -17,7 +17,7 @@ import type { ProviderRow } from "../../shared/api";
 import { departmentOf, type Department } from "../../shared/departments";
 import { call, errText } from "../bridge";
 import { Badge, Err, useLoad } from "../ui";
-import { locale, tr } from "../i18n";
+import { locale, tr, trDyn } from "../i18n";
 import { windows } from "../windows";
 import { AGENT_DRAG_TYPE, DEPARTMENT_DRAG_TYPE, dropPlace, moveDepartment, placeDepartment, planAgentDrop, sameDrop, unusedName, type AgentDrop, type DropPlace } from "../shell/sidebar-tree";
 import { AgentAvatar, AgentDialog, EMPTY_DRAFT, type Draft } from "./AgentDialog";
@@ -83,12 +83,14 @@ function ImportReport({ r, names, onClose }: { r: TeamImportReport; names: Map<s
 	const nm = (id: string) => names.get(id) ?? id;
 	return (
 		<div className="confirm ag-report">
-			<div className="row">
+			<div className="row ag-report-head">
 				<b className="grow">{tr("Komandas imports")}</b>
-				<span className="mono small dim">{r.folder}</span>
 				<button className="ghost small" onClick={onClose}>
 					{tr("Aizvērt")}
 				</button>
+			</div>
+			<div className="mono small dim ag-path" title={r.folder}>
+				{r.folder}
 			</div>
 			<div className="small">
 				{tr("Izveidoti: {n}", { n: r.created.length })}
@@ -103,7 +105,7 @@ function ImportReport({ r, names, onClose }: { r: TeamImportReport; names: Map<s
 					{tr("Izlaisti: {n}", { n: r.skipped.length })}
 					{r.skipped.map((s) => (
 						<div key={s.id}>
-							{nm(s.id)}: {s.why}
+							{nm(s.id)}: {trDyn(s.why)}
 						</div>
 					))}
 				</div>
@@ -114,7 +116,7 @@ function ImportReport({ r, names, onClose }: { r: TeamImportReport; names: Map<s
 			</div>
 			{r.skills.refused.map((s) => (
 				<div key={s.name} className="small err">
-					{s.name}: {s.why}
+					{s.name}: {trDyn(s.why)}
 				</div>
 			))}
 			{r.skills.notReady > 0 && (
@@ -323,7 +325,11 @@ export function TeamEditor({ onChanged, onOpen }: { onChanged?: () => void; onOp
 						{tr("Vēlreiz no pēdējās mapes")}
 					</button>
 				)}
-				{settings.data?.teamFolder && <span className="small dim mono">{settings.data.teamFolder}</span>}
+				{settings.data?.teamFolder && (
+					<span className="small dim mono ag-path" title={settings.data.teamFolder}>
+						{settings.data.teamFolder}
+					</span>
+				)}
 			</div>
 			{report && <ImportReport r={report} names={names} onClose={() => setReport(null)} />}
 

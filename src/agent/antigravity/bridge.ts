@@ -12,10 +12,12 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { AgentTool, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
+import { Type, validateToolArguments } from "@earendil-works/pi-ai";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { RunEvent } from "../../shared/types.js";
 import { toolServer } from "../claude/tools.js";
 import type { PiRunOptions } from "../pi/run.js";
+import { buildLoadToolsTool, CALL_TOOL_NAME, deferredToolNames, type DeferredToolsConfig } from "../toolsets.js";
 
 /** The name of the one MCP server of a run: the permission check and the tool names of the server's own words (`mcp__app__<tool>`) use it. */
 export const BRIDGE_SERVER = "app";
@@ -33,6 +35,8 @@ export interface ToolBridgeOptions {
 	emit: (e: RunEvent) => void;
 	/** a tool call started: the text the model writes after it is a new stretch of the answer */
 	onToolStart?: () => void;
+	/** optional deferred toolsets: exposes core tools + load_tools + call_tool */
+	deferred?: DeferredToolsConfig;
 }
 
 export interface ToolBridge {
@@ -119,7 +123,36 @@ function sameToken(given: string, token: string): boolean {
 /** Starts the bridge for one run; `close` ends it (and every call still waiting). */
 export async function startToolBridge(o: ToolBridgeOptions): Promise<ToolBridge> {
 	const token = randomBytes(24).toString("hex");
-	const tools = guardedTools(o);
+	const guarded = guardedTools(o);
+	const deferredSet = deferredToolNames(guarded, o.deferred);
+	let tools: AgentTool<any>[] = guarded;
+	if (o.deferred && deferredSet.size > 0) {
+		const byName = new Map(guarded.map((t) => [t.name, t]));
+		const activeNames = new Set(guarded.filter((t) => !deferredSet.has(t.name)).map((t) => t.name));
+		const loadTools = buildLoadToolsTool(guarded, o.deferred, {
+			mode: "schema",
+			activeNames,
+			onActivateTools: () => undefined,
+		});
+		const callTool: AgentTool<any> = {
+			name: CALL_TOOL_NAME,
+			label: CALL_TOOL_NAME,
+			description: "Call a deferred tool after loading its schema with load_tools.",
+			parameters: Type.Object({
+				name: Type.String({ description: "Exact deferred tool name." }),
+				arguments: Type.Optional(Type.Record(Type.String(), Type.Any(), { description: "Tool arguments matching the schema from load_tools." })),
+			}),
+			execute: async (id, raw, signal) => {
+				const p = (raw ?? {}) as { name?: unknown; arguments?: Record<string, unknown> };
+				const targetName = typeof p.name === "string" ? p.name.trim() : "";
+				const target = byName.get(targetName);
+				if (!target) return { content: [{ type: "text" as const, text: `Rīks ${targetName || "(tukšs)"} nav pieejams šajā palaidē.` }], details: {}, isError: true };
+				const args = validateToolArguments(target as never, { type: "toolCall", id, name: target.name, arguments: (p.arguments ?? {}) as never });
+				return target.execute(id, args, signal);
+			},
+		};
+		tools = [...guarded.filter((t) => activeNames.has(t.name)), loadTools, callTool];
+	}
 	let n = 0;
 	const nextId = () => `ag-${++n}`;
 	const reply = (res: ServerResponse, status: number, body: unknown) => {

@@ -7,7 +7,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { TSchema } from "typebox";
 import { McpClient, StdioTransport, StreamableHttpTransport, toLlmContent } from "@earendil-works/pi-mcp";
 import type { RevitCaller } from "../../revit/client.js";
-import { SESSION_TOOLS, type SessionPicker } from "../../revit/target.js";
+import { clearSelectedSession, SESSION_TOOLS, type SessionPicker } from "../../revit/target.js";
 
 /** How to start the server: command, arguments and extra environment, as the app's `McpLaunch` describes it. */
 export interface McpLaunchSpec {
@@ -24,6 +24,8 @@ export interface McpLaunchSpec {
 	optional?: boolean;
 	/** Revit's server only: run before each of its tools (but not before the ones that list or select sessions), it puts this connection on the right Revit session (revit/target.ts). */
 	pick?: SessionPicker;
+	/** Optional post-call hook: can append app notices (e.g. Revit rollback warnings) and force `isError: true` when a transaction rolled back. */
+	afterResult?: (toolName: string, isError: boolean) => Promise<{ notices?: string[]; forceError?: boolean } | null> | { notices?: string[]; forceError?: boolean } | null;
 }
 
 /** The name the model sees for a tool of a prefixed server: letters, digits, "_" and "-" only and at most 64 characters, as the providers require. */
@@ -125,6 +127,7 @@ export async function connectMcpTools(spec: McpLaunchSpec, opts: McpToolsOptions
 		const onSession = <T>(tool: string, call: () => Promise<T>): Promise<T> => {
 			if (!pick) return call();
 			const run = async () => {
+				if (tool === "select_revit_instance") clearSelectedSession(direct);
 				if (!SESSION_TOOLS.has(tool)) await pick(direct);
 				return call();
 			};
@@ -143,10 +146,16 @@ export async function connectMcpTools(spec: McpLaunchSpec, opts: McpToolsOptions
 				if (maxChars !== undefined) {
 					content = content.map((c) => (c.type === "text" && c.text.length > maxChars ? { type: "text" as const, text: `${c.text.slice(0, maxChars)}\n[… cut: ${c.text.length} characters in all]` } : c));
 				}
+				let isError = result.isError === true;
+				if (spec.afterResult) {
+					const extra = await spec.afterResult(t.name, isError);
+					if (extra?.notices?.length) content = [...content, { type: "text" as const, text: extra.notices.join("\n\n") }];
+					if (extra?.forceError) isError = true;
+				}
 				return {
 					content: content.length ? content : [{ type: "text" as const, text: "(empty result)" }],
 					details: { tool: t.name },
-					isError: result.isError === true,
+					isError,
 				};
 			},
 		}));

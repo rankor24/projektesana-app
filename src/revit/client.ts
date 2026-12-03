@@ -6,10 +6,20 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { SESSION_TOOLS, type SessionPicker } from "./target.js";
+import { clearSelectedSession, resolvePickedPidLocally, SESSION_TOOLS, type SessionPicker } from "./target.js";
+import { readLocalRevitInstances } from "./registry.js";
 
 export interface RevitCaller {
 	call(tool: string, args?: Record<string, unknown>): Promise<string>;
+}
+
+/** Public surface shared by `RevitClient` and `RevitClientPool`. */
+export interface RevitSessionClient extends RevitCaller {
+	pick: SessionPicker | null;
+	configured(): boolean;
+	where(): RevitLaunch | null;
+	session<T>(fn: (r: RevitCaller) => Promise<T>, pick?: SessionPicker | null): Promise<T>;
+	close(): Promise<void>;
 }
 
 export interface RevitLaunch {
@@ -85,6 +95,12 @@ export class RevitClient implements RevitCaller {
 	/** Run before every call: it puts this connection on the right Revit session (target.ts). Null: calls go as they are. */
 	pick: SessionPicker | null = null;
 	private queue: Promise<unknown> = Promise.resolve();
+	private directCaller: RevitCaller = {
+		call: (tool, args = {}) => {
+			if (tool === "select_revit_instance") clearSelectedSession(this.directCaller);
+			return this.send(tool, args);
+		},
+	};
 
 	constructor(
 		private launch: () => RevitLaunch | null,
@@ -110,11 +126,15 @@ export class RevitClient implements RevitCaller {
 			const spec = launchSpec(l, this.electronNode);
 			const transport = new StdioClientTransport({ command: spec.command, args: spec.args, env: { ...(process.env as Record<string, string>), ...spec.env, ...this.extraEnv() }, stderr: "pipe" });
 			const c = new Client({ name: "projektesana", version: "2.0.0" });
-			transport.onclose = () => (this.client = null);
+			transport.onclose = () => {
+				this.client = null;
+				clearSelectedSession(this.directCaller);
+			};
 			await c.connect(transport);
 			return c;
 		})().catch((e) => {
 			this.client = null;
+			clearSelectedSession(this.directCaller);
 			throw e;
 		}));
 	}
@@ -129,9 +149,8 @@ export class RevitClient implements RevitCaller {
 	 *  (a call on the client itself would wait for `fn` to end). */
 	session<T>(fn: (r: RevitCaller) => Promise<T>, pick: SessionPicker | null = this.pick): Promise<T> {
 		const run = async () => {
-			const r: RevitCaller = { call: (tool, args = {}) => this.send(tool, args) };
-			if (pick) await pick(r);
-			return fn(r);
+			if (pick) await pick(this.directCaller);
+			return fn(this.directCaller);
 		};
 		const next = this.queue.then(run, run);
 		this.queue = next.catch(() => undefined);
@@ -151,6 +170,61 @@ export class RevitClient implements RevitCaller {
 	async close(): Promise<void> {
 		const c = this.client;
 		this.client = null;
+		clearSelectedSession(this.directCaller);
 		if (c) await (await c).close().catch(() => undefined);
+	}
+}
+
+/**
+ * Pool of `RevitClient` connections keyed by target Revit PID (`pid:<N>`, or `"default"` when unknown).
+ * Prevents a slow operation on one Revit (e.g. `captureRevision` / IFC export) from blocking `revitWork` or UI reads on another Revit.
+ */
+export class RevitClientPool implements RevitCaller {
+	private clients = new Map<string, RevitClient>();
+	pick: SessionPicker | null = null;
+
+	constructor(
+		private launch: () => RevitLaunch | null,
+		private electronNode: string,
+		private timeoutMs = 120_000,
+		private extraEnv: () => Record<string, string> = () => ({}),
+	) {}
+
+	configured(): boolean {
+		return this.launch() !== null;
+	}
+
+	where(): RevitLaunch | null {
+		return this.launch();
+	}
+
+	forPid(pid: number | null | undefined): RevitClient {
+		const key = typeof pid === "number" && Number.isFinite(pid) ? `pid:${pid}` : "default";
+		let c = this.clients.get(key);
+		if (!c) {
+			c = new RevitClient(this.launch, this.electronNode, this.timeoutMs, this.extraEnv);
+			this.clients.set(key, c);
+		}
+		return c;
+	}
+
+	async call(tool: string, args: Record<string, unknown> = {}): Promise<string> {
+		if (tool === "list_revit_instances") return this.forPid(null).call(tool, args);
+		if (SESSION_TOOLS.has(tool)) {
+			const pid = tool === "select_revit_instance" && typeof args.pid === "number" ? args.pid : null;
+			return this.forPid(pid).call(tool, args);
+		}
+		return this.session((r) => r.call(tool, args), this.pick);
+	}
+
+	session<T>(fn: (r: RevitCaller) => Promise<T>, pick: SessionPicker | null = this.pick, hintPid?: number | null): Promise<T> {
+		const pid = hintPid ?? resolvePickedPidLocally(pick, readLocalRevitInstances);
+		return this.forPid(pid).session(fn, pick);
+	}
+
+	async close(): Promise<void> {
+		const list = [...this.clients.values()];
+		this.clients.clear();
+		await Promise.all(list.map((c) => c.close().catch(() => undefined)));
 	}
 }

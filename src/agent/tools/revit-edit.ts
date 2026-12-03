@@ -22,7 +22,7 @@ export const records = (rows: (string | number | undefined)[][]): string => rows
 const PRE = `var CI = System.Globalization.CultureInfo.InvariantCulture;
 Func<string, double> num = t => double.Parse(t, CI);
 Func<string, double> mm = t => double.Parse(t, CI) / 304.8;
-Func<double, double> outMm = f => Math.Round(f * 304.8, 1);
+Func<double, double> outMm = f => System.Math.Round(f * 304.8, 1);
 Func<string, List<ElementId>> idList = t => t.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => new ElementId(long.Parse(x.Trim()))).ToList();
 Func<string, string[][]> recs = t => t.Split(new[] { '\\u001e' }, StringSplitOptions.RemoveEmptyEntries).Select(r => r.Split('\\u001f')).ToArray();
 Func<string, Level> lvl = t => {
@@ -34,7 +34,7 @@ Func<string, Level> lvl = t => {
 };
 Func<IEnumerable<ElementId>, BoundingBoxXYZ> boxOf = list => {
   double ax = 1e9, ay = 1e9, az = 1e9, bx = -1e9, by = -1e9, bz = -1e9;
-  foreach (var bid in list) { var el = document.GetElement(bid); var bb = el == null ? null : el.get_BoundingBox(null); if (bb == null) continue; ax = Math.Min(ax, bb.Min.X); ay = Math.Min(ay, bb.Min.Y); az = Math.Min(az, bb.Min.Z); bx = Math.Max(bx, bb.Max.X); by = Math.Max(by, bb.Max.Y); bz = Math.Max(bz, bb.Max.Z); }
+  foreach (var bid in list) { var el = document.GetElement(bid); var bb = el == null ? null : el.get_BoundingBox(null); if (bb == null) continue; ax = System.Math.Min(ax, bb.Min.X); ay = System.Math.Min(ay, bb.Min.Y); az = System.Math.Min(az, bb.Min.Z); bx = System.Math.Max(bx, bb.Max.X); by = System.Math.Max(by, bb.Max.Y); bz = System.Math.Max(bz, bb.Max.Z); }
   if (ax > bx) throw new Exception("Elementiem nav ģeometrijas (bounding box).");
   var res = new BoundingBoxXYZ(); res.Min = new XYZ(ax, ay, az); res.Max = new XYZ(bx, by, bz); return res;
 };
@@ -67,9 +67,9 @@ foreach (Grid g in new FilteredElementCollector(document).OfClass(typeof(Grid)).
   var c = g.Curve; var a = c.GetEndPoint(0); var b = c.GetEndPoint(1); var ln = c as Line;
   string dir = "arc"; double? pos = null;
   if (ln != null) {
-    var d = ln.Direction; bool vert = Math.Abs(d.Y) >= Math.Abs(d.X);
+    var d = ln.Direction; bool vert = System.Math.Abs(d.Y) >= System.Math.Abs(d.X);
     dir = vert ? "vertical" : "horizontal"; pos = outMm(vert ? (a.X + b.X) / 2 : (a.Y + b.Y) / 2);
-    if (Math.Abs(d.X) > 0.001 && Math.Abs(d.Y) > 0.001) dir = dir + "-skew";
+    if (System.Math.Abs(d.X) > 0.001 && System.Math.Abs(d.Y) > 0.001) dir = dir + "-skew";
   }
   grids.Add(new { id = g.Id.ToString(), name = g.Name, direction = dir, positionMm = pos, start = new[] { outMm(a.X), outMm(a.Y) }, end = new[] { outMm(b.X), outMm(b.Y) } });
 }
@@ -85,7 +85,7 @@ return new { grids = grids, levels = levels };`,
 var made = new List<object>(); var bad = new List<string>();
 foreach (var r in recs((string)parameters[0])) {
   Grid g;
-  if (r[0] == "arc") g = Grid.Create(document, Arc.Create(new XYZ(mm(r[1]), mm(r[2]), 0), mm(r[3]), num(r[4]) * Math.PI / 180, num(r[5]) * Math.PI / 180, XYZ.BasisX, XYZ.BasisY));
+  if (r[0] == "arc") g = Grid.Create(document, Arc.Create(new XYZ(mm(r[1]), mm(r[2]), 0), mm(r[3]), num(r[4]) * System.Math.PI / 180, num(r[5]) * System.Math.PI / 180, XYZ.BasisX, XYZ.BasisY));
   else g = Grid.Create(document, Line.CreateBound(new XYZ(mm(r[1]), mm(r[2]), 0), new XYZ(mm(r[3]), mm(r[4]), 0)));
   var want = r[r.Length - 1];
   if (want.Length > 0) { try { g.Name = want; } catch (Exception ex) { bad.Add(want + ": " + ex.Message); } }
@@ -118,7 +118,7 @@ var picked = new List<KeyValuePair<double, Grid>>();
 foreach (var g in all) {
   if (only.Count > 0 && !only.Contains(g.Id)) continue;
   var ln = g.Curve as Line; if (ln == null) continue;
-  var d = ln.Direction; bool vert = Math.Abs(d.Y) >= Math.Abs(d.X);
+  var d = ln.Direction; bool vert = System.Math.Abs(d.Y) >= System.Math.Abs(d.X);
   if ((dirWant == "vertical") != vert) continue;
   var a = ln.GetEndPoint(0); var b = ln.GetEndPoint(1);
   picked.Add(new KeyValuePair<double, Grid>(vert ? (a.X + b.X) / 2 : (a.Y + b.Y) / 2, g));
@@ -177,7 +177,7 @@ else if (op == "rotate") {
   XYZ c;
   if (((string)parameters[6]).Length > 0) c = new XYZ(P(6), P(7), 0);
   else { var bb = boxOf(ids); c = new XYZ((bb.Min.X + bb.Max.X) / 2, (bb.Min.Y + bb.Max.Y) / 2, 0); notes.Add("centrs: " + outMm(c.X) + ", " + outMm(c.Y)); }
-  ElementTransformUtils.RotateElements(document, ids, Line.CreateBound(c, c + XYZ.BasisZ), num((string)parameters[5]) * Math.PI / 180);
+  ElementTransformUtils.RotateElements(document, ids, Line.CreateBound(c, c + XYZ.BasisZ), num((string)parameters[5]) * System.Math.PI / 180);
 }
 else if (op == "mirror") {
   var a = new XYZ(P(8), P(9), 0); var b = new XYZ(P(10), P(11), 0);
@@ -188,7 +188,7 @@ else if (op == "mirror") {
 else if (op == "copy_to_levels") {
   var src = ids.Select(i => document.GetElement(i)).Where(e => e != null).ToList();
   var allLevels = new FilteredElementCollector(document).OfClass(typeof(Level)).Cast<Level>().ToList();
-  Func<double, Level> atElev = zz => allLevels.FirstOrDefault(l => Math.Abs(l.Elevation - zz) < 0.004);
+  Func<double, Level> atElev = zz => allLevels.FirstOrDefault(l => System.Math.Abs(l.Elevation - zz) < 0.004);
   var basePairs = new[] { new[] { BuiltInParameter.WALL_BASE_CONSTRAINT, BuiltInParameter.WALL_BASE_OFFSET }, new[] { BuiltInParameter.FAMILY_LEVEL_PARAM, BuiltInParameter.INSTANCE_ELEVATION_PARAM }, new[] { BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM }, new[] { BuiltInParameter.LEVEL_PARAM, BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM }, new[] { BuiltInParameter.ROOF_BASE_LEVEL_PARAM, BuiltInParameter.ROOF_LEVEL_OFFSET_PARAM }, new[] { BuiltInParameter.SCHEDULE_LEVEL_PARAM, BuiltInParameter.INSTANCE_ELEVATION_PARAM } };
   var topPairs = new[] { new[] { BuiltInParameter.WALL_HEIGHT_TYPE, BuiltInParameter.WALL_TOP_OFFSET }, new[] { BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM } };
   Func<Element, Level> levelOf = e => {
@@ -248,8 +248,8 @@ if (((string)parameters[4]).Length > 0) {
   if (g != null) {
     var a = g.Curve.GetEndPoint(0); var b = g.Curve.GetEndPoint(1);
     if (axis == "z") throw new Exception("Ass dod x vai y, ne z.");
-    if (axis == "x" && Math.Abs(a.X - b.X) > 0.01) throw new Exception("Ass " + g.Name + " nav vertikāla: x pēc tās nevar.");
-    if (axis == "y" && Math.Abs(a.Y - b.Y) > 0.01) throw new Exception("Ass " + g.Name + " nav horizontāla: y pēc tās nevar.");
+    if (axis == "x" && System.Math.Abs(a.X - b.X) > 0.01) throw new Exception("Ass " + g.Name + " nav vertikāla: x pēc tās nevar.");
+    if (axis == "y" && System.Math.Abs(a.Y - b.Y) > 0.01) throw new Exception("Ass " + g.Name + " nav horizontāla: y pēc tās nevar.");
     target = axis == "x" ? (a.X + b.X) / 2 : (a.Y + b.Y) / 2;
   }
   else if (l != null) { if (axis != "z") throw new Exception("Līmenis dod tikai z."); target = l.Elevation; }
@@ -258,10 +258,10 @@ if (((string)parameters[4]).Length > 0) {
 else target = mm((string)parameters[3]);
 Func<double, XYZ> along = dd => axis == "x" ? new XYZ(dd, 0, 0) : axis == "y" ? new XYZ(0, dd, 0) : new XYZ(0, 0, dd);
 var moved = new List<object>();
-if (mode == "group") { var dd = target - pick(boxOf(ids)); if (Math.Abs(dd) > 1e-6) ElementTransformUtils.MoveElements(document, ids, along(dd)); moved.Add(new { ids = ids.Count, deltaMm = outMm(dd) }); }
+if (mode == "group") { var dd = target - pick(boxOf(ids)); if (System.Math.Abs(dd) > 1e-6) ElementTransformUtils.MoveElements(document, ids, along(dd)); moved.Add(new { ids = ids.Count, deltaMm = outMm(dd) }); }
 else foreach (var id in ids) {
   var dd = target - pick(boxOf(new[] { id }));
-  if (Math.Abs(dd) > 1e-6) ElementTransformUtils.MoveElement(document, id, along(dd));
+  if (System.Math.Abs(dd) > 1e-6) ElementTransformUtils.MoveElement(document, id, along(dd));
   moved.Add(new { id = id.ToString(), deltaMm = outMm(dd) });
 }
 return new { targetMm = outMm(target), moved = moved };`,
@@ -606,7 +606,7 @@ if (typeName.Length > 0) {
 var made = new List<string>();
 foreach (var r in recs((string)parameters[1])) {
   var o = new TextNoteOptions(tid);
-  if (r.Length > 3 && r[3].Length > 0) o.Rotation = num(r[3]) * Math.PI / 180;
+  if (r.Length > 3 && r[3].Length > 0) o.Rotation = num(r[3]) * System.Math.PI / 180;
   made.Add(TextNote.Create(document, v.Id, onView(v, num(r[0]), num(r[1])), r[2], o).Id.ToString());
 }
 return new { view = v.Name, notes = made, type = document.GetElement(tid).Name };`,

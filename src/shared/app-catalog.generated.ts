@@ -1159,8 +1159,10 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		"doc": "the user cancels a decision: a new decision note that names it; nothing is deleted"
 	},
 	"revit.status": {
-		"sig": "() => RevitStatusRow",
-		"params": []
+		"sig": "(projectId?: string) => RevitStatusRow",
+		"params": [
+			"projectId"
+		]
 	},
 	"revit.addins": {
 		"sig": "() => { year: string; available: boolean; installed: boolean }[]",
@@ -1175,8 +1177,10 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		"doc": "copies the shipped add-in into the user's Revit add-ins folder; one line per year"
 	},
 	"revit.views": {
-		"sig": "() => { id: string; name: string; type: string }[]",
-		"params": []
+		"sig": "(projectId?: string) => { id: string; name: string; type: string }[]",
+		"params": [
+			"projectId"
+		]
 	},
 	"revit.exportView": {
 		"sig": "(id: string, viewId: string, name: string) => string",
@@ -1746,13 +1750,16 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		]
 	},
 	"revit.rooms": {
-		"sig": "() => RevitRoomRow[]",
-		"params": []
+		"sig": "(projectId?: string) => RevitRoomRow[]",
+		"params": [
+			"projectId"
+		]
 	},
 	"revit.select": {
-		"sig": "(elementIds: number[]) => void",
+		"sig": "(elementIds: number[], projectId?: string) => void",
 		"params": [
-			"elementIds"
+			"elementIds",
+			"projectId"
 		]
 	},
 	"rooms.compare": {

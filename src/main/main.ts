@@ -31,10 +31,11 @@ import { popTitle } from "../shared/popout.js";
 import { Registry } from "../core/registry.js";
 import { snapshotAppData } from "../core/safe-file.js";
 import { ProjectEngine } from "./engine.js";
-import { RevitClient, defaultServerJs, launchSpec, localAppDataDir, resolveRevitLaunch, setBundledRevitDir, bundledRevitDir } from "../revit/client.js";
+import { RevitClientPool, defaultServerJs, launchSpec, localAppDataDir, resolveRevitLaunch, setBundledRevitDir, bundledRevitDir } from "../revit/client.js";
 import { syncAddins } from "../revit/addin-install.js";
 import { revitAgentWorking, revitRead } from "../revit/commands.js";
-import { SessionRefused, pickSession } from "../revit/target.js";
+import { readLocalRevitInstances } from "../revit/registry.js";
+import { SessionRefused, SESSION_TOOLS, choiceFile, pickSession, readChoice } from "../revit/target.js";
 import { revitExport, runSnippet } from "../revit/exports.js";
 import { OpenModelLeases, OWNERSHIP_SNIPPET, openModelFile, ownershipNotice, ownershipRefusal, parseOwnership } from "../revit/open-model.js";
 import { captureRevision, isWorkCopy, projectSession } from "../revit/revision.js";
@@ -271,6 +272,7 @@ const session = new AgentSession({
 		// send_code_to_revit only through a server that sends code to the add-in's sandbox (revit-levels.ts revitLevelsFor)
 		return l ? { ...launchSpec(l, process.execPath), tools: REVIT_TOOLS, levels: revitLevelsFor(l.serverJs, existsSync) } : null;
 	},
+	revitLive: () => readLocalRevitInstances().length > 0,
 	ctx: { projectsDir: settings.projectsDir(), dataDir, appDir, skillsDir },
 	revitWork: async (projectId, choice, ids) => {
 		if (!projectId) return { ok: false, title: "nav projekta" };
@@ -311,7 +313,7 @@ const session = new AgentSession({
 	},
 	isOpenModelPath: (projectId, path) => openModels.coversPath(projectId, path),
 	openModelOn: (projectId) => !!openModels.get(projectId),
-	revitAgentWorking: (pid) => revitState.session((r) => revitAgentWorking(r, pid), null).catch(() => null),
+	revitAgentWorking: (pid) => revitState.forPid(pid).session((r) => revitAgentWorking(r, pid), null).catch(() => null),
 	isWorkCopyPath: (projectId, path) => {
 		try {
 			return !!projectId && isWorkCopy(registry.store(projectId), path);
@@ -388,25 +390,29 @@ try {
 } catch (e) {
 	log(`revit add-in: sync failed: ${(e as Error).message}`);
 }
-const revit = new RevitClient(() => resolveRevitLaunch(settings.get()), process.execPath);
+const revit = new RevitClientPool(() => resolveRevitLaunch(settings.get()), process.execPath);
 // The open models the user allowed the agents to change instead of a working copy (2.34.0, revit/open-model.ts): kept in this process only, so a restart ends them
 // written to open-models.json too: the tools server (another process) picks the Revit session of its revit_* tools by it
 const openModels = new OpenModelLeases(() => emit("data.changed", { projectId: null, what: ["openModel"] }), openModelFile(appDir));
 // A connection of its own for the popup handling's question "is Revit doing the agent's work?" (get_dialog_state): the main connection runs one call at a time, and a call
 // that waits for the very popup in question would hold this one behind it. Short timeout: the add-in answers on its socket thread at once.
-const revitState = new RevitClient(() => resolveRevitLaunch(settings.get()), process.execPath, 15_000);
+const revitState = new RevitClientPool(() => resolveRevitLaunch(settings.get()), process.execPath, 15_000);
 // Every call of the app's own connection selects its Revit session first (revit/target.ts). A screen's call that names no project takes the one session that holds a working copy of any of
 // the app's projects; one about a project takes that project's (projectSession: the screens' handlers, the check and the revision).
-revit.pick = pickSession(() => ({
-	isWork: (path) =>
-		registry.list().some((p) => {
-			try {
-				return isWorkCopy(registry.store(p.id), path) || openModels.coversPath(p.id, path);
-			} catch {
-				return false;
-			}
-		}),
-}));
+revit.pick = pickSession(
+	() => ({
+		isWork: (path) =>
+			registry.list().some((p) => {
+				try {
+					return isWorkCopy(registry.store(p.id), path) || openModels.coversPath(p.id, path);
+				} catch {
+					return false;
+				}
+			}),
+	}),
+	undefined,
+	{ local: readLocalRevitInstances },
+);
 {
 	// one line per start: what this process sees when it looks for the Revit MCP server
 	const s = settings.get();
@@ -519,7 +525,24 @@ const issueTimer = setInterval(sendIssuesNow, 15 * 60_000);
 app.on("will-quit", () => (clearTimeout(issueStart), clearInterval(issueTimer)));
 // the agent's way into every call of the app and to page images (main/agent-bridge.ts); each agent run's tools server gets its
 // address and token (agent/tools/context.ts ctxEnv)
-void startAgentBridge({ handlers, registry, renderer: pageRenderer, appSettings: appSettingsHost, native: nativeImage, asana })
+void startAgentBridge({
+	handlers,
+	registry,
+	renderer: pageRenderer,
+	appSettings: appSettingsHost,
+	native: nativeImage,
+	asana,
+	revitCall: ({ tool, args, projectId, threadId }) => {
+		if (SESSION_TOOLS.has(tool)) return revit.call(tool, args);
+		const choice = threadId ? readChoice(choiceFile(appDir, threadId)) : null;
+		if (!projectId) return revit.call(tool, args);
+		const store = registry.store(projectId);
+		return revit.session(
+			(r) => r.call(tool, args),
+			projectSession(store, choice, undefined, (p) => openModels.coversPath(projectId, p)),
+		);
+	},
+})
 	.then((b) => {
 		process.env.PROJEKTESANA_BRIDGE = b.url;
 		process.env.PROJEKTESANA_BRIDGE_TOKEN = b.token;

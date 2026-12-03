@@ -1,5 +1,6 @@
 // Shapes of a thread: one stored conversation of one agent. Shared with the renderer, so no node imports here.
 import type { ChatAttachment, ChatAttachmentRef, FocusItem } from "./api.js";
+import type { RunRevitInfo } from "./agent-log.js";
 
 /** The id of the lead agent (the one the user talks to by default). */
 export const LEAD_ID = "lead";
@@ -63,6 +64,7 @@ export interface Running {
 	projectId: string | null;
 	wave: string;
 	waitingConfirm: boolean;
+	revit?: RunRevitInfo;
 }
 
 /** The limits of agents talking to each other (Iestatījumi). Here, not in core/messages.ts, because `Settings` carries them and the window must not reach node:fs. */

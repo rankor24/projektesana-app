@@ -8,7 +8,7 @@ import { markaPill, markasOfSkillGroup } from "../../shared/markas";
 import type { SkillInfo } from "../../shared/skill-types";
 import { call, errText } from "../bridge";
 import { Badge, Empty, Err, useLoad } from "../ui";
-import { tr } from "../i18n";
+import { tr, trDyn } from "../i18n";
 
 const SYNCED_GROUP = "Revit prasmes (iebūvētās)";
 const NO_GROUP = "Bez grupas";
@@ -108,7 +108,7 @@ export function Prasmes() {
 			{msg && <div className="small">{msg}</div>}
 			{refused.map((r) => (
 				<div key={r.name} className="small dim">
-					{tr("Nav importēta {name}: {why}", { name: r.name, why: r.why })}</div>
+					{tr("Nav importēta {name}: {why}", { name: r.name, why: trDyn(r.why) })}</div>
 			))}
 			{lib.error ? <Err error={lib.error} /> : null}
 

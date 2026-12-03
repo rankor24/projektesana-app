@@ -16,7 +16,7 @@ import type { ProjectEngine } from "../engine.js";
 import type { Handlers } from "../../shared/api.js";
 import { COORDINATION_META } from "../../checks/checks/coordination.js";
 import { revitRead } from "../../revit/commands.js";
-import type { RevitClient } from "../../revit/client.js";
+import type { RevitSessionClient } from "../../revit/client.js";
 import { revitExport } from "../../revit/exports.js";
 import { projectSession } from "../../revit/revision.js";
 import type { ProjectStore } from "../../core/store.js";
@@ -29,7 +29,7 @@ type K = "coordination.get" | "coordination.save" | "coordination.seed" | "coord
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** The Revit document's levels as a model, or why not: a page load does not wait the long time a Revit call may take. */
-async function revitModel(revit: RevitClient, store: ProjectStore, ms = 8000): Promise<{ facts: ModelFacts | null; note: string | null }> {
+async function revitModel(revit: RevitSessionClient, store: ProjectStore, ms = 8000): Promise<{ facts: ModelFacts | null; note: string | null }> {
 	if (!revit.where()) return { facts: null, note: "Revit MCP nav konfigurēts" };
 	let timer: NodeJS.Timeout | undefined;
 	try {
@@ -43,7 +43,7 @@ async function revitModel(revit: RevitClient, store: ProjectStore, ms = 8000): P
 	}
 }
 
-export function coordinationHandlers(d: { registry: Registry; engine: ProjectEngine; revit: RevitClient; bimcraftApp: string; emit: (e: "data.changed", p: { projectId: string | null; what: string[] }) => void }): Pick<Handlers, K> {
+export function coordinationHandlers(d: { registry: Registry; engine: ProjectEngine; revit: RevitSessionClient; bimcraftApp: string; emit: (e: "data.changed", p: { projectId: string | null; what: string[] }) => void }): Pick<Handlers, K> {
 	const changed = (id: string) => d.emit("data.changed", { projectId: id, what: ["coordination", "findings"] });
 	return {
 		"coordination.get": async (id, withRevit) => {

@@ -13,6 +13,7 @@ import { connectMcpServers, DUPLICATE_NOTE, uniqueTools, type McpLaunchSpec } fr
 import { effortFor, lookupPiModel, streamFn, type PiEffort, type PiRuntime } from "./models.js";
 import { RUN_RETRY, dropFailedTail, dropStoppedTail, retryDelay, sleep, willRetry } from "./retry.js";
 import { STALL_MS, STALL_NOTE, StallWatch, stallError } from "../stall.js";
+import { buildLoadToolsTool, deferredToolNames, type DeferredToolsConfig } from "../toolsets.js";
 
 /** A way into a running agent: a message the user wrote meanwhile is queued and read after the agent's current step (pi's `steer`). */
 export interface SteerHandle {
@@ -47,6 +48,8 @@ export interface PiRunOptions {
 	afterToolCall?: (ctx: AfterToolCallContext, signal?: AbortSignal) => Promise<AfterToolCallResult | undefined>;
 	/** Tools of the main process, offered next to the tool servers' tools (sub-agents and delegate, task 8.15). */
 	extraTools?: AgentTool<any>[];
+	/** Optional deferred toolset configuration (loads core tools up front and activates others on demand via load_tools). */
+	deferred?: DeferredToolsConfig;
 	/** Auto mode (agent/auto-full.ts): the Claude engine also offers Claude Code's own tools (Bash, Read, Edit, Grep, WebSearch, Task…), each through the gate. pi has no such tools and ignores it. */
 	builtins?: boolean;
 	/** Messages of the conversation so far (same model family). */
@@ -90,12 +93,28 @@ export async function runPi(o: PiRunOptions): Promise<void> {
 
 		const maxTurns = o.maxTurns ?? DEFAULT_MAX_TURNS;
 		const identity = o.runtime.identity;
+		const allToolsPool = uniqueTools([...mcp.tools, ...(o.extraTools ?? [])], (t) => t.name);
+		const deferredSet = deferredToolNames(allToolsPool, o.deferred);
+		const useDeferred = !!o.deferred && deferredSet.size > 0;
+		const activeNames = new Set(allToolsPool.filter((t) => !deferredSet.has(t.name)).map((t) => t.name));
+		let toolsDirty = false;
+		const loadTools = useDeferred
+			? buildLoadToolsTool(allToolsPool, o.deferred!, {
+					mode: "dynamic",
+					activeNames,
+					onActivateTools: (added) => {
+						if (added.length) toolsDirty = true;
+					},
+				})
+			: null;
+		const activeTools = (): AgentTool<any>[] => (loadTools ? [...allToolsPool.filter((t) => activeNames.has(t.name)), loadTools] : allToolsPool);
+
 		agent = new Agent({
 			initialState: {
 				systemPrompt: o.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
 				model,
 				thinkingLevel: effortFor(model, o.effort),
-				tools: uniqueTools([...mcp.tools, ...(o.extraTools ?? [])], (t) => t.name),
+				tools: activeTools(),
 				messages: o.history ?? [],
 			},
 			streamFn: o.streamFn ?? streamFn(o.runtime.models),
@@ -103,6 +122,15 @@ export async function runPi(o: PiRunOptions): Promise<void> {
 			toolExecution: "sequential",
 			beforeToolCall: o.beforeToolCall,
 			afterToolCall: o.afterToolCall,
+			...(loadTools
+				? {
+						prepareNextTurnWithContext: (turn) => {
+							if (!toolsDirty) return undefined;
+							toolsDirty = false;
+							return { context: { ...turn.context, tools: activeTools() } };
+						},
+					}
+				: {}),
 			...(identity ? { identity: { attribution: { name: identity.name, url: identity.url } } } : {}),
 		});
 

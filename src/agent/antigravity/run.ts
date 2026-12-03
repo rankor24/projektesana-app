@@ -100,6 +100,7 @@ export function createAntigravityRun(cfg: AntigravityEngineConfig) {
 				beforeToolCall: o.beforeToolCall,
 				afterToolCall: o.afterToolCall,
 				signal: o.signal,
+				deferred: o.deferred,
 				emit: (e) => {
 					send(e);
 					if (e.type === "tool_result") {

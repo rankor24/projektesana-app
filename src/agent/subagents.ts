@@ -41,7 +41,7 @@ export const LEVEL_RANK: Record<Level, number> = { read: 0, propose: 1, annotate
 /** The main process's own tools, as the gate sees them: the two of this file (starting helpers is no change to the project; a lane's own tools carry
  *  their levels) and the mail tools. None of them is ever offered to a lane. */
 // popup_*: the agent's own look at and answer to a Revit popup (dialog-agent.ts popupAgentTools); acting is "run": the app's rules decide what may be pressed, no click
-export const MAIN_TOOL_LEVELS: Record<string, Level> = { run_subagent: "read", delegate: "run", dialog_notices: "read", popup_look: "read", popup_wait: "read", popup_press: "run", popup_click: "run", popup_key: "run", popup_type: "run", ...MAIL_TOOL_LEVELS };
+export const MAIN_TOOL_LEVELS: Record<string, Level> = { run_subagent: "read", delegate: "run", load_tools: "read", call_tool: "read", dialog_notices: "read", popup_look: "read", popup_wait: "read", popup_press: "run", popup_click: "run", popup_key: "run", popup_type: "run", ...MAIL_TOOL_LEVELS };
 export const MAIN_TOOLS: ReadonlySet<string> = new Set(Object.keys(MAIN_TOOL_LEVELS));
 
 export const SUBAGENT_CAP: Level = "read";

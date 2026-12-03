@@ -326,4 +326,11 @@ export const part7: Record<string, string> = {
 	"Izslēgt: nākamā izmaiņa šajā modelī atkal prasīs atļauju": "Switch off: the next change in this model asks again",
 	"Aģents mainīs tieši atvērto Revit modeli «{model}», nevis darba kopiju. Lietotne to NEsaglabā un NEsinhronizē: to dari tu pats. Atļauja der šim modelim šajā Revit sesijā, līdz to izslēdz apakšējā joslā, Revit aizveras vai lietotne tiek aizvērta. Darba kopiju var izveidot Versijas → Revit → Darba kopija.": "The agent will change the open Revit model «{model}» itself, not a working copy. The app does NOT save or sync it: you do that. The permission covers this model in this Revit session until you switch it off in the bottom strip, Revit closes or the app is closed. A working copy can be made in Versions → Revit → Working copy.",
 	"Modelis ir koplietojams (workshared): elementus, ko tur citi lietotāji, Revit neļaus mainīt; lietotne tos nosauks pirms partijas.": "The model is workshared: Revit will not let anyone change elements other users hold; the app names them before the batch.",
+	// Multi-Revit UI & observability
+	"Šī projekta modelis": "This project's model",
+	"pid {pid}": "pid {pid}",
+	"Atvērtie Revit ({n}):": "Open Revits ({n}):",
+	"tukšs": "empty",
+	"{n} sesijas:": "{n} sessions:",
+	"Revit {pid}": "Revit {pid}",
 };

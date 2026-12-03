@@ -3,12 +3,13 @@
 // server with its own Revit client; every call carries a nonce (exports.ts). Files land in the project's data folder only.
 import { z } from "zod";
 import { ProjectStore } from "../../core/store.js";
-import { RevitClient, resolveRevitLaunch, setBundledRevitDir } from "../../revit/client.js";
+import { RevitClient, resolveRevitLaunch, setBundledRevitDir, type RevitCaller } from "../../revit/client.js";
 import { revitExport, runSnippet } from "../../revit/exports.js";
 import { exportIfcToOutput, exportViewsToOutputs } from "../../revit/output-export.js";
 import { saveSetFile, versionLine } from "../../core/outputs.js";
 import { isWorkCopy, makeWorkCopy, revitWorkEnvFor } from "../../revit/revision.js";
 import { openModelFile, readOpenModelFile } from "../../revit/open-model.js";
+import { readLocalRevitInstances } from "../../revit/registry.js";
 import { choiceFile, pickSession, readChoice, type SessionRules } from "../../revit/target.js";
 import { inventoryTables } from "../../sources/room-table.js";
 import { writeXlsx } from "../../sources/export/xlsx.js";
@@ -38,14 +39,32 @@ export function toolsRevitEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 let client: RevitClient | null = null;
-/** The tools server's own Revit client (one per process), shared by the Revit command and delivery tools. Every call of it selects its session first (revit/target.ts). */
-export function revit(): RevitClient {
+let bridgeClient: RevitCaller | null = null;
+/** The tools server's own Revit client, shared by the Revit command and delivery tools. Routes through main's `/revit` bridge when running inside the app (avoiding duplicate revit-mcp processes); falls back to a standalone RevitClient in tests. */
+export function revit(): RevitCaller {
+	const bridgeUrl = process.env.PROJEKTESANA_BRIDGE;
+	const bridgeToken = process.env.PROJEKTESANA_BRIDGE_TOKEN;
+	if (bridgeUrl && bridgeToken) {
+		bridgeClient ??= {
+			call: async (tool, args = {}) => {
+				const r = await fetch(`${bridgeUrl}/revit`, {
+					method: "POST",
+					headers: { "content-type": "application/json", "x-bridge-token": bridgeToken },
+					body: JSON.stringify({ tool, args, projectId: process.env.PROJEKTESANA_PROJECT || null, threadId: process.env.PROJEKTESANA_THREAD || null }),
+				});
+				const j = (await r.json().catch(() => ({}))) as { result?: string; error?: string };
+				if (!r.ok || j.error !== undefined) throw new Error(j.error || `Revit tilts HTTP ${r.status}`);
+				return j.result ?? "";
+			},
+		};
+		return bridgeClient;
+	}
 	const serverJs = process.env.PROJEKTESANA_REVIT_JS || null;
 	const node = process.env.PROJEKTESANA_REVIT_NODE || null;
 	setBundledRevitDir(process.env.PROJEKTESANA_REVIT_BUNDLED || null);
 	// the project's work folders go to the server it starts (revision.ts revitWorkEnv): families and local copies land in <project>\work, not %TEMP% or Documents
 	client ??= new RevitClient(() => resolveRevitLaunch({ revitServerJs: serverJs, revitNode: node }), process.execPath, undefined, () => toolsRevitEnv(process.env));
-	client.pick ??= pickSession(() => toolsSessionRules(process.env));
+	client.pick ??= pickSession(() => toolsSessionRules(process.env), undefined, { local: readLocalRevitInstances });
 	if (!client.configured()) throw new Error("nav konfigurēts: Revit MCP serveris nav atrasts.");
 	return client;
 }

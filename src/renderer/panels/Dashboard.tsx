@@ -161,6 +161,11 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 												<span className="pulse" />
 												<button className="dash-lane-name" title={tr("Saruna")} onClick={() => openThread(p.id, r.threadId)}>{agentName(r.agent, live.specs)}</button>
 												<span className="grow dash-lane-step" title={step}>{step}</span>
+												{r.revit && (
+													<Badge tone="dim" title={`${r.revit.document ?? ""}${r.revit.port ? ` (port ${r.revit.port})` : ""}`.trim() || undefined}>
+														{tr("Revit {pid}", { pid: r.revit.pid })}
+													</Badge>
+												)}
 												<span className="dim small mono">{duration(now - started)}</span>
 												<button className="ghost small" title={tr("Apturēt")} aria-label={tr("Apturēt")} onClick={() => void call("threads.stop", r.threadId)}>
 													■

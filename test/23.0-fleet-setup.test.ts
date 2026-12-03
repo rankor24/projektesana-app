@@ -12,7 +12,7 @@ import { applyPatch } from "../src/agent/tools/fleet.ts";
 import { allTools, appLevels } from "../src/agent/tools/defs.ts";
 import { makeLevelOf, offered } from "../src/agent/tools/levels.ts";
 import { REVIT_LEVELS, REVIT_TOOLS } from "../src/agent/tools/revit-levels.ts";
-import { ROLE_MAX, SPECIALIST_FIXED_MAX, type AgentSpec } from "../src/shared/agent-types.ts";
+import { LEAD_FIXED_MAX, ROLE_MAX, SPECIALIST_FIXED_MAX, type AgentSpec } from "../src/shared/agent-types.ts";
 import { TEAM_IDS } from "../src/shared/departments.ts";
 import { FLEET_DEFAULTS, REVIT_READ, withFleetDefaults } from "../src/shared/fleet-defaults.ts";
 import { listSkills } from "../src/agent/skills.ts";
@@ -75,17 +75,20 @@ test("Revit: the three document tools, delete and send_code (2.23.0) are confirm
 	for (const t of REVIT_READ) assert.ok(known.includes(t), t);
 });
 
-test("each default spec is accepted by the settings page's own check, and its fixed context fits even with a role text of the longest allowed size", () => {
+test("each default spec is accepted by the settings page's own check, and its fixed context (plus the lead with all 16) fits even with a role text of the longest allowed size", () => {
 	const dir = tmp();
 	// an invented role of the most characters a role may have (docs/BD is the user's own and is not in the repository)
 	const text = "Tu esi izdomāts aģents, kas raksta garu lomas tekstu. ".repeat(Math.ceil(ROLE_MAX / 54)).slice(0, ROLE_MAX);
-	const roles: AgentSpec[] = Object.values(TEAM_IDS).map((id) => spec(id, { name: id.toUpperCase(), roleFile: true }));
+	const roles: AgentSpec[] = Object.values(TEAM_IDS).map((id) => spec(id, { name: id.toUpperCase(), description: "d".repeat(140), roleFile: true }));
 	// the skills the app ships (the repository's skills/ folder), so their descriptions count against the limit (the 2026-12-01 review)
 	const repoSkills = listSkills(join(import.meta.dirname, "..", "skills"), join(dir, "skills"));
 	assert.ok(repoSkills.length >= 15, "the repository carries its skills");
+	const allHave = { tools: have.tools, skills: new Set(repoSkills.map((s) => s.name)) };
+	const leadTokens = fixedTokens(null, { appDir: dir, userName: "Test", specs: roles, skills: repoSkills, knowledge: "" }, 0);
+	assert.ok(leadTokens <= LEAD_FIXED_MAX, `lead: ${leadTokens} tokens of ${LEAD_FIXED_MAX}`);
 	for (const id of Object.values(TEAM_IDS)) {
-		const base = spec(id, { name: id.toUpperCase(), roleFile: true, description: "x" });
-		const s = withFleetDefaults(base, have);
+		const base = spec(id, { name: id.toUpperCase(), roleFile: true, description: "d".repeat(140) });
+		const s = withFleetDefaults(base, allHave);
 		const v = validateSpec({ ...s, prompt: "" }, levelOf, known, roles.map((r) => r.id), () => true);
 		assert.ok(v.ok, `${id}: ${v.ok ? "" : v.error}`);
 		const out = (v as { spec: AgentSpec }).spec;

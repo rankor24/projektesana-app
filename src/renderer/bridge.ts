@@ -1,5 +1,6 @@
 // Typed access to the preload bridge. Every call goes through the contract in shared/api.ts.
 import type { ApiName, ApiSpec, EventName, EventSpec } from "../shared/api";
+import { trDyn } from "./i18n";
 
 interface Bridge {
 	invoke(method: string, ...args: unknown[]): Promise<unknown>;
@@ -41,5 +42,5 @@ export function on<E extends EventName>(event: E, cb: (payload: EventSpec[E]) =>
 /** Electron's IPC wraps thrown errors as "Error invoking remote method 'api': Error: <message>"; show the message. */
 export function errText(e: unknown): string {
 	const m = e instanceof Error ? e.message : String(e);
-	return m.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+	return trDyn(m.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
 }

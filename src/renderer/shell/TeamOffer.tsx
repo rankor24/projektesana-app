@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { AgentSpec } from "../../shared/agent-types";
 import { BPV_ID } from "../../shared/departments";
 import { call, errText } from "../bridge";
-import { tr } from "../i18n";
+import { tr, trDyn } from "../i18n";
 import { useLoad } from "../ui";
 
 export function TeamOffer({ specs, onDone }: { specs: AgentSpec[]; onDone: () => void }) {
@@ -34,7 +34,7 @@ export function TeamOffer({ specs, onDone }: { specs: AgentSpec[]; onDone: () =>
 		setBusy(true);
 		try {
 			const r = await call("agents.importTeam", f);
-			setMade(tr("BD komanda importēta: {created} jauni, {updated} atjaunoti aģenti, {skills} prasmes.", { created: r.created.length, updated: r.updated.length, skills: r.skills.imported.length }) + (r.skipped.length ? " " + tr("Izlaisti: {list}.", { list: r.skipped.map((s) => `${s.id} (${s.why})`).join(", ") }) : "") + (r.missing.length ? " " + tr("Mapē nav lomu: {list}.", { list: r.missing.join(", ") }) : ""));
+			setMade(tr("BD komanda importēta: {created} jauni, {updated} atjaunoti aģenti, {skills} prasmes.", { created: r.created.length, updated: r.updated.length, skills: r.skills.imported.length }) + (r.skipped.length ? " " + tr("Izlaisti: {list}.", { list: r.skipped.map((s) => `${s.id} (${trDyn(s.why)})`).join(", ") }) : "") + (r.missing.length ? " " + tr("Mapē nav lomu: {list}.", { list: r.missing.join(", ") }) : ""));
 			onDone();
 		} catch (e) {
 			setErr(errText(e));
@@ -58,7 +58,7 @@ export function TeamOffer({ specs, onDone }: { specs: AgentSpec[]; onDone: () =>
 			<div className="small dim">{tr("Lietotnē ir {n} aģenti. BD komanda ir 16 lomu aģenti 8 nodaļās (BPV vada, EKS pārbauda). Importē tos no mapes ar lomu failiem 01_….md … 16_….md un mapi skilli.", { n: specs.length })}</div>
 			<div className="row">
 				{folder && (
-					<button disabled={busy} onClick={() => void importFrom(folder)} title={folder}>
+					<button className="ag-path" disabled={busy} onClick={() => void importFrom(folder)} title={folder}>
 						{busy ? tr("Importē…") : tr("Importēt no {folder}", { folder })}
 					</button>
 				)}

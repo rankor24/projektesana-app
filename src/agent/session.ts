@@ -80,6 +80,8 @@ export interface SessionDeps {
 	toolsServer: (env: Record<string, string>) => McpLaunchSpec;
 	/** the Revit MCP server, when configured; null = not connected */
 	revit: () => ToolServer | null;
+	/** whether at least one live Revit session is currently running; absent = treat revit() !== null as connected */
+	revitLive?: () => boolean;
 	ctx: Omit<ToolCtx, "projectId" | "runDir" | "agent" | "thread">;
 	/** the specialists the agent may delegate to (task 8.15); the shipped ones when absent */
 	agents?: () => AgentSpec[];

@@ -10,9 +10,10 @@ import { after, before, test } from "node:test";
 import { connectMcpServers } from "../src/agent/pi/mcp.ts";
 import { toolsSessionRules } from "../src/agent/tools/revit-commands.ts";
 import { ProjectStore } from "../src/core/store.ts";
-import { RevitClient, launchSpec } from "../src/revit/client.ts";
-import { projectSession, workDir } from "../src/revit/revision.ts";
-import { choiceFile, pickSession, SessionRefused } from "../src/revit/target.ts";
+import { RevitClient, launchSpec, type RevitCaller } from "../src/revit/client.ts";
+import { makeWorkCopy, projectSession, workDir } from "../src/revit/revision.ts";
+import { readLocalRevitInstances } from "../src/revit/registry.ts";
+import { choiceFile, clearSelectedSession, pickSession, SessionRefused } from "../src/revit/target.ts";
 import { tmp } from "./helpers.ts";
 
 const serverJs = join(import.meta.dirname, "..", "resources", "revit-mcp", "node-server", "build", "index.js");
@@ -158,4 +159,57 @@ test("25.1 the agent's own Revit server, new in every message, is put on the sam
 	} finally {
 		await mcp.close();
 	}
+});
+
+test("25.1 local registry fast-path caches select_revit_instance per connection and re-selects when the working copy moves", async () => {
+	open([a, OTHER], [b, work()]);
+	const calls: string[] = [];
+	const mockCaller: RevitCaller = {
+		call: async (tool, args) => {
+			calls.push(`${tool}:${JSON.stringify(args ?? {})}`);
+			if (tool === "select_revit_instance") return `Selected: pid ${(args as { pid: number }).pid}`;
+			throw new Error("list_revit_instances should not be called when local registry resolves the PID");
+		},
+	};
+	const pick = pickSession(() => ({ choice: null, isWork: (p) => p === work() }), undefined, { local: () => readLocalRevitInstances(registry) });
+	await pick(mockCaller);
+	await pick(mockCaller);
+	assert.deepEqual(calls, [`select_revit_instance:{"pid":${b.pid}}`]);
+
+	// Working copy moves to session a -> re-selects once, then caches again
+	open([a, work()], [b, OTHER]);
+	await pick(mockCaller);
+	await pick(mockCaller);
+	assert.deepEqual(calls, [`select_revit_instance:{"pid":${b.pid}}`, `select_revit_instance:{"pid":${a.pid}}`]);
+
+	clearSelectedSession(mockCaller);
+	await pick(mockCaller);
+	assert.equal(calls.length, 3);
+});
+
+test("25.1 background-tab working copy names the session and forbids revit_save_copy; makeWorkCopy refuses cross-project _WORK.rvt", async () => {
+	mkdirSync(registry, { recursive: true });
+	const bgDoc = { title: "XY_AR_WORK", path: work(), isFamily: false };
+	const otherDoc = { title: "ZZ_AR", path: OTHER, isFamily: false };
+	writeFileSync(join(registry, `${a.pid}.json`), JSON.stringify({ schema: 1, pid: a.pid, host: "127.0.0.1", port: a.port, revitVersion: "2026", activeDocument: otherDoc, activeView: "1", documents: [otherDoc, bgDoc], updatedAt: new Date().toISOString() }), "utf8");
+	writeFileSync(join(registry, `${b.pid}.json`), JSON.stringify({ schema: 1, pid: b.pid, host: "127.0.0.1", port: b.port, revitVersion: "2026", activeDocument: otherDoc, activeView: "1", documents: [otherDoc], updatedAt: new Date().toISOString() }), "utf8");
+
+	const pick = pickSession(() => ({ choice: null, isWork: (p) => p === work() }), undefined, { local: () => readLocalRevitInstances(registry) });
+	await assert.rejects(
+		pick({ call: async () => "" }),
+		(e: Error) => e instanceof SessionRefused && e.message.includes(`pid ${a.pid}`) && /fona cilnē/.test(e.message) && /netaisi jaunu darba kopiju/.test(e.message),
+	);
+
+	// makeWorkCopy refuses saving another project's _WORK.rvt into BD999's work folder
+	const foreignWork = join(dir, "projects", "BD998", "work", "BD998_WORK.rvt");
+	const fakeRevit: RevitCaller = {
+		call: async (_tool, args) => {
+			const nonce = ((args as { parameters?: string[] } | undefined)?.parameters ?? [])[0] ?? "";
+			return `Result: ${JSON.stringify({
+				success: true,
+				result: JSON.stringify({ nonce, value: { title: "BD998_WORK", path: foreignWork, isFamily: false, isWorkshared: false } }),
+			})}`;
+		},
+	};
+	await assert.rejects(makeWorkCopy(ProjectStore.load(projectsDir, "BD999"), fakeRevit), /cita projekta darba kopija/);
 });

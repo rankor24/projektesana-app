@@ -66,13 +66,13 @@ export function agentHandlers(d: { settings: AppSettings; /** the synced skills 
 		if (next.some((x, k) => x !== departments[k])) d.settings.saveDepartments(next);
 	};
 	/** The save of the page, and of the team import: every check on the whole list, then the file. A masked MCP secret is swapped for the saved value first. */
-	const saveList = (specs: AgentSpec[]): AgentSpec[] => {
+	const saveList = (specs: AgentSpec[], opts?: { pendingRoles?: ReadonlyMap<string, string>; skills?: SkillInfo[] }): AgentSpec[] => {
 		const out: AgentSpec[] = [];
-		const saved = d.settings.agentSpecs().specs;
+		const { specs: saved } = d.settings.agentSpecs();
 		// the names in mayMessage / acceptsFrom (and `check.agent`) are checked against the list being saved (and the lead)
 		const ids = specs.map((s) => (typeof s?.id === "string" ? s.id.trim() : ""));
 		// an empty or blank file is no role: the agent would run with nothing
-		const roleExists = (id: string) => (readRole(d.settings.dir, id) ?? "").trim() !== "";
+		const roleExists = (id: string) => (opts?.pendingRoles?.get(id) ?? readRole(d.settings.dir, id) ?? "").trim() !== "";
 		for (const raw of specs) {
 			const mcp = restoreSecrets(Array.isArray((raw as Partial<AgentSpec>)?.mcp) ? (raw as AgentSpec).mcp : undefined, saved.find((x) => x.id === (raw as AgentSpec)?.id)?.mcp);
 			const v = validateSpec(mcp ? { ...raw, mcp } : raw, levelOf, known, ids, roleExists);
@@ -82,18 +82,30 @@ export function agentHandlers(d: { settings: AppSettings; /** the synced skills 
 			if (out.some((o) => o.id === v.spec.id)) throw new Error(`Identifikators ${v.spec.id} atkārtojas.`);
 			out.push(v.spec);
 		}
-		// the standing text is read from the role file, and a process adds its status and card: this is the most the agent's runs will carry
-		const skills = library();
+		// the standing text is read from the role file (or pending text not yet written), and a process adds its status and card: this is the most the agent's runs will carry.
+		// Like holds() and the lead check, an already-saved specialist over the cap may still be trimmed or kept unchanged while another agent is saved.
+		const skills = opts?.skills ?? library();
 		for (const spec of out) {
-			const n = fixedOf(spec, out, {}, skills);
-			if (n > SPECIALIST_FIXED_MAX) throw new Error(`Aģenta ${spec.id} pastāvīgais konteksts ir ${n} tokeni (limits ${SPECIALIST_FIXED_MAX}).`);
+			const pending = opts?.pendingRoles?.get(spec.id);
+			const n = fixedOf(spec, out, pending !== undefined ? { roleText: { id: spec.id, text: pending } } : {}, skills);
+			if (n > SPECIALIST_FIXED_MAX) {
+				const prev = saved.find((x) => x.id === spec.id);
+				if (!prev || n > fixedOf(prev, saved, {}, skills)) throw new Error(`Aģenta ${spec.id} pastāvīgais konteksts ir ${n} tokeni (limits ${SPECIALIST_FIXED_MAX}).`);
+			}
 		}
-		// each added specialist adds a roster line to the lead's text: the lead is measured with the new list, as the 0.6 guard measures it (R49).
-		// A save that does not make the lead heavier always goes through, so a list already over the cap (a skills sync adds to the lead) can still be
-		// trimmed; only a save that crosses the cap, or adds to a lead already over it, is refused.
-		const leadOf = (list: AgentSpec[]) => fixedTokens(null, { appDir: d.settings.dir, userName: d.settings.get().userName, specs: list, skills, knowledge: "" }, declarationTokens(null));
+		// each added specialist adds a roster line to the lead's text: check only the lead's standing text (what team settings and skills control),
+		// leaving out the app's own built-in tool declarations (declarationTokens(null)) so adding app tools never blocks team import or agent saves (R49).
+		// A save that does not make the lead heavier always goes through, so a list already over the cap can still be trimmed;
+		// only a save that crosses the cap, or adds to a lead already over it, is refused.
+		const leadOf = (list: readonly AgentSpec[]) => fixedTokens(null, { appDir: d.settings.dir, userName: d.settings.get().userName, specs: list, skills, knowledge: "" }, 0);
 		const lead = leadOf(out);
-		if (lead > LEAD_FIXED_MAX && lead > leadOf(d.settings.agentSpecs().specs)) throw new Error(`Galvenā aģenta pastāvīgais konteksts būtu ${lead} tokeni (limits ${LEAD_FIXED_MAX}). Saīsini aģentu aprakstus vai noņem kādu aģentu.`);
+		if (lead > LEAD_FIXED_MAX && lead > leadOf(saved)) throw new Error(`Galvenā aģenta pastāvīgais konteksts būtu ${lead} tokeni (limits ${LEAD_FIXED_MAX}). Saīsini aģentu aprakstus vai noņem kādu aģentu.`);
+		if (opts?.pendingRoles) {
+			for (const spec of out) {
+				const text = opts.pendingRoles.get(spec.id);
+				if (text !== undefined) writeRole(d.settings.dir, spec.id, text);
+			}
+		}
 		d.settings.saveAgentSpecs(out);
 		pruneLeads(out);
 		return out;
@@ -176,13 +188,15 @@ export function agentHandlers(d: { settings: AppSettings; /** the synced skills 
 				const have = new Set(listSkills(d.skillsDir ?? "", office).map((x) => x.name));
 				const r = importSkills(plan.skillsRoot, office, d.skillsDir, (name) => have.has(name));
 				report.skills = { ...report.skills, imported: r.imported, refused: r.refused };
+				const refused = new Set(r.refused.map((x) => x.name));
 				const all = [...new Set([...plan.common, ...plan.roles.flatMap((x) => x.skills)])];
-				report.skills.kept = all.filter((n) => have.has(n));
+				report.skills.kept = all.filter((n) => have.has(n) && !refused.has(n));
 			}
 			// 2. the agents. All the roles go in one save (one measurement of the whole list); only if that is refused is each role tried alone, so a role that cannot be saved
-			// (a text over the limit, a context over the limit) is skipped with its reason and the others still go in
+			// (a text over the limit, a context over the limit) is skipped with its reason and the others still go in. Role files are written only once the save passes.
 			const start = d.settings.agentSpecs().specs;
-			const inLibrary = new Set(library().map((x) => x.name));
+			const lib = library();
+			const inLibrary = new Set(lib.map((x) => x.name));
 			const common = plan.common.filter((n) => inLibrary.has(n));
 			const departments = d.settings.departments().departments;
 			// a name the library does not have (a refused skill) is not assigned; the tools and the synced Revit skills each role gets are the ones that exist (shared/fleet-defaults.ts)
@@ -193,7 +207,6 @@ export function agentHandlers(d: { settings: AppSettings; /** the synced skills 
 				report.skipped.push({ id: role.id, why: `Lomas teksts ${role.text.length} zīmes (limits ${ROLE_MAX}).` });
 				return false;
 			});
-			for (const role of writable) writeRole(d.settings.dir, role.id, role.text);
 			const put = (list: AgentSpec[], spec: AgentSpec) => (list.some((x) => x.id === spec.id) ? list.map((x) => (x.id === spec.id ? spec : x)) : [...list, spec]);
 			const note = (before: readonly AgentSpec[], spec: AgentSpec) => {
 				(before.some((x) => x.id === spec.id) ? report.updated : report.created).push(spec.id);
@@ -201,14 +214,15 @@ export function agentHandlers(d: { settings: AppSettings; /** the synced skills 
 			};
 			try {
 				const all = writable.reduce((list, role) => put(list, specOf(list, role)), start);
-				saveList(all);
+				const pendingRoles = new Map(writable.map((role) => [role.id, role.text]));
+				saveList(all, { pendingRoles, skills: lib });
 				for (const role of writable) note(start, all.find((x) => x.id === role.id)!);
 			} catch {
 				let current = start;
 				for (const role of writable) {
 					try {
 						const spec = specOf(current, role);
-						const next = saveList(put(current, spec));
+						const next = saveList(put(current, spec), { pendingRoles: new Map([[role.id, role.text]]), skills: lib });
 						note(current, spec);
 						current = next;
 					} catch (e) {
@@ -217,7 +231,7 @@ export function agentHandlers(d: { settings: AppSettings; /** the synced skills 
 				}
 			}
 			// skills still waiting for the user's mark (Prasmes): an agent is told about a ready skill only
-			const states = new Map(library().map((x) => [x.name, x.state]));
+			const states = new Map(lib.map((x) => [x.name, x.state]));
 			report.skills.notReady = [...new Set([...plan.common, ...plan.roles.flatMap((x) => x.skills)])].filter((n) => states.get(n) === "draft").length;
 			d.settings.set({ teamFolder: folder.trim() });
 			return report;

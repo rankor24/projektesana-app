@@ -6,12 +6,20 @@ import type { RevitCaller } from "./client.js";
 export const SQFT_TO_M2 = 0.09290304;
 export const FT_TO_MM = 304.8;
 
+export interface RevitInstanceDocument {
+	title: string;
+	path: string | null;
+	isFamily?: boolean;
+}
+
 export interface RevitInstance {
 	pid: number;
+	port?: number;
 	version: string;
 	document: string | null;
 	documentPath: string | null;
 	activeView: string | null;
+	documents?: RevitInstanceDocument[];
 }
 
 export interface RevitRoom {
@@ -56,7 +64,7 @@ export interface PendingRevit {
 export function parseInstances(text: string): { selectedPid: number | null; instances: RevitInstance[]; pending: PendingRevit[]; note: string | null } {
 	const j = json(text) as {
 		selectedPid?: number | null;
-		instances?: { pid: number; revitVersion?: string; activeDocument?: { title?: string; path?: string } | null; activeView?: string | null }[];
+		instances?: { pid: number; port?: number; revitVersion?: string; activeDocument?: { title?: string; path?: string } | null; activeView?: string | null; documents?: { title?: string; path?: string; isFamily?: boolean }[] }[];
 		// servers since 2026-11-30: Revits still loading, and those with MCP switched off
 		loading?: { pid: number; revitVersion?: string | null; note?: string }[];
 		off?: { pid: number; revitVersion?: string | null; reason?: string | null }[];
@@ -64,7 +72,23 @@ export function parseInstances(text: string): { selectedPid: number | null; inst
 	};
 	return {
 		selectedPid: j.selectedPid ?? null,
-		instances: (j.instances ?? []).map((x) => ({ pid: x.pid, version: x.revitVersion ?? "", document: x.activeDocument?.title ?? null, documentPath: x.activeDocument?.path ?? null, activeView: x.activeView ?? null })),
+		instances: (j.instances ?? []).map((x) => ({
+			pid: x.pid,
+			...(typeof x.port === "number" ? { port: x.port } : {}),
+			version: x.revitVersion ?? "",
+			document: x.activeDocument?.title ?? null,
+			documentPath: x.activeDocument?.path ?? null,
+			activeView: x.activeView ?? null,
+			...(Array.isArray(x.documents)
+				? {
+						documents: x.documents.map((d) => ({
+							title: d.title ?? "",
+							path: d.path ?? null,
+							...(typeof d.isFamily === "boolean" ? { isFamily: d.isFamily } : {}),
+						})),
+					}
+				: {}),
+		})),
 		pending: [
 			...(j.loading ?? []).map((x) => ({ pid: x.pid, state: "loading" as const, version: x.revitVersion ?? null, note: x.note ?? `pid ${x.pid}: ielādējas` })),
 			...(j.off ?? []).map((x) => ({ pid: x.pid, state: "off" as const, version: x.revitVersion ?? null, note: `pid ${x.pid}: MCP izslēgts (${x.reason ?? "lentē"})` })),
