@@ -450,7 +450,8 @@ export interface SheetDiffRow {
 	b: number;
 	sheetNo: string | null;
 	summary: string[];
-	where: { x: number; y: number }[];
+	/** every change with where it is on A's page (shared/sheet-changes.ts); summary[i] is changes[i].text */
+	changes: import("./sheet-changes.js").SheetChangeRow[];
 	frameA: { x0: number; y0: number; x1: number; y1: number } | null;
 	frameB: { x0: number; y0: number; x1: number; y1: number } | null;
 }

@@ -5,7 +5,7 @@
 // model are numbered dots in 3D, listed beside the view; a click on a dot or a row flies back to the pin.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Markup, Pin, PinTarget } from "../../core/model";
-import { MarkupDraw, MarkupShapes, MarkupTools } from "./Markup";
+import { MarkupDraw, MarkupShapes } from "./Markup";
 import { pageMarks, paneSurface, usePageMarks } from "../page-marks";
 import { elementFocus, isBimcraftMessage, sketchFocus, type BimcraftItem, type BimcraftToHost, type HostToBimcraft, type PinMarker } from "../../shared/bimcraft-protocol";
 import { followerOf } from "../../shared/viewer";

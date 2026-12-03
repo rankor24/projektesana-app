@@ -12,6 +12,7 @@ import { ui, useUi } from "../state";
 import { Badge, Empty, Err, useLoad } from "../ui";
 import { tr, trDyn } from "../i18n";
 import { lastPair, type DrawingFile, type PdfDwgState } from "../../shared/drawing-sets";
+import { countByKind, KIND_LABEL as SHEET_KIND } from "../../shared/sheet-changes";
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -200,7 +201,8 @@ export function VersSheets() {
 							{(rows.data ?? []).map((r, i) => (
 								<tr key={i}>
 									<td className="mono small">{r.sheetNo ?? tr("lpp. {a}", { a: r.a })}</td>
-									<td className="small">{r.summary.length ? r.summary.join("; ") : <span className="dim">{tr("nemainīta")}</span>}</td>
+									{/* counts by kind: a reissued sheet has thousands of changes, their sentences are in the compare tab's list */}
+									<td className="small">{r.changes.length ? countByKind(r.changes).map((c) => `${c.n} ${trDyn(SHEET_KIND[c.kind]).toLowerCase()}`).join(" · ") : <span className="dim">{tr("nemainīta")}</span>}</td>
 								</tr>
 							))}
 						</tbody>

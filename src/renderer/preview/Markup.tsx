@@ -4,9 +4,7 @@
 import { useRef, useState } from "react";
 import type { Markup } from "../../core/model";
 import { MAX_FREE_POINTS } from "../../shared/pins-view";
-import { tr } from "../i18n";
 
-export const SHAPE_LABEL: Record<Markup["shape"], string> = { line: tr("Līnija"), circle: tr("Aplis"), rect: tr("Taisnstūris"), free: tr("Zīmēt") };
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
 function shapeEl(m: Markup, key: number, color: string) {
@@ -67,20 +65,5 @@ export function MarkupDraw({ shape, onDone }: { shape: Markup["shape"]; onDone: 
 	);
 }
 
-/** The tool buttons: one per shape; pressing the active one turns drawing off. */
-export function MarkupTools({ shape, setShape, count, onClear }: { shape: Markup["shape"] | null; setShape: (s: Markup["shape"] | null) => void; count: number; onClear: () => void }) {
-	return (
-		<>
-			{(Object.keys(SHAPE_LABEL) as Markup["shape"][]).map((s) => (
-				<button key={s} className={shape === s ? "primary" : ""} title={tr("{v}: velc skatā; atzīmējums tiek pie nākamās piezīmes", { v: SHAPE_LABEL[s] })} onClick={() => setShape(shape === s ? null : s)}>
-					{SHAPE_LABEL[s]}
-				</button>
-			))}
-			{count > 0 && (
-				<button className="ghost small" onClick={onClear} title={tr("Dzēst vēl nesaglabātos atzīmējumus")}>
-					× {count}
-				</button>
-			)}
-		</>
-	);
-}
+// No word buttons for the shapes: line, circle, rectangle and draw are the comment tool column's (CommentTools ViewerTools),
+// on every view that draws marks (PDF page, sheet compare, 3D model). A view puts its setShape there through viewer-actions.ts.

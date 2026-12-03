@@ -15,7 +15,8 @@ import { listModels } from "../../sources/models.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { diffIfc } from "../../sources/ifc-diff.js";
 import { bimcraftStatus } from "../bimcraft-status.js";
-import { pairPages, diffPages, readSheet, whereOnA } from "../../sources/sheets/vector-diff.js";
+import { pairPages, diffPages, readSheet } from "../../sources/sheets/vector-diff.js";
+import { diffSheetsOffThread } from "../../sources/sheets/diff-run.js";
 import { describeMatch, itemsFromPage, traceItem, type TraceModel } from "../../sources/sheets/trace.js";
 import { withTraceModel } from "../../sources/ifc-trace-model.js";
 import { insideBase } from "../../sources/tree.js";
@@ -95,13 +96,11 @@ export function compareHandlers(d: { registry: Registry; bimcraftApp: string; op
 			return { topics: incoming.length, byDiscipline: r.byDiscipline, notes: r.notes };
 		},
 		"sheets.bytes": (id, ref) => refBytes(d.registry.store(id), ref, /\.pdf$/i),
-		"sheets.diff": async (id, a, b) => {
+		// in a worker thread (pdfjs and the diff of a large sheet take seconds: on this thread the whole app stood still), and
+		// remembered by content, so the Lapu izmaiņas list and the compare tab share one run
+		"sheets.diff": (id, a, b) => {
 			const store = d.registry.store(id);
-			const [pa, pb] = await Promise.all([readSheet(refBytes(store, a, /\.pdf$/i)), readSheet(refBytes(store, b, /\.pdf$/i))]);
-			return pairPages(pa, pb).map(([x, y]) => {
-				const r = diffPages(x, y);
-				return { a: r.a, b: r.b, sheetNo: r.sheetNo, summary: r.summary, where: r.changes.map((c) => whereOnA(c, x)), frameA: x.frame, frameB: y.frame };
-			});
+			return diffSheetsOffThread(refBytes(store, a, /\.pdf$/i), refBytes(store, b, /\.pdf$/i));
 		},
 		"sheets.trace": async (id, a, b, newIfc, oldIfc) => {
 			const store = d.registry.store(id);

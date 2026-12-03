@@ -6,6 +6,8 @@
 // frame (the largest rectangle of stroked lines): coordinates become millimetres from the frame's corner, scaled to A's
 // frame, so a sheet re-plotted with another margin or paper size still lines up.
 import { pdfGeometry, type Segment } from "../extract/kl-geometry.js";
+import type { SheetDiffRow } from "../../shared/api.js";
+import type { SheetChangeRow } from "../../shared/sheet-changes.js";
 
 export interface PageText {
 	str: string;
@@ -105,6 +107,41 @@ const direction = (s: Segment) => {
 	return ((a % Math.PI) + Math.PI) % Math.PI;
 };
 
+/**
+ * A bucket grid over points: what lies within one cell of a point is in the 3×3 cells around it. The diff used to test every
+ * line of A against every line of B (two sheets of 30 000 lines: 900 million tests on the app's main thread, the whole window
+ * stood still); with the grid each line looks at its few neighbours.
+ */
+class Grid<T> {
+	private cells = new Map<string, T[]>();
+	constructor(private cell: number) {}
+	private key = (cx: number, cy: number) => `${cx},${cy}`;
+	add(x: number, y: number, v: T) {
+		const k = this.key(Math.floor(x / this.cell), Math.floor(y / this.cell));
+		const l = this.cells.get(k);
+		if (l) l.push(v);
+		else this.cells.set(k, [v]);
+	}
+	*around(x: number, y: number): Generator<T> {
+		const cx = Math.floor(x / this.cell);
+		const cy = Math.floor(y / this.cell);
+		for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) yield* this.cells.get(this.key(cx + i, cy + j)) ?? [];
+	}
+}
+
+const mid = (s: Segment): [number, number] => [(s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2];
+
+/** Segments indexed by their midpoint: two lines that are `near` have midpoints within 2·tol, so a 2·tol cell finds them. */
+function segGrid(segs: Segment[], tol: number): Grid<Segment> {
+	const g = new Grid<Segment>(tol * 2);
+	for (const s of segs) g.add(...mid(s), s);
+	return g;
+}
+const hasNear = (s: Segment, g: Grid<Segment>, tol: number) => {
+	for (const t of g.around(...mid(s))) if (near(s, t, tol)) return true;
+	return false;
+};
+
 export function diffPages(a: SheetPage, b: SheetPage, tol = 0.3): PageDiff {
 	const al = aligner(a, b);
 	const bSegs = b.segments.map((s) => {
@@ -116,39 +153,88 @@ export function diffPages(a: SheetPage, b: SheetPage, tol = 0.3): PageDiff {
 		const [x, y] = al(t.x, t.y);
 		return { ...t, x, y };
 	});
-	const aKeys = new Map(a.segments.map((s) => [segKey(s, tol), s]));
-	const bKeys = new Map(bSegs.map((s) => [segKey(s, tol), s]));
-	let removed = a.segments.filter((s) => !bKeys.has(segKey(s, tol)) && !bSegs.some((t) => near(s, t, tol)));
-	let added = bSegs.filter((s) => !aKeys.has(segKey(s, tol)) && !a.segments.some((t) => near(s, t, tol)));
+	const aKeys = new Set(a.segments.map((s) => segKey(s, tol)));
+	const bKeys = new Set(bSegs.map((s) => segKey(s, tol)));
+	const aGrid = segGrid(a.segments, tol);
+	const bGrid = segGrid(bSegs, tol);
+	const removed = a.segments.filter((s) => !bKeys.has(segKey(s, tol)) && !hasNear(s, bGrid, tol));
+	const added = bSegs.filter((s) => !aKeys.has(segKey(s, tol)) && !hasNear(s, aGrid, tol));
 	const changes: SheetChange[] = [];
-	// a removed line and an added line of the same length and direction: the line moved
-	for (const r of [...removed]) {
-		const m = added.find((x) => Math.abs(len(x) - len(r)) <= tol && Math.abs(direction(x) - direction(r)) < 0.01);
-		if (!m) continue;
-		const dx = Math.round(((m.x1 + m.x2) / 2 - (r.x1 + r.x2) / 2) * 100) / 100;
-		const dy = Math.round(((m.y1 + m.y2) / 2 - (r.y1 + r.y2) / 2) * 100) / 100;
-		changes.push({ kind: "line-moved", from: r, to: m, dx, dy, length: Math.round(len(r) * 100) / 100 });
-		removed = removed.filter((x) => x !== r);
-		added = added.filter((x) => x !== m);
+	// a removed line and an added line of the same length and direction: the line moved. Of those, the NEAREST one (the first
+	// one anywhere on the sheet paired a short line with its twin across the page: "moved by 226 mm"). Added lines are kept in
+	// buckets of length × direction, so each removed line looks only at its own kind.
+	const DIR = 0.01;
+	const kindKey = (l: number, d: number) => `${l},${d}`;
+	const byKind = new Map<string, Segment[]>();
+	for (const s of added) {
+		const k = kindKey(Math.round(len(s) / tol), Math.round(direction(s) / DIR));
+		const l = byKind.get(k);
+		if (l) l.push(s);
+		else byKind.set(k, [s]);
 	}
-	for (const s of removed) changes.push({ kind: "line-removed", seg: s, length: Math.round(len(s) * 100) / 100 });
-	for (const s of added) changes.push({ kind: "line-added", seg: s, length: Math.round(len(s) * 100) / 100 });
+	const taken = new Set<Segment>();
+	const movedFrom = new Set<Segment>();
+	for (const r of removed) {
+		const lr = len(r);
+		const dr = direction(r);
+		const [rx, ry] = mid(r);
+		let best: Segment | null = null;
+		let bestD = Infinity;
+		const lk = Math.round(lr / tol);
+		const dk = Math.round(dr / DIR);
+		// direction wraps at π: a line at 179.9° and one at 0.1° point the same way
+		const dks = [dk - 1, dk, dk + 1, dk - Math.round(Math.PI / DIR), dk + Math.round(Math.PI / DIR)];
+		for (let i = -1; i <= 1; i++)
+			for (const d of dks)
+				for (const x of byKind.get(kindKey(lk + i, d)) ?? []) {
+					if (taken.has(x) || Math.abs(len(x) - lr) > tol) continue;
+					const dd = Math.abs(direction(x) - dr);
+					if (Math.min(dd, Math.PI - dd) >= DIR) continue;
+					const [mx, my] = mid(x);
+					const dist = Math.hypot(mx - rx, my - ry);
+					if (dist < bestD) (best = x), (bestD = dist);
+				}
+		if (!best) continue;
+		const m = best;
+		const dx = Math.round(((m.x1 + m.x2) / 2 - rx) * 100) / 100;
+		const dy = Math.round(((m.y1 + m.y2) / 2 - ry) * 100) / 100;
+		changes.push({ kind: "line-moved", from: r, to: m, dx, dy, length: Math.round(lr * 100) / 100 });
+		taken.add(m);
+		movedFrom.add(r);
+	}
+	for (const s of removed) if (!movedFrom.has(s)) changes.push({ kind: "line-removed", seg: s, length: Math.round(len(s) * 100) / 100 });
+	for (const s of added) if (!taken.has(s)) changes.push({ kind: "line-added", seg: s, length: Math.round(len(s) * 100) / 100 });
 
+	// texts: by string and by place, each through an index (the lowest free index wins, as the plain scan did)
 	const used = new Set<number>();
 	const tTol = 1;
+	const byStr = new Map<string, number[]>();
+	const tGrid = new Grid<number>(tTol);
+	bTexts.forEach((u, i) => {
+		const l = byStr.get(u.str);
+		if (l) l.push(i);
+		else byStr.set(u.str, [i]);
+		tGrid.add(u.x, u.y, i);
+	});
+	const first = (it: Iterable<number>, ok: (i: number) => boolean) => {
+		let m = -1;
+		for (const i of it) if (!used.has(i) && (m < 0 || i < m) && ok(i)) m = i;
+		return m;
+	};
 	for (const t of a.texts) {
-		const same = bTexts.findIndex((u, i) => !used.has(i) && u.str === t.str && Math.hypot(u.x - t.x, u.y - t.y) <= tTol);
+		const close = (i: number) => Math.hypot(bTexts[i].x - t.x, bTexts[i].y - t.y) <= tTol;
+		const same = first(byStr.get(t.str) ?? [], close);
 		if (same >= 0) {
 			used.add(same);
 			continue;
 		}
-		const at = bTexts.findIndex((u, i) => !used.has(i) && Math.hypot(u.x - t.x, u.y - t.y) <= tTol);
+		const at = first(tGrid.around(t.x, t.y), close);
 		if (at >= 0 && DIMENSION.test(t.str) && DIMENSION.test(bTexts[at].str)) {
 			used.add(at);
 			changes.push({ kind: "dimension-changed", from: t, to: bTexts[at] });
 			continue;
 		}
-		const moved = bTexts.findIndex((u, i) => !used.has(i) && u.str === t.str);
+		const moved = first(byStr.get(t.str) ?? [], () => true);
 		if (moved >= 0) {
 			used.add(moved);
 			changes.push({ kind: "text-moved", from: t, to: bTexts[moved] });
@@ -197,10 +283,34 @@ export function pairPages(a: SheetPage[], b: SheetPage[]): [SheetPage, SheetPage
 	return pairs;
 }
 
-/** Where a change sits on A's page, as page fractions (top-left origin) for a pin. */
-export function whereOnA(c: SheetChange, a: SheetPage): { x: number; y: number } {
-	const p = c.kind === "line-moved" ? { x: (c.from.x1 + c.from.x2) / 2, y: (c.from.y1 + c.from.y2) / 2 } : "seg" in c ? { x: (c.seg.x1 + c.seg.x2) / 2, y: (c.seg.y1 + c.seg.y2) / 2 } : "from" in c ? c.from : c.text;
-	return { x: Math.min(1, Math.max(0, p.x / a.sizeMm.w)), y: Math.min(1, Math.max(0, 1 - p.y / a.sizeMm.h)) };
+/** One change as a list row: its sentence and where it is on A's page, in page fractions (top-left origin). */
+export function changeRow(c: SheetChange, a: SheetPage): SheetChangeRow {
+	const f = (v: number) => Math.round(v * 1e5) / 1e5;
+	const pt = (x: number, y: number) => [f(x / a.sizeMm.w), f(1 - y / a.sizeMm.h)];
+	const seg = (s: Segment) => [...pt(s.x1, s.y1), ...pt(s.x2, s.y2)];
+	const text = describe(c);
+	switch (c.kind) {
+		case "line-moved":
+			return { kind: c.kind, text, at: seg(c.from), to: seg(c.to), shift: [c.dx, c.dy] };
+		case "line-added":
+		case "line-removed":
+			return { kind: c.kind, text, at: seg(c.seg) };
+		case "text-moved":
+			return { kind: c.kind, text, at: pt(c.from.x, c.from.y), to: pt(c.to.x, c.to.y), shift: [Math.round((c.to.x - c.from.x) * 100) / 100, Math.round((c.to.y - c.from.y) * 100) / 100] };
+		case "dimension-changed":
+			return { kind: c.kind, text, at: pt(c.from.x, c.from.y), to: pt(c.to.x, c.to.y) };
+		case "text-added":
+		case "text-removed":
+			return { kind: c.kind, text, at: pt(c.text.x, c.text.y) };
+	}
+}
+
+/** The compare list of two issues: every sheet pair with its changes (what sheets.diff answers). */
+export function sheetRows(pa: SheetPage[], pb: SheetPage[]): SheetDiffRow[] {
+	return pairPages(pa, pb).map(([x, y]) => {
+		const r = diffPages(x, y);
+		return { a: r.a, b: r.b, sheetNo: r.sheetNo, summary: r.summary, changes: r.changes.map((c) => changeRow(c, x)), frameA: x.frame, frameB: y.frame };
+	});
 }
 
 export async function diffSheets(a: Uint8Array, b: Uint8Array): Promise<PageDiff[]> {
