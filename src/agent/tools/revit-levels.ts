@@ -71,10 +71,17 @@ export const REVIT_LEVELS: Record<string, Level> = {
 	delete_element: "confirm",
 	// C# in the active working copy, when no tool covers the need (rule 1); a document switch, save-as or close is refused by its arguments (levels.ts revitCodeBlock)
 	send_code_to_revit: "confirm",
-	// point clouds (2.32.0): the BD Point Cloud add-in's features with arguments (revit-mcp commandset Services/PointCloud, the same code as the ribbon). The list and the plane fit only read;
+	// point clouds (2.32.0+): the BD Point Cloud add-in's features with arguments (revit-mcp commandset Services/PointCloud, the same code as the ribbon).
+	// List, plane fit, and the 6 Scan-to-BIM & QA analysis tools only read;
 	// linking, the colour mode, aligning (step 1 computes, step 2 applies), the deviation colours and the clip regions change the model or a view: working copy only, like every change
 	pointcloud_list: "read",
 	pointcloud_plane_fit: "read",
+	pointcloud_detect_levels: "read",
+	pointcloud_fit_wall: "read",
+	pointcloud_find_openings: "read",
+	pointcloud_fit_pipe: "read",
+	pointcloud_diff_clouds: "read",
+	pointcloud_clash_check: "read",
 	pointcloud_link: "confirm",
 	pointcloud_color_mode: "confirm",
 	pointcloud_align: "confirm",

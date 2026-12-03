@@ -29,9 +29,10 @@ const EXPERT = [
 	"viewer_fly_to", "viewer_select", "viewer_isolate", "viewer_colour", "viewer_split", "write_document", "docx_apply", "run_check", "convert_file", "archive_extract",
 ];
 
-/** 2.32.0: point clouds (the BD Point Cloud features as Revit MCP tools). Every role that reads Revit lists the clouds and fits a plane to the scan (flatness, slope, plumb);
+/** 2.32.0+: point clouds (the BD Point Cloud features as Revit MCP tools). Every role that reads Revit lists the clouds, fits planes, and runs Scan-to-BIM & QA reads;
  *  the modellers link scans, colour them, align a cloud, colour their elements by the scan's deviation and edit the clip regions. */
-const POINTCLOUD_READ = ["pointcloud_list", "pointcloud_plane_fit"];
+const NEW_POINTCLOUD_READ = ["pointcloud_detect_levels", "pointcloud_fit_wall", "pointcloud_find_openings", "pointcloud_fit_pipe", "pointcloud_diff_clouds", "pointcloud_clash_check"];
+const POINTCLOUD_READ = ["pointcloud_list", "pointcloud_plane_fit", ...NEW_POINTCLOUD_READ];
 const POINTCLOUD_WORK = ["pointcloud_link", "pointcloud_color_mode", "pointcloud_align", "pointcloud_deviation", "pointcloud_clips"];
 
 /** Reading a live Revit model: the Revit MCP's reading tools and the app's own `revit_*` readers (views, models, view settings, schedules, parameters, geometry). All within `run`. */
@@ -197,6 +198,8 @@ export const FLEET_ADDITIONS: FleetAddition[] = [
 	// 2.32.0: point clouds. Every role that reads Revit lists clouds and fits planes; the modellers link, colour, align, check deviation and edit clip regions
 	{ marker: ".fleet-setup-18", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, POINTCLOUD_READ])), needs: ["get_current_view_info"], confirm: false },
 	{ marker: ".fleet-setup-19", tools: Object.fromEntries(MODELLERS.map((id) => [id, POINTCLOUD_WORK])), needs: ["operate_element"], confirm: true },
+	// Scan-to-BIM & QA read tools added after 2.32.0: existing fleets that already have .fleet-setup-18 receive the 6 new read tools without repeating step 18
+	{ marker: ".fleet-setup-20", tools: Object.fromEntries(Object.entries(FLEET_DEFAULTS).filter(([, d]) => d.tools.includes("get_current_view_info")).map(([id]) => [id, NEW_POINTCLOUD_READ])), needs: ["get_current_view_info"], confirm: false },
 ];
 
 /** The skills an addition names that the library does not hold (yet): setupFleet then leaves the step and its marker for the next start, so a skill that
