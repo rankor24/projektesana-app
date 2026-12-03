@@ -81,7 +81,10 @@ export const ui = {
 		if (projectId) void call("projects.opened", projectId).catch(() => undefined);
 	},
 	/** Opens a file in the viewer (a tab; the same file again brings its tab forward). The viewer mirrors it back as `preview`. */
-	show: (preview: PreviewTarget) => {
+	show: (asked: PreviewTarget) => {
+		// every ask for a page turns the view there and marks its quote again, even when the tab was already "at" that page and
+		// the user had scrolled away (a citation clicked twice, two findings on one page); a caller may pass its own `jump`
+		const preview: PreviewTarget = asked?.kind === "source" && asked.page && asked.jump === undefined ? { ...asked, jump: Date.now() } : asked;
 		remember(state.projectId, preview);
 		if (showHook) showHook(preview);
 		else set({ preview });

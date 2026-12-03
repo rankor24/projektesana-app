@@ -694,6 +694,11 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .stl-bar.done { opacity: 0.5; }
 .stl-bar span { white-space: nowrap; }
 .textLayer .quote-hit { background: rgba(255, 196, 0, 0.5); border-radius: 2px; }
+/* a finding's cited places (cite.tsx): small links that open each document at the value */
+.cite-links { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0; }
+.cite-links button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+/* the quote on a scanned page, from OCR word boxes (PdfView): same yellow, a little air around the line */
+.pdf-page .quote-box { position: absolute; margin: -2px -3px; padding: 2px 3px; box-sizing: content-box; background: rgba(255, 196, 0, 0.35); outline: 2px solid rgba(255, 170, 0, 0.9); border-radius: 3px; pointer-events: none; z-index: 2; }
 .fact-card { position: absolute; top: 40px; right: 12px; width: 330px; max-height: 80%; overflow: auto; z-index: 9; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4); }
 .fact-value { font-size: 17px; font-weight: 600; }
 .coord-matrix td.cell { cursor: pointer; font-weight: 600; min-width: 90px; }

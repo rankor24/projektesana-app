@@ -162,6 +162,16 @@ export class ProjectStore {
 		atomicWrite(this.textFile(sha), JSON.stringify(t));
 	}
 
+	/** OCR words of one scanned page with their boxes (the viewer marks a quote on a scan): made once, on first ask */
+	readOcrWords(sha: string, page: number): { width: number; height: number; words: { text: string; x0: number; y0: number; x1: number; y1: number }[] } | null {
+		const f = join(this.dir, "text", `${sha}.p${page}.words.json`);
+		return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null;
+	}
+
+	writeOcrWords(sha: string, page: number, w: { width: number; height: number; words: { text: string; x0: number; y0: number; x1: number; y1: number }[] }) {
+		atomicWrite(join(this.dir, "text", `${sha}.p${page}.words.json`), JSON.stringify(w));
+	}
+
 	// ---- notes (Atmiņa): one markdown file per note ----
 
 	writeNote(n: Note): void {

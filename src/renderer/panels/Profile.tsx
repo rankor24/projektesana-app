@@ -7,6 +7,7 @@ import { ui } from "../state";
 import { commentSubject } from "../comment-subject";
 import { Badge, Err, useLoad } from "../ui";
 import { locale, tr } from "../i18n";
+import { openCite } from "../cite";
 
 const LABEL: Record<ProfileKey, string> = {
 	workType: tr("Būvniecības veids"),
@@ -41,7 +42,7 @@ export function Profile({ projectId }: { projectId: string }) {
 
 	const Cite = ({ f }: { f: Fact }) =>
 		"sourceId" in f.source ? (
-			<button className="ghost small" title={f.source.quote} onClick={() => "sourceId" in f.source && ui.show({ kind: "source", sourceId: f.source.sourceId, page: f.source.page })}>
+			<button className="ghost small" title={f.source.quote} onClick={() => "sourceId" in f.source && openCite(f.source)}>
 				{tr("{sourceId}, lpp. {page}", { sourceId: title(f.source.sourceId), page: f.source.page })}</button>
 		) : (
 			<span className="dim small">
@@ -126,7 +127,7 @@ function OtherFacts({ facts, title, onDecide }: { facts: Fact[]; title: (id: str
 							<td>{f.value}</td>
 							<td className="small">
 								{"sourceId" in f.source ? (
-									<button className="ghost small" title={f.source.quote} onClick={() => "sourceId" in f.source && ui.show({ kind: "source", sourceId: f.source.sourceId, page: f.source.page })}>
+									<button className="ghost small" title={f.source.quote} onClick={() => "sourceId" in f.source && openCite(f.source)}>
 										{tr("{sourceId}, lpp. {page}", { sourceId: title(f.source.sourceId), page: f.source.page })}</button>
 								) : (
 									f.source.name || USER_LABEL

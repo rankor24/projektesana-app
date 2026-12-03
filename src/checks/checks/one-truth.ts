@@ -5,7 +5,7 @@
 //   required to be equal. What the PU / tender (or the user) states must be found in the property documents — a PU that
 //   names a designation or an area no property document has is the finding. (Found on a real project, 2026-11-06: the
 //   first version compared all designations and flagged a site with 18 buildings.)
-import { USER_LABEL } from "../../core/model.js";
+import { USER_LABEL, type SourceRef } from "../../core/model.js";
 import type { CheckResult, Check } from "../registry.js";
 import type { ProjectStore } from "../../core/store.js";
 import { extractCadastral } from "../../sources/extract/cadastral.js";
@@ -77,6 +77,9 @@ export function valuesOf(store: ProjectStore): Map<string, Seen[]> {
 }
 
 const where = (s: Seen) => `“${s.value}” (${s.title}${s.page ? `, lpp. ${s.page}` : ""})`;
+/** the places as links: each opens its document at the page with the value marked (a value the user typed has no document) */
+const refsOf = (seen: Seen[]): SourceRef[] => seen.flatMap((s) => (s.sourceId ? [{ sourceId: s.sourceId, ...(s.page ? { page: s.page } : {}), quote: s.value, label: `${s.title}${s.page ? `, lpp. ${s.page}` : ""}` }] : []));
+const at = (s: Seen) => ({ sourceId: s.sourceId ?? undefined, page: s.page ?? undefined, ...(s.sourceId ? { quote: s.value } : {}) });
 
 export const oneTruthCheck: Check = {
 	id: "one-truth",
@@ -92,7 +95,7 @@ export const oneTruthCheck: Check = {
 			if (key === "profile.address") {
 				const distinct = [...new Set(seen.map((s) => s.norm))];
 				if (distinct.length < 2) continue;
-				results.push({ key, severity: "error", message: `adrese atšķiras avotos: ${seen.map(where).join("; ")}`, where: { sourceId: seen[0].sourceId ?? undefined, page: seen[0].page ?? undefined }, requirementId: reqFor(seen) });
+				results.push({ key, severity: "error", message: `adrese atšķiras avotos: ${seen.map(where).join("; ")}`, where: at(seen[0]), refs: refsOf(seen), requirementId: reqFor(seen) });
 				continue;
 			}
 			const stated = seen.filter((s) => STATED_BY.has(s.role) || s.role === BY_USER);
@@ -104,14 +107,14 @@ export const oneTruthCheck: Check = {
 			}
 			for (const s of stated) {
 				if (property.has(s.norm)) continue;
-				results.push({ key: `${key}:${s.norm}`, severity: "error", message: `${KEYS[key]} ${where(s)} nav atrodams īpašuma dokumentos (tajos: ${[...property].slice(0, 6).join(", ")}${property.size > 6 ? " …" : ""})`, where: { sourceId: s.sourceId ?? undefined, page: s.page ?? undefined }, requirementId: reqFor([s]) });
+				results.push({ key: `${key}:${s.norm}`, severity: "error", message: `${KEYS[key]} ${where(s)} nav atrodams īpašuma dokumentos (tajos: ${[...property].slice(0, 6).join(", ")}${property.size > 6 ? " …" : ""})`, where: at(s), refs: refsOf([s, ...seen.filter((x) => x.role === PROPERTY)]), requirementId: reqFor([s]) });
 			}
 		}
 		if (notCompared.length) {
 			const anyProperty = store.read("sources").some((s) => s.role === PROPERTY);
 			const head = anyProperty ? `Īpašuma dokumentos šīs vērtības nav atrastas, tāpēc nav salīdzinātas` : `Nav neviena avota ar lomu “${PROPERTY}”, tāpēc šīs vērtības nav salīdzinātas (lomu dokumentam var iestatīt panelī Avoti)`;
 			const first = notCompared[0].stated[0];
-			results.push({ key: "not-compared", severity: "info", message: `${head}: ${notCompared.map(({ key, stated }) => `${KEYS[key]} — ${listValues(stated)}`).join("; ")}`, where: { sourceId: first.sourceId ?? undefined, page: first.page ?? undefined } });
+			results.push({ key: "not-compared", severity: "info", message: `${head}: ${notCompared.map(({ key, stated }) => `${KEYS[key]} — ${listValues(stated)}`).join("; ")}`, where: at(first), refs: refsOf(notCompared.flatMap((n) => n.stated)) });
 		}
 		return { results };
 	},

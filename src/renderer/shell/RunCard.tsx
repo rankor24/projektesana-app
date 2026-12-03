@@ -15,6 +15,7 @@ import { runViewerAction } from "../run-ui";
 import { viewerChips } from "../../shared/ui-instruction";
 import { useLoad } from "../ui";
 import { locale, tr } from "../i18n";
+import { openCite } from "../cite";
 
 const ICON: Record<ActKind | "thinking" | "note" | "confirm" | "error", string> = {
 	read: "▤",
@@ -37,7 +38,7 @@ export function duration(ms: number): string {
 	return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-const openSource = (id: string, page?: number) => ui.show({ kind: "source", sourceId: id, page });
+const openSource = (id: string, page?: number, quote?: string) => openCite({ sourceId: id, page, quote });
 
 /** The run's summary line (the newest one, as it replaces itself). */
 export const summaryOf = (lines: Activity[]): RunSummary | null => [...lines].reverse().find((l) => l.kind === "summary")?.summary ?? null;
@@ -78,7 +79,7 @@ function Step({ a, live }: { a: Activity; live: boolean }) {
 	const fact = a.fact && (
 		<div className={`act-fact ${a.status ?? ""}`}>
 			{a.fact.quote && <span className="act-quote">„{a.fact.quote}”</span>}
-			<button className="link small" onClick={() => openSource(a.fact!.sourceId, a.fact!.page ?? undefined)}>
+			<button className="link small" onClick={() => openSource(a.fact!.sourceId, a.fact!.page ?? undefined, a.fact!.quote)}>
 				{tr("atvērt")}{a.fact.page ? tr(" lpp. {page}", { page: a.fact.page }) : ""}
 			</button>
 			{a.status === "ok" && <span className="dim small">{tr("ieteikts — apstiprini: Projekts → profils")}</span>}

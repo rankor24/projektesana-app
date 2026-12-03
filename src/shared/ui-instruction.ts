@@ -19,7 +19,7 @@ export type ViewerAction =
 export interface UiInstruction {
 	open_panel?: { name: (typeof PANEL_NAMES)[number]; filter?: string };
 	highlight?: { guids: string[]; note?: string };
-	show_source?: { sourceId: string; page?: number };
+	show_source?: { sourceId: string; page?: number; quote?: string };
 	viewer?: ViewerAction;
 }
 

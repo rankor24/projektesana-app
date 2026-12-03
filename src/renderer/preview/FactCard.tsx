@@ -4,13 +4,27 @@
 // one shown (shared/fact-review.ts confirmProblem).
 import { useEffect, useMemo, useState } from "react";
 import type { Fact, Source } from "../../core/model";
-import { afterDecision, confirmProblem, keyAction, othersFor, position, reviewQueue, step, type ReviewItem } from "../../shared/fact-review";
+import { afterDecision, confirmProblem, keyAction, othersFor, position, reviewQueue, step, type QuoteFound, type ReviewItem } from "../../shared/fact-review";
 import { PROFILE_LABEL } from "../../shared/dashboard";
 import { call, errText } from "../bridge";
 import { factReview, useFactReview } from "../fact-review";
 import { ui, useUi } from "../state";
 import { useLoad } from "../ui";
 import { tr } from "../i18n";
+
+/** what the card says about the mark on the page (PdfView reports it) */
+const quoteNote = (f: QuoteFound): string =>
+	f === "whole"
+		? tr("Citāts ir iezīmēts lapā.")
+		: f === "near"
+			? tr("Citāts iezīmēts aptuveni (lapas teksts nedaudz atšķiras): salīdzini skaitļus.")
+			: f === "start"
+				? tr("Lapā iezīmēts citāta sākums (rindas sadalītas citādi).")
+				: f === "searching"
+					? tr("Skenēta lapa: meklēju citātu ar OCR…")
+					: f === "ocr" || f === "ocr-near"
+						? tr("Skenēta lapa: citāts iezīmēts pēc OCR — pārbaudi skaitļus.")
+						: tr("Citāts lapā nav atrasts (skenēta lapa?): lasi to šeit.");
 
 const labelOf = (key: string) => PROFILE_LABEL[key.replace(/^profile\./, "") as keyof typeof PROFILE_LABEL] ?? key;
 
@@ -119,7 +133,7 @@ export function FactCard() {
 				{tr("{srcTitle}, lpp. {page} ·", { srcTitle: srcTitle, page: item.page })} {item.by === "agent" ? tr("aģenta priekšlikums") : item.by}
 			</div>
 			<div className="quote small">{item.quote}</div>
-			<div className="small dim">{r.found === "whole" ? tr("Citāts ir iezīmēts lapā.") : r.found === "start" ? tr("Lapā iezīmēts citāta sākums (rindas sadalītas citādi).") : tr("Citāts lapā nav atrasts (skenēta lapa?): lasi to šeit.")}</div>
+			<div className="small dim">{quoteNote(r.found)}</div>
 			{offQuote ? (
 				<button className="small" onClick={showQuote}>{tr("Rādīt citātu: lpp. {page}", { page: item.page })}</button>
 			) : (

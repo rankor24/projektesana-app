@@ -10,6 +10,7 @@ import { commentSubject } from "../comment-subject";
 import { Badge, Empty, Err, useLoad } from "../ui";
 import { Ekspertize } from "./Ekspertize";
 import { locale, tr } from "../i18n";
+import { CiteLinks, openCite } from "../cite";
 
 const ORIGIN: Record<string, string> = { law: tr("likums"), pu: tr("PU"), bip: tr("BIP"), tn: tr("TN"), permit: tr("atļauja"), office: tr("birojs") };
 const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "bad" | "dim" | "info" }> = {
@@ -58,7 +59,7 @@ function Citation({ r, title }: { r: Requirement; title: (id: string) => string 
 		);
 	return (
 		<div className="small">
-			<button className="ghost small" onClick={() => ui.show({ kind: "source", sourceId: c.sourceId, page: c.page })}>
+			<button className="ghost small" onClick={() => openCite(c)}>
 				{tr("{sourceId}, lpp. {page}", { sourceId: title(c.sourceId), page: c.page })}</button>
 			<div className="quote">{c.quote}</div>
 		</div>
@@ -230,11 +231,12 @@ function Findings({ projectId }: { projectId: string }) {
 						<span className="mono small dim">{f.checkId}</span>
 						<span className="grow">{f.message}</span>
 						{f.where.sourceId && (
-							<button className="small ghost" onClick={() => ui.show({ kind: "source", sourceId: f.where.sourceId!, page: f.where.page })}>{tr("atvērt")}</button>
+							<button className="small ghost" title={f.where.quote ? `„${f.where.quote}”` : undefined} onClick={(e) => (e.stopPropagation(), openCite({ sourceId: f.where.sourceId!, page: f.where.page, quote: f.where.quote }))}>{tr("atvērt")}</button>
 						)}
 						<button className="small" title={tr("Pievieno Fokusam; aģents redz šo atradumu")} onClick={() => ui.focusAdd({ kind: "finding", id: f.id, label: f.message.slice(0, 60), data: { checkId: f.checkId, requirementId: f.requirementId, where: f.where, message: f.message } })}>
 							{tr("→ aģentam")}</button>
 					</div>
+					{f.refs && f.refs.length > 1 && <CiteLinks refs={f.refs} />}
 					{f.requirementId && <div className="small dim">{tr("prasība: {requirementId}", { requirementId: f.requirementId })}</div>}
 					{f.decision && (
 						<div className="small">

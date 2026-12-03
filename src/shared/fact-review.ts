@@ -85,14 +85,23 @@ export interface QuoteHit {
 }
 export interface QuoteMatch {
 	hits: QuoteHit[];
-	/** "whole": the quote found as written; "start": only its first words (a line broken or hyphenated differently) */
-	kind: "whole" | "start";
+	/** "whole": the quote found as written; "near": found with a few letters different (an OCR text layer reads "Biives" for
+	 * "Būves", the agent wrote the word right): the user compares the digits himself; "start": only its first words (a line
+	 * broken or hyphenated differently) */
+	kind: QuoteKind;
 }
+export type QuoteKind = "whole" | "near" | "start";
+/** what a view found of a quote on its page: a QuoteKind from the text layer, "ocr" / "ocr-near" from OCR of a scan, "searching"
+ * while that OCR runs, null = not on this page */
+export type QuoteFound = QuoteKind | "ocr" | "ocr-near" | "searching" | null;
 
 /**
  * Where a quote is on a page, from the text items the PDF text layer holds (each item is one run of text). The items are joined
- * with a space and compared without case, diacritics or line breaks. If the whole quote is not found, its first six words are
- * looked for (the extractor and the text layer can break a line differently), and the match says so. Null = not on this page.
+ * with a space and compared without case, diacritics or line breaks. If the whole quote is not found as written, the closest
+ * stretch of the page within a fifth of its letters is taken ("near": a scan's own OCR layer misreads letters, the agent's quote
+ * has them right; found 2026-12-03 on a 2000 cadastral scan, "Biives kopeja platiba" for "Būves kopējā platība"). Quotes under
+ * 8 letters (a bare number) are only ever matched exactly. Last, its first six words are looked for (the extractor and the text
+ * layer can break a line differently), and the match says so. Null = not on this page.
  */
 export function findQuote(items: string[], quote: string): QuoteMatch | null {
 	const q = plain(quote);
@@ -101,14 +110,17 @@ export function findQuote(items: string[], quote: string): QuoteMatch | null {
 	let joined = "";
 	for (const raw of items) {
 		const t = plain(raw);
-		if (joined) joined += " ";
+		// pdfjs gives whitespace-only runs (" ", "") between the words of many PDFs: they add no separator, or the page reads
+		// "13.  biives" with two spaces and a quote with one never matches (found 2026-12-03, BD424 cadastral scan)
+		if (t && joined) joined += " ";
 		spans.push({ start: joined.length, end: joined.length + t.length });
 		joined += t;
 	}
-	const locate = (needle: string, kind: QuoteMatch["kind"]): QuoteMatch | null => {
+	const locate = (needle: string, kind: QuoteKind): QuoteMatch | null => {
 		const at = joined.indexOf(needle);
-		if (at < 0) return null;
-		const end = at + needle.length;
+		return at < 0 ? null : range(at, at + needle.length, kind);
+	};
+	const range = (at: number, end: number, kind: QuoteKind): QuoteMatch | null => {
 		const hits: QuoteHit[] = [];
 		spans.forEach((s, item) => {
 			if (s.end <= at || s.start >= end || s.end === s.start) return;
@@ -118,8 +130,94 @@ export function findQuote(items: string[], quote: string): QuoteMatch | null {
 	};
 	const whole = locate(q, "whole");
 	if (whole) return whole;
+	const near = nearest(joined, q);
+	if (near) {
+		const m = range(near.at, near.end, "near");
+		if (m) return m;
+	}
 	const words = q.split(" ");
 	return words.length > 6 ? locate(words.slice(0, 6).join(" "), "start") : null;
+}
+
+// ---- the quote on a scanned page (no text layer: the words and their boxes come from OCR) ----
+
+export interface OcrWord {
+	text: string;
+	/** the word's box in the OCR image, pixels */
+	x0: number;
+	y0: number;
+	x1: number;
+	y1: number;
+}
+/** a marked stretch of a page, fractions of its width and height (0–1, from the top left) */
+export interface PageBox {
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+
+/**
+ * Where a quote is on a scanned page: the OCR words are the "text items", found as findQuote finds them, and each line of the
+ * hit becomes one box (the words of a line merged), as fractions of the page so the view draws them at any zoom.
+ */
+export function quoteBoxes(words: OcrWord[], quote: string, width: number, height: number): { kind: QuoteKind; boxes: PageBox[] } | null {
+	if (!width || !height) return null;
+	const m = findQuote(words.map((w) => w.text), quote);
+	if (!m) return null;
+	const lines: OcrWord[] = [];
+	for (const h of m.hits) {
+		const w = words[h.item];
+		const last = lines[lines.length - 1];
+		// the same line: the boxes overlap in height by more than half of the smaller one
+		const overlap = last ? Math.min(last.y1, w.y1) - Math.max(last.y0, w.y0) : -1;
+		if (last && overlap > 0.5 * Math.min(last.y1 - last.y0, w.y1 - w.y0)) Object.assign(last, { x0: Math.min(last.x0, w.x0), y0: Math.min(last.y0, w.y0), x1: Math.max(last.x1, w.x1), y1: Math.max(last.y1, w.y1) });
+		else lines.push({ ...w });
+	}
+	return { kind: m.kind, boxes: lines.map((l) => ({ x: l.x0 / width, y: l.y0 / height, w: (l.x1 - l.x0) / width, h: (l.y1 - l.y0) / height })) };
+}
+
+/** The longest quote the approximate pass compares (its start): enough to pin the place, cheap on a dense page. */
+const NEAR_MAX = 400;
+
+/**
+ * The stretch of `text` closest to `quote` by edit distance (letters added, dropped or changed), the quote allowed to start
+ * anywhere (Sellers' semi-global alignment). Null when even the best one differs in more than a fifth of the quote's letters,
+ * or the quote is too short to be matched loosely.
+ */
+export function nearest(text: string, quote: string): { at: number; end: number; distance: number } | null {
+	const q = quote.slice(0, NEAR_MAX);
+	const m = q.length;
+	if (m < 8 || !text) return null;
+	const limit = Math.max(1, Math.floor(m / 5));
+	// one column per character of the text: cost[i] = edits to match q[0..i) ending here, from[i] = where that match starts
+	// (row 0 is free: the quote may begin at any character, so from[0] of column j is j)
+	let cost = new Int32Array(m + 1);
+	let from = new Int32Array(m + 1);
+	let nextCost = new Int32Array(m + 1);
+	let nextFrom = new Int32Array(m + 1);
+	for (let i = 0; i <= m; i++) cost[i] = i;
+	let best: { at: number; end: number; distance: number } | null = null;
+	for (let j = 1; j <= text.length; j++) {
+		const c = text.charCodeAt(j - 1);
+		nextCost[0] = 0;
+		nextFrom[0] = j;
+		for (let i = 1; i <= m; i++) {
+			// the cheapest step; on a tie the one starting earlier, so a misread word is marked whole ("biives", not "iives")
+			let v = cost[i - 1] + (q.charCodeAt(i - 1) === c ? 0 : 1);
+			let f = from[i - 1];
+			const left = cost[i] + 1;
+			if (left < v || (left === v && from[i] < f)) (v = left), (f = from[i]);
+			const up = nextCost[i - 1] + 1;
+			if (up < v || (up === v && nextFrom[i - 1] < f)) (v = up), (f = nextFrom[i - 1]);
+			nextCost[i] = v;
+			nextFrom[i] = f;
+		}
+		if (nextCost[m] <= limit && (!best || nextCost[m] < best.distance)) best = { at: nextFrom[m], end: j, distance: nextCost[m] };
+		[cost, nextCost] = [nextCost, cost];
+		[from, nextFrom] = [nextFrom, from];
+	}
+	return best;
 }
 
 // ---- the keyboard ----

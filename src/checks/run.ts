@@ -65,7 +65,7 @@ export async function runChecks(store: ProjectStore, event: CheckEvent, opts: Om
 		if (p) {
 			seen.add(f.key);
 			const reopened = f.state === "closed";
-			next.push({ ...f, severity: p.r.severity, message: p.r.message, where: p.r.where, requirementId: p.r.requirementId ?? null, lastSeen: now, state: reopened ? "open" : f.state });
+			next.push({ ...f, severity: p.r.severity, message: p.r.message, where: p.r.where, refs: p.r.refs, requirementId: p.r.requirementId ?? null, lastSeen: now, state: reopened ? "open" : f.state });
 		} else if (ranSet.has(f.checkId) && f.state !== "closed") {
 			// the check ran and no longer finds it: fixed
 			next.push({ ...f, state: "closed", lastSeen: now });
@@ -73,7 +73,7 @@ export async function runChecks(store: ProjectStore, event: CheckEvent, opts: Om
 	}
 	for (const [key, p] of produced) {
 		if (seen.has(key)) continue;
-		next.push({ id: newId("x"), checkId: p.checkId, requirementId: p.r.requirementId ?? null, severity: p.r.severity, where: p.r.where, message: p.r.message, key, state: "open", firstSeen: now, lastSeen: now });
+		next.push({ id: newId("x"), checkId: p.checkId, requirementId: p.r.requirementId ?? null, severity: p.r.severity, where: p.r.where, ...(p.r.refs?.length ? { refs: p.r.refs } : {}), message: p.r.message, key, state: "open", firstSeen: now, lastSeen: now });
 	}
 	if (JSON.stringify(prev) !== JSON.stringify(next)) store.write("findings", next, { kind: "checks.ran", by: "app", data: { event, ran, results: produced.size } });
 

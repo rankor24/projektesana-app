@@ -551,6 +551,16 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 			"sourceId"
 		]
 	},
+	"sources.quoteBoxes": {
+		"sig": "(id: string, sourceId: string, page: number, quote: string) => { kind: \"whole\" | \"near\" | \"start\"; boxes: { x: number; y: number; w: number; h: number }[] } | null",
+		"params": [
+			"id",
+			"sourceId",
+			"page",
+			"quote"
+		],
+		"doc": "Where a quote is on a scanned page (no text layer): OCR word boxes as page fractions; null = OCR missing or the quote not on the page."
+	},
 	"sources.openOriginal": {
 		"sig": "(id: string, sourceId: string) => void",
 		"params": [

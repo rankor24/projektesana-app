@@ -647,6 +647,8 @@ export interface ApiSpec {
 	"sources.list": (id: string) => Source[];
 	"sources.text": (id: string, sourceId: string) => { pages: string[]; state: string; reason?: string } | null;
 	"sources.bytes": (id: string, sourceId: string) => Uint8Array;
+	/** Where a quote is on a scanned page (no text layer): OCR word boxes as page fractions; null = OCR missing or the quote not on the page. */
+	"sources.quoteBoxes": (id: string, sourceId: string, page: number, quote: string) => { kind: "whole" | "near" | "start"; boxes: { x: number; y: number; w: number; h: number }[] } | null;
 	"sources.openOriginal": (id: string, sourceId: string) => void;
 	/** The project's search index (source pages and conversations, words + meaning): which model, how many pieces have a vector, whether a run is going, the model download. */
 	"search.status": (id: string) => SearchStatus;
@@ -1026,6 +1028,7 @@ export const API_NAMES = [
 	"sources.list",
 	"sources.text",
 	"sources.bytes",
+	"sources.quoteBoxes",
 	"sources.openOriginal",
 	"search.status",
 	"search.update",

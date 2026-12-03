@@ -98,6 +98,8 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"sources.list": "read",
 	"sources.text": "read",
 	"sources.bytes": "never",
+	// runs OCR of a page for the viewer's quote mark: the user's view, not an agent action
+	"sources.quoteBoxes": "never",
 	"sources.openOriginal": "confirm",
 	"search.status": "read",
 	"search.update": "run",

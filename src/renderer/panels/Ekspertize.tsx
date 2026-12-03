@@ -8,6 +8,7 @@ import { call, errText } from "../bridge";
 import { ui } from "../state";
 import { Badge, Empty, Err, useLoad } from "../ui";
 import { tr } from "../i18n";
+import { openCite } from "../cite";
 
 const STATE_TONE: Record<RemarkState, "warn" | "ok" | "dim"> = { open: "warn", done: "ok", na: "dim" };
 const NONE = "nenoteikta";
@@ -177,7 +178,7 @@ function Row({ r, title, naOpen, reason, setReason, onNa, onCancelNa, projectId,
 				{r.critical && <Badge tone="bad">{tr("kritiska")}</Badge>} {r.code && <span className="mono small dim">{r.code} </span>}
 				{r.quote}
 				<div className="small dim">
-					<button className="small ghost" title={tr("Atvērt atzinumu šajā lapā")} onClick={() => ui.show({ kind: "source", sourceId: r.sourceId, page: r.page })}>
+					<button className="small ghost" title={tr("Atvērt atzinumu šajā lapā")} onClick={() => openCite(r)}>
 						{tr("{title}, {page}. lpp.", { title: title, page: r.page })}</button>
 					{r.section ? ` · ${r.section}` : ""}
 					{r.by === "agent" ? tr(" · aģenta atrasta") : ""}

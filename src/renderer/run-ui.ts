@@ -8,6 +8,7 @@ import { viewer } from "./viewer-store";
 import { windows, type PanelId } from "./windows";
 import { checkViewerAction, type UiInstruction, type ViewerAction } from "../shared/ui-instruction";
 import { tr } from "./i18n";
+import { openCite } from "./cite";
 
 /** One viewer action; a pin id is looked up for its camera. Returns a problem in words, or null. */
 export async function runViewerAction(a: ViewerAction): Promise<string | null> {
@@ -40,7 +41,7 @@ export async function runViewerAction(a: ViewerAction): Promise<string | null> {
 export function runUi(u: UiInstruction | null) {
 	if (!u) return;
 	if (u.open_panel) windows.open(u.open_panel.name as PanelId, u.open_panel.filter);
-	if (u.show_source) ui.show({ kind: "source", sourceId: u.show_source.sourceId, page: u.show_source.page });
+	if (u.show_source) openCite(u.show_source);
 	if (u.highlight) bimcraft.send({ pj: 1, type: "highlight", guids: u.highlight.guids });
 	if (u.viewer) void runViewerAction(u.viewer);
 }

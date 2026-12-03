@@ -16,7 +16,7 @@ import { tr } from "../i18n";
 
 type Geo = Awaited<ReturnType<typeof call<"rooms.geometry">>>;
 
-export function SourcePdf({ projectId, sourceId, sheet, title, page, jump: jumpAsk, quote, paneIndex = 0, focused = true }: { projectId: string; sourceId?: string; sheet?: string; title: string; page?: number; jump?: number; quote?: string; paneIndex?: number; focused?: boolean }) {
+export function SourcePdf({ projectId, sourceId, sheet, title, page, jump: jumpAsk, quote, paneIndex = 0, focused = true, load }: { projectId: string; sourceId?: string; sheet?: string; title: string; page?: number; jump?: number; quote?: string; paneIndex?: number; focused?: boolean; /** the PDF made from another file (an old Word file through Word, OfficePdf.tsx): no plan geometry, no OCR boxes — those read the source as a PDF */ load?: () => Promise<Uint8Array> }) {
 	// a scanned source (sourceId) or a project file the scan did not register (sheet: its path, e.g. a sheet PDF from Faili or
 	// Versijas): both get the comment tools; the file's pins hang on its path, and only a source has the plan geometry
 	const key = sourceId ?? `sheet:${sheet ?? ""}`;
@@ -96,7 +96,7 @@ export function SourcePdf({ projectId, sourceId, sheet, title, page, jump: jumpA
 				<div className="fill-col" style={{ minWidth: 0 }}>
 					<PdfView
 						key={key}
-						load={() => (sourceId ? call("sources.bytes", projectId, sourceId) : call("sheets.bytes", projectId, sheet ?? ""))}
+						load={load ?? (() => (sourceId ? call("sources.bytes", projectId, sourceId) : call("sheets.bytes", projectId, sheet ?? "")))}
 						sourceId={sourceId}
 						sheet={sourceId ? undefined : sheet}
 						title={title}
@@ -104,6 +104,7 @@ export function SourcePdf({ projectId, sourceId, sheet, title, page, jump: jumpA
 						jumpKey={jumpN}
 						highlight={quote}
 						onQuote={(k) => factReview.quoteFound(k)}
+						ocrQuote={sourceId && !load ? (pg, q) => call("sources.quoteBoxes", projectId, sourceId, pg, q) : undefined}
 						onPage={(pg) => {
 							if (focused) ui.setView({ page: pg });
 							if (sourceId) viewer.pageChanged(paneIndex, sourceId, pg);
@@ -113,7 +114,7 @@ export function SourcePdf({ projectId, sourceId, sheet, title, page, jump: jumpA
 						onSketchSent={() => (setNote(""), setMsg(null))}
 						control={control}
 						toolbar={
-							sourceId && (
+							sourceId && !load && (
 							<>
 								<button className={geoOn ? "primary" : ""} onClick={toggleGeo} title="Plāna līnijas no vektoru PDF">
 									Ģeometrija

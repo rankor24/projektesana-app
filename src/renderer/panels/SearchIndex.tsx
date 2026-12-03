@@ -8,6 +8,7 @@ import { call, errText, on } from "../bridge";
 import { ui } from "../state";
 import { Badge } from "../ui";
 import { locale, tr } from "../i18n";
+import { openCite, snippetQuote } from "../cite";
 
 const mb = (n: number) => `${(n / 1_048_576).toFixed(n > 10_485_760 ? 0 : 1)} MB`;
 
@@ -139,7 +140,7 @@ export function SearchIndex({ projectId }: { projectId: string }) {
 						<div key={i} style={{ padding: "4px 0", borderTop: "1px solid var(--line, #8883)" }}>
 							<div className="small">
 								{h.kind === "source" && h.sourceId ? (
-									<a href="#" onClick={(e) => (e.preventDefault(), ui.show({ kind: "source", sourceId: h.sourceId!, page: h.page }))}>
+									<a href="#" onClick={(e) => (e.preventDefault(), openCite({ sourceId: h.sourceId!, page: h.page, quote: snippetQuote(h.text) }))}>
 										{h.citation}
 									</a>
 								) : (

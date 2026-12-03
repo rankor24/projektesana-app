@@ -9,7 +9,7 @@ import { errText } from "../bridge";
 import { ui } from "../state";
 import type { Markup } from "../../core/model";
 import { MarkupDraw, MarkupShapes } from "./Markup";
-import { findQuote } from "../../shared/fact-review";
+import { findQuote, type PageBox, type QuoteFound, type QuoteKind } from "../../shared/fact-review";
 import { tr } from "../i18n";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -40,6 +40,7 @@ export function PdfView({
 	onPage,
 	highlight,
 	onQuote,
+	ocrQuote,
 	markup,
 	toolbar,
 	sketchNote,
@@ -58,9 +59,11 @@ export function PdfView({
 	overlay?: (page: number, size: PageSize) => ReactNode;
 	/** a click in "pin" mode (set by the comment tool window): page fractions */
 	onPageClick?: (page: number, x: number, y: number) => void;
-	/** text to mark on the page (a fact's quote, 9.7) and what was found: "whole", "start" (only its first words) or null */
+	/** text to mark on the page (a fact's quote, a requirement's citation, a finding's value) and what was found (QuoteFound) */
 	highlight?: string;
-	onQuote?: (found: "whole" | "start" | null) => void;
+	onQuote?: (found: QuoteFound) => void;
+	/** a scanned page (no text layer): where the quote is by OCR of the page (main, sources.quoteBoxes); absent = not looked for */
+	ocrQuote?: (page: number, quote: string) => Promise<{ kind: QuoteKind; boxes: PageBox[] } | null>;
 	/** the page now shown (the chat sends it in Auto mode) */
 	onPage?: (page: number) => void;
 	toolbar?: ReactNode;
@@ -91,6 +94,9 @@ export function PdfView({
 		};
 	}, [control]);
 	const [size, setSize] = useState<PageSize | null>(null);
+	// the quote's place on a scanned page, from OCR (the text layer has nothing to mark)
+	const [ocrBoxes, setOcrBoxes] = useState<PageBox[] | null>(null);
+	const firstBox = useRef<HTMLDivElement>(null);
 	const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 	const body = useRef<HTMLDivElement>(null);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -154,21 +160,41 @@ export function PdfView({
 		};
 	}, [doc, page, zoom]);
 
-	// the quote of a fact under review: its text items get the mark, the first one is scrolled into view
+	// the quote (a fact's, a citation's): its text items get the mark, the first one is scrolled into view. A scanned page has no
+	// text layer: the quote is then looked for by OCR of the page (main), and its lines are drawn as boxes over the page
 	useEffect(() => {
 		const tl = textDiv.current;
+		setOcrBoxes(null);
 		if (!tl || !size) return;
 		const spans = [...tl.querySelectorAll<HTMLElement>("span:not(.markedContent)")];
 		for (const s of spans) s.classList.remove("quote-hit");
 		if (!highlight) return;
-		const m = findQuote(spans.map((s) => s.textContent ?? ""), highlight);
+		const texts = spans.map((s) => s.textContent ?? "");
+		const m = findQuote(texts, highlight);
 		if (m) {
 			for (const h of m.hits) spans[h.item].classList.add("quote-hit");
 			spans[m.hits[0].item].scrollIntoView({ block: "center", behavior: "smooth" });
+			return onQuote?.(m.kind);
 		}
-		onQuote?.(m ? m.kind : null);
+		// letters on the text layer: the quote is just not on this page; none: a scan, ask OCR
+		if (!ocrQuote || (texts.join("").match(/\p{L}/gu)?.length ?? 0) >= 20) return onQuote?.(null);
+		let live = true;
+		onQuote?.("searching");
+		ocrQuote(page, highlight)
+			.then((r) => {
+				if (!live) return;
+				setOcrBoxes(r?.boxes.length ? r.boxes : null);
+				onQuote?.(r?.boxes.length ? (r.kind === "whole" ? "ocr" : "ocr-near") : null);
+			})
+			.catch(() => live && onQuote?.(null));
+		return () => {
+			live = false;
+		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [highlight, size, page, jumpKey]);
+	useEffect(() => {
+		if (ocrBoxes) firstBox.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+	}, [ocrBoxes]);
 
 	// text selected in the text layer goes to the Fokuss
 	const onMouseUp = () => {
@@ -233,6 +259,10 @@ export function PdfView({
 				<div className="pdf-page" style={size ? { width: size.width, height: size.height } : undefined} onMouseUp={onMouseUp}>
 					<canvas ref={canvas} />
 					<div className="textLayer" ref={textDiv} />
+					{size &&
+						ocrBoxes?.map((b, i) => (
+							<div key={i} ref={i === 0 ? firstBox : undefined} className="quote-box" style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }} />
+						))}
 					{size && overlay?.(page, size)}
 					{size && markup && <MarkupShapes marks={markup.shown(page)} />}
 					{size && markup?.shape && <MarkupDraw key={`${page}:${markup.shape}`} shape={markup.shape} onDone={(m) => markup.onDone(page, m)} />}

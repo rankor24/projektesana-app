@@ -11,6 +11,15 @@ export interface OcrPage {
 	confidence: number;
 }
 
+/** one recognised word and its box in the image, pixels */
+export interface OcrWordBox {
+	text: string;
+	x0: number;
+	y0: number;
+	x1: number;
+	y1: number;
+}
+
 export class Ocr {
 	private worker: Promise<Worker> | null = null;
 
@@ -36,6 +45,15 @@ export class Ocr {
 		const w = await this.start();
 		const r = await w.recognize(Buffer.from(image));
 		return { text: r.data.text.replace(/[ \t]+\n/g, "\n").trim(), confidence: r.data.confidence };
+	}
+
+	/** The words of a page image with their boxes (pixels of this image): where a quote sits on a scan (the viewer marks it). */
+	async words(image: Uint8Array): Promise<OcrWordBox[]> {
+		const w = await this.start();
+		const r = await w.recognize(Buffer.from(image), {}, { text: false, blocks: true });
+		const out: OcrWordBox[] = [];
+		for (const b of r.data.blocks ?? []) for (const p of b.paragraphs) for (const l of p.lines) for (const x of l.words) if (x.text.trim()) out.push({ text: x.text, x0: x.bbox.x0, y0: x.bbox.y0, x1: x.bbox.x1, y1: x.bbox.y1 });
+		return out;
 	}
 
 	async close(): Promise<void> {

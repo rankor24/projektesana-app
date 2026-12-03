@@ -18,7 +18,7 @@ export const expertCheck: Check = {
 				key: `expert|${r.id}`,
 				severity: r.critical ? "error" : "warning",
 				message: `Ekspertīze${r.daļa ? ` (${r.daļa})` : ""}${r.code ? ` ${r.code}` : ""}, ${titles.get(r.sourceId) ?? r.sourceId} ${r.page}. lpp.: «${r.quote.length > 240 ? `${r.quote.slice(0, 237)}…` : r.quote}»${r.responsible ? ` — atbildīgais: ${r.responsible}` : ""}`,
-				where: { sourceId: r.sourceId, page: r.page },
+				where: { sourceId: r.sourceId, page: r.page, quote: r.quote },
 			}));
 		return { results };
 	},

@@ -28,8 +28,8 @@ export const viewerTools: ToolDef[] = [
 	tool({
 		name: "show_source",
 		level: "annotate",
-		description: "Show a source page in the viewer.",
-		input: { sourceId: z.string(), page: z.number().int().min(1).optional() },
+		description: "Show a source page in the viewer. `quote`: text on that page to mark (copy it exactly as the page has it, one line or sentence), so the user sees the proof.",
+		input: { sourceId: z.string(), page: z.number().int().min(1).optional(), quote: z.string().max(400).optional() },
 		run: (_ctx, a) => uiResult(`Parādīts avots ${a.sourceId}${a.page ? `, lpp. ${a.page}` : ""}.`, { show_source: a }),
 	}),
 	tool({

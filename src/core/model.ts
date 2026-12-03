@@ -157,6 +157,8 @@ export type Severity = "error" | "warning" | "info";
 export interface Where {
 	sourceId?: string;
 	page?: number;
+	/** the text at that place (a value, a remark, a room name): the source opens at the page with it marked */
+	quote?: string;
 	sheet?: string;
 	elementGuid?: string;
 	roomNo?: string;
@@ -172,12 +174,23 @@ export interface Decision {
 	reason: string;
 }
 
+/** one cited place a finding rests on: the viewer opens the source at the page with the quote marked */
+export interface SourceRef {
+	sourceId: string;
+	page?: number;
+	quote?: string;
+	/** how the place reads in the list ("Talejas iela 1 — 1_pielikums, lpp. 4") */
+	label: string;
+}
+
 export interface Finding {
 	id: string;
 	checkId: string;
 	requirementId: string | null;
 	severity: Severity;
 	where: Where;
+	/** every place the finding cites when it rests on several (the same value read in different documents) */
+	refs?: SourceRef[];
 	message: string;
 	/** a stable key per check so a re-run updates the same finding instead of adding a copy */
 	key: string;

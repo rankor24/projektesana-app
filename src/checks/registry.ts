@@ -1,6 +1,6 @@
 // Checks are code (design doc 6, rule: code raises findings, the agent proposes, the user decides). Each check names the
 // events it runs on and returns its results; run.ts turns results into findings and keeps the user's overrides.
-import type { Severity, Where } from "../core/model.js";
+import type { Severity, SourceRef, Where } from "../core/model.js";
 import type { ProjectStore } from "../core/store.js";
 
 /** What happened: a scan changed sources, the user confirmed a fact, a delivery is being prepared, a pin was resolved, … */
@@ -25,6 +25,8 @@ export interface CheckResult {
 	severity: Severity;
 	message: string;
 	where: Where;
+	/** every cited place when the result rests on several (Finding.refs) */
+	refs?: SourceRef[];
 	requirementId?: string;
 }
 

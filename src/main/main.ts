@@ -484,6 +484,11 @@ const handlers = createHandlers({
 	revit,
 	openModels,
 	registry,
+	ocrWords: async (pdf, page) => {
+		// the same render the scan's OCR uses (scale 3); boxes come back in this image's pixels
+		const [img] = await pageRenderer.render(pdf, [page], 3);
+		return { width: img.width, height: img.height, words: ocr.available() ? await ocr.words(img.png) : [] };
+	},
 	hooks: () => ({ ocr: ocrHook(pageRenderer, ocr), officeText: (abs, ext) => officeText(join(resourcesDir, "office-text.ps1"), abs, ext, undefined, appDir) }),
 	version: app.getVersion(),
 	issuesFolder: () => officeFolder(settings.get().appIssuesFolder),

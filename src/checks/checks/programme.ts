@@ -71,7 +71,7 @@ export const programmeCheck: Check = {
 		const results: CheckResult[] = compareProgramme(rows, modelRooms).map((d) => {
 			const row = rows.find((r) => d.message.includes(`“${r.name}”`) || d.key.endsWith(fold(r.name)));
 			const req = row && reqs.find((q) => q.citation.kind === "document" && q.citation.sourceId === row.sourceId && q.citation.page === row.page);
-			return { key: d.key, severity: d.kind === "oversized" ? "warning" : "error", message: d.message, where: { sourceId: row?.sourceId, page: row?.page, elementGuid: d.id }, requirementId: req?.id };
+			return { key: d.key, severity: d.kind === "oversized" ? "warning" : "error", message: d.message, where: { sourceId: row?.sourceId, page: row?.page, elementGuid: d.id, ...(row ? { quote: row.name } : {}) }, requirementId: req?.id };
 		});
 		return { results };
 	},

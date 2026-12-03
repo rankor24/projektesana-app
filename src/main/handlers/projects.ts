@@ -10,6 +10,7 @@ import type { EventName, EventSpec, Handlers, ProjectRow, ScanSummaryRow } from 
 import { scanProject, type PipelineHooks } from "../../sources/pipeline.js";
 import { FREE_ROLES } from "../../sources/roles.js";
 import { sourceBytes } from "../../sources/bytes.js";
+import { quoteBoxes, type OcrWord } from "../../shared/fact-review.js";
 export { sourceBytes };
 
 export interface ProjectDeps {
@@ -23,9 +24,11 @@ export interface ProjectDeps {
 	onFirstScan?: (projectId: string) => void | Promise<void>;
 	/** a scan finished and its text is saved: the search index picks up the new pages (main/main.ts) */
 	onScanned?: (projectId: string) => void;
+	/** OCR of one PDF page with word boxes (main: offscreen render + tesseract); absent = no OCR, a scan's quote is not marked */
+	ocrWords?: (pdf: Uint8Array, page: number) => Promise<{ width: number; height: number; words: OcrWord[] }>;
 }
 
-type K = "projects.list" | "projects.summaries" | "projects.dashboard" | "projects.add" | "projects.forget" | "projects.opened" | "projects.scan" | "projects.scanSummary" | "projects.roleQuestions" | "projects.confirmRole" | "sources.setRole" | "sources.list" | "sources.text" | "sources.bytes" | "sources.openOriginal";
+type K = "projects.list" | "projects.summaries" | "projects.dashboard" | "projects.add" | "projects.forget" | "projects.opened" | "projects.scan" | "projects.scanSummary" | "projects.roleQuestions" | "projects.confirmRole" | "sources.setRole" | "sources.list" | "sources.text" | "sources.bytes" | "sources.quoteBoxes" | "sources.openOriginal";
 
 export function projectHandlers(d: ProjectDeps): Pick<Handlers, K> {
 	const scanning = new Set<string>();
@@ -105,6 +108,20 @@ export function projectHandlers(d: ProjectDeps): Pick<Handlers, K> {
 			return v?.sha256 ? store.readText(v.sha256) : null;
 		},
 		"sources.bytes": (id, sourceId) => sourceBytes(d.registry.store(id), sourceId),
+		"sources.quoteBoxes": async (id, sourceId, page, quote) => {
+			// a scanned page has no text layer: its words and boxes come from OCR, made once per file and page and kept
+			const store = d.registry.store(id);
+			const s = store.read("sources").find((x) => x.id === sourceId);
+			const sha = s?.versions[s.versions.length - 1]?.sha256;
+			if (!sha || !d.ocrWords || !Number.isInteger(page) || page < 1) return null;
+			let w = store.readOcrWords(sha, page);
+			if (!w) {
+				w = await d.ocrWords(sourceBytes(store, sourceId), page);
+				// nothing read (no OCR model, a blank page): not kept, the next ask tries again
+				if (w.words.length) store.writeOcrWords(sha, page, w);
+			}
+			return quoteBoxes(w.words, quote, w.width, w.height);
+		},
 		"sources.openOriginal": async (id, sourceId) => {
 			const store = d.registry.store(id);
 			const s = store.read("sources").find((x) => x.id === sourceId);
