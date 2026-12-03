@@ -16,11 +16,12 @@ import { REVIT_INSTEAD } from "../src/agent/tools/levels.ts";
 import { appLevels, allTools } from "../src/agent/tools/defs.ts";
 import { SNIPPETS } from "../src/revit/commands.ts";
 import { EXPORT_SNIPPETS } from "../src/revit/exports.ts";
+import { OWNERSHIP_SNIPPET } from "../src/revit/open-model.ts";
 import { TOOLS as ACTIVITY } from "../src/shared/activity.ts";
 import { FLEET_ADDITIONS, FLEET_DEFAULTS, REVIT_READ, withFleetAddition } from "../src/shared/fleet-defaults.ts";
 
 const ALL: Record<string, string> = Object.fromEntries(
-	Object.entries({ CREATE_SNIPPETS, EDIT_SNIPPETS, MODEL_SNIPPETS, SNIPPETS, EXPORT_SNIPPETS }).flatMap(([g, m]) => Object.entries(m as Record<string, string>).map(([k, v]) => [`${g}.${k}`, v])),
+	Object.entries({ CREATE_SNIPPETS, EDIT_SNIPPETS, MODEL_SNIPPETS, SNIPPETS, EXPORT_SNIPPETS, OPEN_MODEL: { ownership: OWNERSHIP_SNIPPET } }).flatMap(([g, m]) => Object.entries(m as Record<string, string>).map(([k, v]) => [`${g}.${k}`, v])),
 );
 
 /** C# string and char literals of `code`, and where two string literals stand side by side (only whitespace between): that never compiles. */
