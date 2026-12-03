@@ -599,6 +599,33 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		],
 		"doc": "The agent's search_project, for the Avoti page: passages with their citation."
 	},
+	"voice.status": {
+		"sig": "() => VoiceStatus",
+		"params": [],
+		"doc": "Voice input of the agent chat (src/voice): the chosen Whisper model and language, which models are on disk, a download going on."
+	},
+	"voice.setPrefs": {
+		"sig": "(patch: Partial<VoicePrefs>) => VoiceStatus",
+		"params": [
+			"patch"
+		],
+		"doc": "Saves the model / language choice (settings.json → voice)."
+	},
+	"voice.download": {
+		"sig": "(model: VoiceModelId) => void",
+		"params": [
+			"model"
+		],
+		"doc": "Fetches a Whisper model once in the background; the window watches `voice.progress`."
+	},
+	"voice.transcribe": {
+		"sig": "(pcm: Float32Array, lang?: VoiceLang) => string",
+		"params": [
+			"pcm",
+			"lang"
+		],
+		"doc": "Mono PCM at 16 kHz from the microphone → text, on this PC (no server). Empty for silence."
+	},
 	"rooms.table": {
 		"sig": "(id: string) => InventoryTable[]",
 		"params": [
@@ -1275,6 +1302,47 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 			"id",
 			"ref"
 		]
+	},
+	"docs.bytes": {
+		"sig": "(id: string, ref: string) => Uint8Array",
+		"params": [
+			"id",
+			"ref"
+		],
+		"doc": "the bytes of a Word (.docx/.docm/.dotx) or Markdown file for the document view: \"src:<id>\" or a Faili ref \"file:<root>:<rel>\""
+	},
+	"workbook.view": {
+		"sig": "(id: string, ref: string) => WorkbookView",
+		"params": [
+			"id",
+			"ref"
+		],
+		"doc": "a workbook (.xlsx/.xlsm, or .xls through Excel) for the spreadsheet view: cells as Excel shows them, styles, merges, widths"
+	},
+	"office.pdf": {
+		"sig": "(id: string, ref: string) => Uint8Array",
+		"params": [
+			"id",
+			"ref"
+		],
+		"doc": "an old Word or RTF file (.doc/.rtf) as the PDF Word prints, made once through Word and kept in the app folder"
+	},
+	"mail.view": {
+		"sig": "(id: string, ref: string) => MailView",
+		"params": [
+			"id",
+			"ref"
+		],
+		"doc": "an Outlook message (.msg): header, body (HTML with inline pictures, or text), attachments"
+	},
+	"mail.attachment": {
+		"sig": "(id: string, ref: string, index: number) => void",
+		"params": [
+			"id",
+			"ref",
+			"index"
+		],
+		"doc": "opens attachment `index` of an Outlook message with the PC's program (a copy in the app folder)"
 	},
 	"versions.between": {
 		"sig": "(id: string, from: string, to: string) => VersionRow[]",

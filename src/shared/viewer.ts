@@ -13,6 +13,8 @@ export type ViewTarget =
 	| { kind: "pdf"; path: string; label: string }
 	/** a DWG drawn from CadCraft's reader: `path` is a compare ref ("src:<id>", "file:<root>:<rel>") */
 	| { kind: "dwg"; path: string; label: string }
+	/** a Word, Markdown, Excel, old Word / RTF or Outlook file that is not a registered source (the Faili tab), drawn by its document view (preview/FileView.tsx): `path` is a Faili ref "file:<root>:<rel>" */
+	| { kind: "doc"; path: string; label: string }
 	/** `only` (sheets): list only the sheets that differ (9.9) */
 	| { kind: "compare"; a: string; b: string; aLabel: string; bLabel: string; mode: CompareMode; only?: boolean }
 	| { kind: "law"; sourceId: string; quote?: string };
@@ -47,11 +49,12 @@ export function targetKey(t: ViewTarget): string {
 	if (t.kind === "ifc") return `ifc:${t.path}`;
 	if (t.kind === "pdf") return `pdf:${t.path}`;
 	if (t.kind === "dwg") return `dwg:${t.path}`;
+	if (t.kind === "doc") return `doc:${t.path}`;
 	if (t.kind === "compare") return `compare:${t.mode}:${t.a}|${t.b}`;
 	return `law:${t.sourceId}`;
 }
 export function targetLabel(t: ViewTarget, titleOf: (sourceId: string) => string | undefined = () => undefined): string {
-	if (t.kind === "ifc" || t.kind === "pdf" || t.kind === "dwg") return t.label;
+	if (t.kind === "ifc" || t.kind === "pdf" || t.kind === "dwg" || t.kind === "doc") return t.label;
 	if (t.kind === "compare") return `${t.aLabel} ↔ ${t.bLabel}`;
 	if (t.kind === "law") return titleOf(t.sourceId) ?? "likums";
 	return titleOf(t.sourceId) ?? t.sourceId;

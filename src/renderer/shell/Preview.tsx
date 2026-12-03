@@ -13,6 +13,7 @@ import { SheetCompare } from "../preview/SheetCompare";
 import { DwgCompareView, DwgView } from "../preview/DwgView";
 import { TextCompare } from "../preview/TextCompare";
 import { TextView } from "../preview/TextView";
+import { FileView, isViewExt } from "../preview/FileView";
 import { LawView } from "../preview/LawView";
 import { ui, useUi } from "../state";
 import { Empty, useLoad } from "../ui";
@@ -51,7 +52,7 @@ export function Viewer({ active = true }: { active?: boolean }) {
 			return;
 		}
 		if (preview.kind === "ifc") ui.setView({ kind: "ifc", label: preview.label, path: preview.path, sourceId: undefined });
-		else if (preview.kind === "pdf" || preview.kind === "dwg") ui.setView({ kind: "source", label: preview.label, sourceId: undefined, path: preview.path });
+		else if (preview.kind === "pdf" || preview.kind === "dwg" || preview.kind === "doc") ui.setView({ kind: "source", label: preview.label, sourceId: undefined, path: preview.path });
 		else if (preview.kind === "compare") ui.setView({ kind: "compare", label: `${preview.aLabel} ↔ ${preview.bLabel}`, path: `${preview.a}|${preview.b}`, sourceId: undefined });
 		else if (preview.kind === "law") ui.setView({ kind: "law", label: "likums", sourceId: preview.sourceId, path: undefined });
 		else {
@@ -138,6 +139,8 @@ function ViewPane({ target, paneIndex, focused, sources, loading }: { target: Vi
 	// a PDF from the Faili tab that the scan did not register: the same view as a source, with the comment tools (pin, marks,
 	// sketch); its pins hang on its path, and there is no plan geometry (that is read from a scanned source)
 	if (target.kind === "pdf") return <SourcePdf key={target.path} projectId={projectId} sheet={target.path} title={target.label} paneIndex={paneIndex} focused={focused} />;
+	// a Word, Markdown, Excel, old Word / RTF or Outlook file from the Faili tab that the scan did not register: drawn as itself all the same
+	if (target.kind === "doc") return <FileView key={target.path} projectId={projectId} fileRef={target.path} title={target.label} ext={/\.[^.\\/:]+$/.exec(target.path)?.[0] ?? ""} paneIndex={paneIndex} focused={focused} />;
 	if (target.kind === "dwg") return <DwgView key={target.path} projectId={projectId} path={target.path} title={target.label} />;
 	if (target.kind === "compare" && target.mode === "dwg") return <DwgCompareView key={`${target.a}|${target.b}`} projectId={projectId} a={target.a} b={target.b} aLabel={target.aLabel} bLabel={target.bLabel} />;
 	if (target.kind === "compare" && target.mode === "text") return <TextCompare key={`${target.a}|${target.b}`} projectId={projectId} a={target.a} b={target.b} aLabel={target.aLabel} bLabel={target.bLabel} />;
@@ -147,6 +150,8 @@ function ViewPane({ target, paneIndex, focused, sources, loading }: { target: Vi
 	// an IFC the scan found (Avoti, the agent's show_source): the 3D view, not the text view that has nothing to show
 	if (sourceExt(s) === ".dwg") return <DwgView key={s.id} projectId={projectId} path={`src:${s.id}`} title={s.title} />;
 	if (sourceExt(s) === ".ifc") return <IfcView projectId={projectId} key={s.id} name={s.title} load={() => call("models.bytes", projectId, `src:${s.id}`)} paneIndex={paneIndex} focused={focused} />;
+	// Word, Markdown, workbooks, old Word / RTF and Outlook messages are drawn as themselves; the extracted text stays one click away
+	if (isViewExt(sourceExt(s))) return <FileView key={s.id} projectId={projectId} fileRef={`src:${s.id}`} title={s.title} ext={sourceExt(s)} sourceId={s.id} page={target.page} jump={target.jump} quote={target.quote} paneIndex={paneIndex} focused={focused} />;
 	return sourceExt(s) === ".pdf" ? (
 		<SourcePdf key={s.id} projectId={projectId} sourceId={s.id} title={s.title} page={target.page} jump={target.jump} quote={target.quote} paneIndex={paneIndex} focused={focused} />
 	) : (

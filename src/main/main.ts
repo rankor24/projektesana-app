@@ -42,6 +42,7 @@ import { captureRevision, isWorkCopy, projectSession } from "../revit/revision.j
 import { REVIT_LEVELS, REVIT_TOOLS, revitLevelsFor } from "../agent/tools/revit-levels.js";
 import { Ocr } from "../sources/text/ocr.js";
 import { officeText } from "../sources/text/office-com.js";
+import { officeConvert } from "../sources/view/office-preview.js";
 import { ocrHook } from "./ocr-hook.js";
 import { startAgentBridge } from "./agent-bridge.js";
 import { createAppSettingsHost } from "./app-settings/handlers.js";
@@ -490,6 +491,8 @@ const handlers = createHandlers({
 		return { width: img.width, height: img.height, words: ocr.available() ? await ocr.words(img.png) : [] };
 	},
 	hooks: () => ({ ocr: ocrHook(pageRenderer, ocr), officeText: (abs, ext) => officeText(join(resourcesDir, "office-text.ps1"), abs, ext, undefined, appDir) }),
+	// the viewer's copies of old Office files (.doc/.rtf → PDF through Word, .xls → xlsx through Excel), under the shared Office lock
+	officeConvert: officeConvert(join(resourcesDir, "office-preview.ps1"), appDir),
 	version: app.getVersion(),
 	issuesFolder: () => officeFolder(settings.get().appIssuesFolder),
 	settings,

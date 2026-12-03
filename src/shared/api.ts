@@ -21,6 +21,7 @@ import type { AppSettingChange, AppSettingEvent } from "./app-settings.js";
 import type { PauseTarget, QueueView, SteerView, Thread, WaitingItem } from "./thread-types.js";
 import type { Message, Topic } from "./message-types.js";
 import type { SearchKind, SearchResult, SearchStatus } from "./search-types.js";
+import type { MailView, WorkbookView } from "./doc-view-types.js";
 import type { VoiceLang, VoiceModelId, VoicePrefs, VoiceStatus } from "./voice-types.js";
 import type { ChecklistRow, CopyPlan, StageSheetsResult } from "./nodevums.js";
 import type { LayoutStore } from "./layout.js";
@@ -658,8 +659,6 @@ export interface ApiSpec {
 	"search.reindex": (id: string) => void;
 	/** The agent's search_project, for the Avoti page: passages with their citation. */
 	"search.query": (id: string, query: string, kind?: SearchKind, limit?: number) => SearchResult;
-	"rooms.table": (id: string) => InventoryTable[];
-	/** Deletes rooms from a document's inventory: the row ids from rooms.table, or "all" for the whole table. The table becomes a correction (labots), so re-reading the document does not bring them back; rooms.restore is the way back. */
 	/** Voice input of the agent chat (src/voice): the chosen Whisper model and language, which models are on disk, a download going on. */
 	"voice.status": () => VoiceStatus;
 	/** Saves the model / language choice (settings.json → voice). */
@@ -668,6 +667,8 @@ export interface ApiSpec {
 	"voice.download": (model: VoiceModelId) => void;
 	/** Mono PCM at 16 kHz from the microphone → text, on this PC (no server). Empty for silence. */
 	"voice.transcribe": (pcm: Float32Array, lang?: VoiceLang) => string;
+	"rooms.table": (id: string) => InventoryTable[];
+	/** Deletes rooms from a document's inventory: the row ids from rooms.table, or "all" for the whole table. The table becomes a correction (labots), so re-reading the document does not bring them back; rooms.restore is the way back. */
 	"rooms.delete": (id: string, sourceId: string, rowIds: string[] | "all") => { removed: number; left: number };
 	/** Changes fields of one room of a document's inventory (row id from rooms.table): floor, no, name, area, height, page. */
 	"rooms.update": (id: string, sourceId: string, rowId: string, patch: { floor?: string; no?: string; name?: string; area?: number; height?: number | null; page?: number }) => void;
@@ -807,6 +808,16 @@ export interface ApiSpec {
 	"models.bytes": (id: string, rel: string) => Uint8Array;
 	"revisions.list": (id: string) => Revision[];
 	"sheets.bytes": (id: string, ref: string) => Uint8Array;
+	/** the bytes of a Word (.docx/.docm/.dotx) or Markdown file for the document view: "src:<id>" or a Faili ref "file:<root>:<rel>" */
+	"docs.bytes": (id: string, ref: string) => Uint8Array;
+	/** a workbook (.xlsx/.xlsm, or .xls through Excel) for the spreadsheet view: cells as Excel shows them, styles, merges, widths */
+	"workbook.view": (id: string, ref: string) => WorkbookView;
+	/** an old Word or RTF file (.doc/.rtf) as the PDF Word prints, made once through Word and kept in the app folder */
+	"office.pdf": (id: string, ref: string) => Uint8Array;
+	/** an Outlook message (.msg): header, body (HTML with inline pictures, or text), attachments */
+	"mail.view": (id: string, ref: string) => MailView;
+	/** opens attachment `index` of an Outlook message with the PC's program (a copy in the app folder) */
+	"mail.attachment": (id: string, ref: string, index: number) => void;
 	"versions.between": (id: string, from: string, to: string) => VersionRow[];
 	"sheets.diff": (id: string, a: string, b: string) => SheetDiffRow[];
 	/** one DWG as lines per space (CadCraft's reader) */
@@ -1034,15 +1045,15 @@ export const API_NAMES = [
 	"search.update",
 	"search.reindex",
 	"search.query",
+	"voice.status",
+	"voice.setPrefs",
+	"voice.download",
+	"voice.transcribe",
 	"rooms.table",
 	"rooms.delete",
 	"rooms.update",
 	"rooms.restore",
 	"facts.list",
-	"voice.status",
-	"voice.setPrefs",
-	"voice.download",
-	"voice.transcribe",
 	"deliveries.list",
 	"deliveries.prepare",
 	"deliveries.markSent",
@@ -1131,6 +1142,11 @@ export const API_NAMES = [
 	"models.bytes",
 	"revisions.list",
 	"sheets.bytes",
+	"docs.bytes",
+	"workbook.view",
+	"office.pdf",
+	"mail.view",
+	"mail.attachment",
 	"versions.between",
 	"sheets.diff",
 	"dwg.view",
@@ -1243,14 +1259,14 @@ export interface EventSpec {
 	"scan.progress": ScanProgress;
 	/** the search index of a project changed state or moved on (a run started, the model download, vectors made, a run ended) */
 	"search.progress": SearchStatus;
+	/** voice input changed state: a model download moved on or ended, the model / language choice changed */
+	"voice.progress": VoiceStatus;
 	/** What the agent or the folder scan is doing, as a line a person reads (shared/activity.ts). */
 	activity: Activity;
 	/** A new or changed line of an agent run's log (the Žurnāls panel follows a run live). */
 	"agentlog.entry": LogNotice;
 }
 
-	/** voice input changed state: a model download moved on or ended, the model / language choice changed */
-	"voice.progress": VoiceStatus;
 export type EventName = keyof EventSpec;
 export const EVENT_NAMES = ["data.changed", "agent.event", "agent.login", "appSettings.changed", "layout.changed", "layout.popped", "layout.relay", "scan.progress", "search.progress", "voice.progress", "activity", "agentlog.entry", "threads.changed", "queue.changed", "waiting.changed"] as const satisfies readonly EventName[];
 

@@ -375,6 +375,70 @@ button.small { font-size: 11.5px; padding: 2px 6px; }
 .viewer-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; background: var(--panel); position: relative; }
 .text-page { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 14px 18px; white-space: pre-wrap; margin-bottom: 12px; font-size: 12.5px; }
 .text-page.focused { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* the document view (preview/DocView.tsx): Word pages as white paper on the app's background, Markdown as a readable page */
+.doc-body { padding: 0; }
+.doc-zoom { display: inline-flex; gap: 2px; align-items: center; }
+.doc-zoom .on { color: var(--accent); }
+.doc-host .docx-wrapper { background: var(--bg); padding: 20px 12px; }
+.doc-host .docx-wrapper > section.docx { box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); margin-bottom: 20px; }
+.doc-host section.docx ::selection { background: #b3d4ff; }
+.doc-md { max-width: 900px; margin: 0 auto; padding: 24px 32px 48px; font-size: 14px; line-height: 1.6; color: var(--text); }
+.doc-md h1, .doc-md h2, .doc-md h3, .doc-md h4, .doc-md h5, .doc-md h6 { line-height: 1.3; margin: 1.4em 0 0.5em; }
+.doc-md h1 { font-size: 1.8em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
+.doc-md h2 { font-size: 1.45em; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }
+.doc-md h3 { font-size: 1.2em; }
+.doc-md h4 { font-size: 1.05em; }
+.doc-md > :first-child, .doc-md > .doc-front + * { margin-top: 0; }
+.doc-md p, .doc-md ul, .doc-md ol, .doc-md blockquote, .doc-md pre, .doc-md table { margin: 0 0 0.9em; }
+.doc-md ul, .doc-md ol { padding-left: 1.6em; }
+.doc-md li { margin: 0.2em 0; }
+.doc-md li > ul, .doc-md li > ol { margin: 0.2em 0; }
+.doc-md a { color: var(--accent); }
+.doc-md a:not([href]) { color: inherit; text-decoration: underline dotted; }
+.doc-md code { font-family: var(--mono); font-size: 0.9em; padding: 1px 4px; border-radius: 4px; background: var(--elev2); }
+.doc-md pre { background: var(--elev); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; overflow: auto; }
+.doc-md pre code { padding: 0; background: none; font-size: 12.5px; }
+.doc-md blockquote { border-left: 3px solid var(--border); padding: 0 0 0 12px; color: var(--dim); }
+.doc-md table { border-collapse: collapse; display: block; max-width: 100%; overflow: auto; }
+.doc-md th, .doc-md td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
+.doc-md th { background: var(--elev); font-weight: 600; }
+.doc-md tr:nth-child(even) td { background: var(--elev); }
+.doc-md hr { border: none; border-top: 1px solid var(--border); margin: 1.4em 0; }
+.doc-md img { max-width: 100%; }
+.doc-md input[type="checkbox"] { margin-right: 6px; }
+.doc-front { font-size: 12px; color: var(--dim); background: var(--elev); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; margin: 0 0 1.2em; white-space: pre-wrap; }
+.doc-img-missing { display: inline-block; font-size: 12px; color: var(--dim); border: 1px dashed var(--border); border-radius: 4px; padding: 2px 8px; }
+/* the spreadsheet view (preview/SheetView.tsx): Excel's paper look in both themes; styles of the workbook come as .s<N> rules */
+.wb-body { padding: 0; background: #fff; }
+.wb { table-layout: fixed; border-collapse: collapse; background: #fff; color: #000; font: 11pt Calibri, Arial, sans-serif; }
+.wb td { padding: 0 3px; overflow: hidden; white-space: nowrap; vertical-align: bottom; background-clip: padding-box; cursor: cell; }
+.wb.grid td { border: 1px solid #e1e1e1; }
+.wb td.n { text-align: right; }
+.wb td.ov { overflow: visible; }
+.wb td.fz { position: sticky; background-color: #fff; }
+.wb td.sel { outline: 2px solid #217346; outline-offset: -2px; }
+.wb th { position: sticky; background: #f3f3f3; color: #444; font: 11px Segoe UI, Arial, sans-serif; font-weight: normal; border: 1px solid #d4d4d4; padding: 0 2px; overflow: hidden; white-space: nowrap; }
+.wb .wb-ch { top: 0; z-index: 3; text-align: center; }
+.wb .wb-rh { left: 0; z-index: 3; text-align: center; }
+.wb .wb-corner { top: 0; left: 0; z-index: 5; }
+.wb th.on { background: #d3f0e0; color: #217346; font-weight: 600; }
+.wb-cellbar { display: flex; align-items: center; gap: 8px; padding: 3px 10px; border-bottom: 1px solid var(--border); font-size: 12px; min-height: 24px; }
+.wb-addr { min-width: 56px; font-family: var(--mono); color: var(--dim); }
+.wb-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-tabs { display: flex; gap: 2px; padding: 3px 8px; border-top: 1px solid var(--border); overflow-x: auto; flex-shrink: 0; background: var(--panel); }
+.wb-tab { background: none; border: 1px solid transparent; border-radius: 0 0 5px 5px; padding: 3px 12px; font-size: 12px; color: var(--dim); white-space: nowrap; cursor: pointer; }
+.wb-tab.on { background: var(--elev2); border-color: var(--border); border-top-color: transparent; color: var(--text); font-weight: 600; box-shadow: inset 0 2px 0 #217346; }
+.wb-tab.hid { opacity: 0.55; font-style: italic; }
+/* the mail view (preview/MailView.tsx) */
+.mail { min-height: 0; }
+.mail-head { padding: 12px 16px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.mail-subject { font-size: 17px; font-weight: 600; margin-bottom: 8px; line-height: 1.3; }
+.mail-grid { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; font-size: 12.5px; }
+.mail-grid > span:nth-child(even) { overflow-wrap: anywhere; }
+.mail-att { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.mail-file { border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; }
+.mail-body { flex: 1; min-height: 0; width: 100%; border: none; background: #fff; }
+.mail-text { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px; white-space: pre-wrap; font-size: 13.5px; line-height: 1.5; }
 
 /* chat attachments: the strip above the input (pasted screenshots, dropped or picked files) and the sent thumbnails */
 .agent-dock.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }

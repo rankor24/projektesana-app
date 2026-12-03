@@ -26,7 +26,10 @@ import type { TraceRow } from "../../shared/trace-types.js";
 /** How many labelled changes one trace works through: each one looks at the model, and a sheet reissued whole has hundreds. */
 const TRACE_MAX = 60;
 
-type K = "sheets.bytes" | "sheets.diff" | "sheets.trace" | "models.diff" | "versions.between" | "bcf.export" | "bcf.exportPins" | "bcf.import" | "bimcraft.status";
+/** Files the document view draws as they look: Word (docx and its macro / template forms) and Markdown. */
+export const DOC_EXT = /\.(docx|docm|dotx|md|markdown)$/i;
+
+type K = "sheets.bytes" | "docs.bytes" | "sheets.diff" | "sheets.trace" | "models.diff" | "versions.between" | "bcf.export" | "bcf.exportPins" | "bcf.import" | "bimcraft.status";
 
 export function refBytes(store: ProjectStore, ref: string, ext: RegExp): Uint8Array {
 	if (ref.startsWith("src:")) return sourceBytes(store, ref.slice(4));
@@ -95,6 +98,8 @@ export function compareHandlers(d: { registry: Registry; bimcraftApp: string; op
 			return { topics: incoming.length, byDiscipline: r.byDiscipline, notes: r.notes };
 		},
 		"sheets.bytes": (id, ref) => refBytes(d.registry.store(id), ref, /\.pdf$/i),
+		// a Word or Markdown file for the document view (preview/DocView.tsx): drawn as the document, not as its extracted text
+		"docs.bytes": (id, ref) => refBytes(d.registry.store(id), ref, DOC_EXT),
 		// in a worker thread (pdfjs and the diff of a large sheet take seconds: on this thread the whole app stood still), and
 		// remembered by content, so the Lapu izmaiņas list and the compare tab share one run
 		"sheets.diff": (id, a, b) => {

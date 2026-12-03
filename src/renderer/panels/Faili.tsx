@@ -10,8 +10,9 @@ import { ui, useUi } from "../state";
 import { Badge, Empty, Err, useLoad } from "../ui";
 import { tr } from "../i18n";
 import { comparePicker, fileItem } from "../shell/ComparePicker";
+import { isViewExt } from "../preview/FileView";
 
-const PREVIEW = new Set([".pdf", ".ifc", ".docx", ".doc", ".xlsx", ".xls", ".txt", ".rtf", ".msg"]);
+const PREVIEW = new Set([".pdf", ".ifc", ".docx", ".docm", ".dotx", ".md", ".markdown", ".doc", ".xlsx", ".xlsm", ".xls", ".txt", ".rtf", ".msg"]);
 const extOf = (n: string) => (/\.[^.\\/]+$/.exec(n)?.[0] ?? "").toLowerCase();
 const size = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`);
 const parentOf = (rel: string) => rel.split("::")[0].replace(/[\\/][^\\/]*$/, "");
@@ -66,6 +67,8 @@ function FileTree({ projectId, tick }: { projectId: string; tick: number }) {
 		if (ext === ".pdf" && !e.rel.includes("::")) return ui.show({ kind: "pdf", path: `file:${root}:${e.rel}`, label: e.name });
 		// a DWG is drawn in the app (CadCraft's reader), not handed to the PC's CAD program
 		if (ext === ".dwg" && !e.rel.includes("::")) return ui.show({ kind: "dwg", path: e.sourceId ? `src:${e.sourceId}` : `file:${root}:${e.rel}`, label: e.name });
+		// Word, Markdown, Excel, old Word / RTF and Outlook files are drawn in the app as themselves, not handed to another program
+		if (isViewExt(ext) && !e.rel.includes("::")) return ui.show({ kind: "doc", path: `file:${root}:${e.rel}`, label: e.name });
 		call("files.open", projectId, root, e.rel).catch((x) => setErr(errText(x)));
 	};
 

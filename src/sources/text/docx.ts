@@ -9,6 +9,9 @@ export function docxText(buf: Uint8Array): string {
 	const xml = files["word/document.xml"];
 	if (!xml) throw new Error("DOCX bez word/document.xml.");
 	return strFromU8(xml)
+		// a field's instruction (TOC \o "1-3", PAGEREF _Toc… \h) is not text: Word shows the field's result, which stays;
+		// text that a tracked change deleted is not in the document either
+		.replace(/<w:(instrText|delText)\b[^>]*\/>|<w:(instrText|delText)\b[^>]*>[\s\S]*?<\/w:\2>/g, "")
 		.replace(/<w:tab\/>/g, "\t")
 		.replace(/<w:br\/>/g, " ")
 		// inside a cell, paragraph ends are spaces; the cell end is a tab; the row end is a line

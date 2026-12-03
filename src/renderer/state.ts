@@ -8,7 +8,7 @@ import type { ProcessState } from "../core/process";
 import { call, on } from "./bridge";
 import type { ViewKind, ViewMode, ViewState } from "../shared/view-context";
 
-export type PreviewTarget = { kind: "source"; sourceId: string; page?: number; quote?: string; jump?: number } | { kind: "ifc"; path: string; label: string } | { kind: "pdf"; path: string; label: string } | { kind: "dwg"; path: string; label: string } | { kind: "compare"; a: string; b: string; aLabel: string; bLabel: string; mode: CompareMode; only?: boolean } | { kind: "law"; sourceId: string; quote?: string } | null;
+export type PreviewTarget = { kind: "source"; sourceId: string; page?: number; quote?: string; jump?: number } | { kind: "ifc"; path: string; label: string } | { kind: "pdf"; path: string; label: string } | { kind: "dwg"; path: string; label: string } | { kind: "doc"; path: string; label: string } | { kind: "compare"; a: string; b: string; aLabel: string; bLabel: string; mode: CompareMode; only?: boolean } | { kind: "law"; sourceId: string; quote?: string } | null;
 
 interface UiState {
 	projectId: string | null;

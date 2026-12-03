@@ -11,6 +11,8 @@ import { revitHandlers } from "./handlers/revit.js";
 import { deliveryHandlers } from "./handlers/deliveries.js";
 import { compare2dHandlers } from "./handlers/compare2d.js";
 import { compareHandlers } from "./handlers/compare.js";
+import { docViewHandlers } from "./handlers/docview.js";
+import type { OfficeConvert } from "../sources/view/office-preview.js";
 import { libraryHandlers, type LibraryDeps } from "./handlers/library.js";
 import { fileHandlers } from "./handlers/files.js";
 import { todoHandlers } from "./handlers/todos.js";
@@ -35,7 +37,7 @@ import { asanaHandlers } from "./handlers/asana.js";
 import type { AsanaWorkerService } from "./asana-worker.js";
 import { appSettingsHandlers, createAppSettingsHost, type AppSettingsHost } from "./app-settings/handlers.js";
 
-export type AppDeps = CoreDeps & AgentLogDeps & Omit<ProjectDeps, "emit" | "openPath" | "afterChange"> & { engine: ProjectEngine; revit: RevitSessionClient; bimcraftApp: string; /** the open models the user allowed (revit/open-model.ts); made in revitHandlers when absent (tests) */ openModels?: OpenModelLeases; popouts?: PopoutManager; /** the synced skills folder, for the settings page's measure of an agent's standing text */ skillsDir?: string; /** the agent settings tool's host, shared with the agent bridge (main.ts); made here when absent (tests) */ appSettings?: AppSettingsHost; /** the routine scheduler main also starts as the timer */ routines?: RoutineService; /** the office folder for app problem reports; only main names it (handlers/routines.ts) */ issuesFolder?: () => string; /** the Asana worker main also runs as the timer; made here when absent (tests) */ asana?: AsanaWorkerService } & Pick<LibraryDeps, "fetchPage"> & SearchDeps & VoiceHandlerDeps;
+export type AppDeps = CoreDeps & AgentLogDeps & Omit<ProjectDeps, "emit" | "openPath" | "afterChange"> & { engine: ProjectEngine; revit: RevitSessionClient; bimcraftApp: string; /** the open models the user allowed (revit/open-model.ts); made in revitHandlers when absent (tests) */ openModels?: OpenModelLeases; popouts?: PopoutManager; /** the synced skills folder, for the settings page's measure of an agent's standing text */ skillsDir?: string; /** the agent settings tool's host, shared with the agent bridge (main.ts); made here when absent (tests) */ appSettings?: AppSettingsHost; /** the routine scheduler main also starts as the timer */ routines?: RoutineService; /** the office folder for app problem reports; only main names it (handlers/routines.ts) */ issuesFolder?: () => string; /** the Asana worker main also runs as the timer; made here when absent (tests) */ asana?: AsanaWorkerService; /** old Office files made viewable (.doc/.rtf → PDF, .xls → xlsx); absent in tests: those views say Office is not available */ officeConvert?: OfficeConvert } & Pick<LibraryDeps, "fetchPage"> & SearchDeps & VoiceHandlerDeps;
 
 export function createHandlers(d: AppDeps): Handlers {
 	const afterChange = (store: Parameters<ProjectEngine["afterChange"]>[0], what: string) => d.engine.afterChange(store, what).then(() => undefined);
@@ -52,5 +54,5 @@ export function createHandlers(d: AppDeps): Handlers {
 	const core = coreHandlers(d);
 	const appSettings = d.appSettings ?? createAppSettingsHost({ settings: d.settings, providers: async () => core["agent.providers"](), holds: async () => core["agent.holds"](), emit: (ev) => d.emit("appSettings.changed", ev), changed: () => d.emit("data.changed", { projectId: null, what: ["settings"] }) });
 	const projects = projectHandlers(e);
-	return { ...core, ...appSettingsHandlers(appSettings), ...projects, ...roomHandlers(d), ...factHandlers(e), ...requirementHandlers({ ...d, userName }), ...revitHandlers(d), ...deliveryHandlers(d), ...compareHandlers(d), ...compare2dHandlers(d), ...libraryHandlers(d), ...fileHandlers(d), ...todoHandlers(d), ...coordinationHandlers(d), ...expertHandlers({ ...d, setRole: projects["sources.setRole"] }), ...agentHandlers(d), ...skillHandlers(d), ...layoutHandlers(d), ...planHandlers(d), ...threadHandlers(d), ...agentLogHandlers(d), ...processHandlers(d), ...routineHandlers(d), ...asanaHandlers(d), ...searchHandlers(d), ...voiceHandlers(d) };
+	return { ...core, ...appSettingsHandlers(appSettings), ...projects, ...roomHandlers(d), ...factHandlers(e), ...requirementHandlers({ ...d, userName }), ...revitHandlers(d), ...deliveryHandlers(d), ...compareHandlers(d), ...docViewHandlers(d), ...compare2dHandlers(d), ...libraryHandlers(d), ...fileHandlers(d), ...todoHandlers(d), ...coordinationHandlers(d), ...expertHandlers({ ...d, setRole: projects["sources.setRole"] }), ...agentHandlers(d), ...skillHandlers(d), ...layoutHandlers(d), ...planHandlers(d), ...threadHandlers(d), ...agentLogHandlers(d), ...processHandlers(d), ...routineHandlers(d), ...asanaHandlers(d), ...searchHandlers(d), ...voiceHandlers(d) };
 }
