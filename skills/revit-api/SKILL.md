@@ -26,7 +26,7 @@ Tools are deferred: in Claude Code load them with `ToolSearch` (`select:<name>`)
 The add-in listens on the first free localhost port in **8080–8089**. Each Revit process has its own endpoint; use the instance registry, not an assumed port. One Node MCP server routes to the separate Revit processes.
 
 - `list_revit_instances` (pid, version, port, open models, active view), then select the session matching the requested model yourself (`select_revit_instance` with `match` = model name or version, or `pid`). Do not ask Boris to switch ports, click the ribbon or pick a session when the target is clear.
-- Requested file not open: open it (`open_document`; a central with `detach` only when Boris allowed it). An explicit request to work on that file authorizes opening it. Two documents in one process share one port; a second port needs a second Revit process.
+- Requested file not open: open it (`open_document`; a central with `detach` only when Boris allowed it — inside the Projektēšana app never: detach and openCentralDirectly are refused there; change the open model itself and the app asks Boris once, never saving or syncing it). An explicit request to work on that file authorizes opening it. Two documents in one process share one port; a second port needs a second Revit process.
 - After opening: select its session, verify live title and full path. If two models share a view name or ID, verify routing by document identity and PID.
 - Switch with `select_revit_instance` before the next operation; re-list after a Revit process closes or restarts (PID and port change).
 - Discovery fails: check the process, the instance files, `settings.autoStart` and the latest plugin log first; ask Boris only for a blocking prompt or an unavailable control.

@@ -8,6 +8,8 @@ export const AUTO_STILL_ASKS_TOOLS: ReadonlySet<string> = new Set(["agent_config
 export const AUTO_STILL_ASKS_CALLS: ReadonlySet<string> = new Set([
 	"agents.save", "agents.move", "departments.save", "agents.role.set", "agents.role.import", "agents.shared.set", "agents.importTeam", "skills.import",
 	"deliveries.copy", "deliveries.markSent",
+	// SaveAs of the active model into the project's work folder: on a central it re-points the user's open document (2.34.0 review). Only the user answers it
+	"revit.workCopy",
 ]);
 
 /** Agents Auto mode does not widen (the walls of the review, 14.6 / R7): the ekspertīze agent stays on its own short, read-mostly list with Auto on, its

@@ -36,7 +36,7 @@ import { syncAddins } from "../revit/addin-install.js";
 import { revitAgentWorking, revitRead } from "../revit/commands.js";
 import { SessionRefused, pickSession } from "../revit/target.js";
 import { revitExport, runSnippet } from "../revit/exports.js";
-import { OpenModelLeases, OWNERSHIP_SNIPPET, ownershipNotice, ownershipRefusal, parseOwnership } from "../revit/open-model.js";
+import { OpenModelLeases, OWNERSHIP_SNIPPET, openModelFile, ownershipNotice, ownershipRefusal, parseOwnership } from "../revit/open-model.js";
 import { captureRevision, isWorkCopy, projectSession } from "../revit/revision.js";
 import { REVIT_LEVELS, REVIT_TOOLS, revitLevelsFor } from "../agent/tools/revit-levels.js";
 import { Ocr } from "../sources/text/ocr.js";
@@ -310,6 +310,7 @@ const session = new AgentSession({
 		return { notice: ownershipNotice(o), refusal: ownershipRefusal(o) };
 	},
 	isOpenModelPath: (projectId, path) => openModels.coversPath(projectId, path),
+	openModelOn: (projectId) => !!openModels.get(projectId),
 	revitAgentWorking: (pid) => revitState.session((r) => revitAgentWorking(r, pid), null).catch(() => null),
 	isWorkCopyPath: (projectId, path) => {
 		try {
@@ -321,12 +322,10 @@ const session = new AgentSession({
 	afterBatch: async (projectId, summary, choice, signal) => {
 		if (signal?.aborted) throw new Error("aborted");
 		const store = registry.store(projectId);
-		// the user's open model (not a working copy): no revision (it would need the model saved or exported as the agent left it, and the user saves it himself)
-		const lease = openModels.get(projectId);
-		if (lease) {
-			const doc = await revit.session((r) => revitExport.docInfo(r), projectSession(store, choice, undefined, (p) => openModels.coversPath(projectId, p))).catch(() => null);
-			if (doc && !isWorkCopy(store, doc.path)) return `revīzija netiek fiksēta: izmaiņas ir atvērtajā modelī «${doc.title}», ko lietotne nesaglabā (saglabā un sinhronizē tu)`;
-		}
+		// the user's open model (not a working copy): no revision (it would need the model saved or exported as the agent left it, and the user saves it himself).
+		// Read from the document, not from the permission: the user may have switched it off while the run went on (2.34.0 review)
+		const doc = await revit.session((r) => revitExport.docInfo(r), projectSession(store, choice, undefined, (p) => openModels.coversPath(projectId, p))).catch(() => null);
+		if (doc && !isWorkCopy(store, doc.path)) return `revīzija netiek fiksēta: izmaiņas ir atvērtajā modelī «${doc.title}», ko lietotne nesaglabā (saglabā un sinhronizē tu)`;
 		const rev = await revit.session((r) => captureRevision(store, r, { trigger: "agentBatch", summary, bimcraftApp: join(resourcesDir, "bimcraft", "app") }), projectSession(store, choice));
 		if (signal?.aborted) throw new Error("aborted");
 		const r = await engine.afterChange(store, "rooms");
@@ -391,7 +390,8 @@ try {
 }
 const revit = new RevitClient(() => resolveRevitLaunch(settings.get()), process.execPath);
 // The open models the user allowed the agents to change instead of a working copy (2.34.0, revit/open-model.ts): kept in this process only, so a restart ends them
-const openModels = new OpenModelLeases(() => emit("data.changed", { projectId: null, what: ["openModel"] }));
+// written to open-models.json too: the tools server (another process) picks the Revit session of its revit_* tools by it
+const openModels = new OpenModelLeases(() => emit("data.changed", { projectId: null, what: ["openModel"] }), openModelFile(appDir));
 // A connection of its own for the popup handling's question "is Revit doing the agent's work?" (get_dialog_state): the main connection runs one call at a time, and a call
 // that waits for the very popup in question would hold this one behind it. Short timeout: the add-in answers on its socket thread at once.
 const revitState = new RevitClient(() => resolveRevitLaunch(settings.get()), process.execPath, 15_000);

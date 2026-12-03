@@ -12,6 +12,7 @@ const short = (v: unknown, n = 120): string => (typeof v === "string" ? v.trim()
 const CALL_TEXT: Record<string, string> = {
 	"deliveries.copy": "Kopē nodevumu uz biroja mapi 1.4_Nodevumi (vienīgā atļautā ierakstīšana biroja mapē).",
 	"deliveries.markSent": "Atzīmē nodevumu kā nosūtītu (tavs paziņojums par to, ko esi nosūtījis).",
+	"revit.workCopy": "Saglabā atvērto Revit modeli kā darba kopiju (Save As uz projekta work mapi): atvērtais dokuments pēc tam ir kopija. Koplietojamam modelim (centrālajam) tas to atdala no centrālā.",
 };
 const AGENT_CALL = "Saglabā aģenta, nodaļas, lomas vai prasmes izmaiņas ({call}): aģents maina, kas aģenti ir un ko tie drīkst.";
 
@@ -34,7 +35,7 @@ export function confirmNotes(batchJson: string): ConfirmNote[] {
 			const text = CALL_TEXT[args.call];
 			out.push(text ? { text, vars: {} } : { text: AGENT_CALL, vars: { call: args.call } });
 		} else if (tool === "revit_open_model") {
-			out.push({ text: "Aģents mainīs tieši atvērto Revit modeli «{model}», nevis darba kopiju. Lietotne to NEsaglabā un NEsinhronizē: to dari tu pats. Atļauja der šim modelim šajā Revit sesijā, līdz to izslēdz apakšējā joslā vai Revit aizveras. Darba kopiju var izveidot Versijas → Revit → Darba kopija.", vars: { model: short(args.model, 80) || "?" } });
+			out.push({ text: "Aģents mainīs tieši atvērto Revit modeli «{model}», nevis darba kopiju. Lietotne to NEsaglabā un NEsinhronizē: to dari tu pats. Atļauja der šim modelim šajā Revit sesijā, līdz to izslēdz apakšējā joslā, Revit aizveras vai lietotne tiek aizvērta. Darba kopiju var izveidot Versijas → Revit → Darba kopija.", vars: { model: short(args.model, 80) || "?" } });
 			if (args.workshared === true) out.push({ text: "Modelis ir koplietojams (workshared): elementus, ko tur citi lietotāji, Revit neļaus mainīt; lietotne tos nosauks pirms partijas.", vars: {} });
 		} else if (AUTO_STILL_ASKS_TOOLS.has(tool)) {
 			out.push({ text: "{tool}: šo Auto režīms nekad neatļauj pats.", vars: { tool } });

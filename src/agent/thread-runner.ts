@@ -42,7 +42,7 @@ import { PLANNING_TOOL_DATA } from "./tools/planning.js";
 import { Gate, OWN_DATA_TOOLS, makeLevelOf, offered, rvtPathsOf, type ConfirmRequest } from "./tools/levels.js";
 import { freeWrite, officeBlock, resolveWrite } from "./tools/project-write.js";
 import { revitWorkEnvFor } from "../revit/revision.js";
-import { elementIdsOf, openModelCardLine, openModelLaneRefusal, openModelSaveBlock, ownershipRefusal, revitArgsBlock } from "../revit/open-model.js";
+import { elementIdsOf, openModelCardLine, openModelCopyBlock, openModelLaneRefusal, openModelSaveBlock, ownershipRefusal, ownershipUserLine, revitArgsBlock } from "../revit/open-model.js";
 import { choiceFile, pickSession, readChoice } from "../revit/target.js";
 import { agentPopupTools, DIALOG_NOTICES_TOOL, dialogNoticesTool, Notices, ownPathOf, popupKit, startRevitDialogWatch, type PopupKit } from "./dialog-watch.js";
 import { POPUP_TOOLS } from "./dialog-agent.js";
@@ -440,7 +440,7 @@ export class ThreadRunner {
 						}
 						const owned = w.ownership ? ownershipRefusal(w.ownership) : null;
 						if (owned) {
-							say(`Revit partija nav izpildīta: daļu elementu modelī «${w.title}» tur aizņemtus citi lietotāji vai tie jāielādē no centrālā (Reload Latest). Aģents zina, kuri.`);
+							say(ownershipUserLine(w.ownership!) ?? `Revit partija nav izpildīta modelī «${w.title}».`);
 							return { refusal: owned };
 						}
 						return {};
@@ -539,7 +539,7 @@ export class ThreadRunner {
 						if (hasRevit && !onlyOpens) confirmedBatches++;
 					}
 					return ok;
-				}, (tool, args) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true, (tool, args) => officeBlock({ ...this.d.ctx, projectId }, tool, args) ?? revitArgsBlock(tool, args));
+				}, (tool, args) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true, (tool, args) => officeBlock({ ...this.d.ctx, projectId }, tool, args) ?? revitArgsBlock(tool, args) ?? openModelCopyBlock(tool, this.d.openModelOn?.(projectId) === true));
 				// the lead's own writes take their lock after the gate has let them through, and free it when the call is done
 				const locks = this.d.locks;
 				const agentId = spec ? spec.id : LEAD_ID;
@@ -826,7 +826,7 @@ ${autoFullText(claudeEngine)}` : "");
 						// a paused specialist is not handed work (holds.ts): the lead is told not to route around the pause
 						held: (agentId) => this.d.held?.(agentId) ?? null,
 						// Auto mode: lanes get every tool; their cards go where this run's go (the coordinator answers yes, except what stays with the user), after the same hard refusals
-						...(full ? { full: true, ask: i.ask, deny: (tool: string, args: unknown) => officeBlock({ ...this.d.ctx, projectId }, tool, args) ?? revitArgsBlock(tool, args), free: (tool: string, args: unknown) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true } : {}),
+						...(full ? { full: true, ask: i.ask, deny: (tool: string, args: unknown) => officeBlock({ ...this.d.ctx, projectId }, tool, args) ?? revitArgsBlock(tool, args) ?? openModelCopyBlock(tool, this.d.openModelOn?.(projectId) === true), free: (tool: string, args: unknown) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true } : {}),
 						// and a lane's Revit change is held to the working copy by the same check as this run's own (without the check a lane's Revit change is refused)
 						...(this.d.revitWork ? { revitWork: revitWorkRefusal } : {}),
 					};

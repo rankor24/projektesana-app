@@ -132,4 +132,4 @@ Then by hand (check 4): for each table on the volumes sheet, compare the printed
 
 - Phase Graphic Overrides cannot be read or set through the Revit API; check them in the UI.
 - BD410 model is Revit 2027; its facade method is inferred from PDFs.
-- Opening a central from `B:\` always with `detach` (preserve worksets); never save reference models.
+- Opening a central from `B:\` always with `detach` (preserve worksets); never save reference models. Inside the Projektēšana app an agent may not detach: work in the model Boris has open (the app asks once and never saves or syncs it), or ask him for a working copy.

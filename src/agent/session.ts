@@ -117,6 +117,8 @@ export interface SessionDeps {
 	grantOpenModel?: (projectId: string, offer: OpenModelOffer, ids: string[], choice?: Record<string, unknown> | null) => Promise<{ notice: string | null; refusal: string | null }>;
 	/** is this file the open model the user allowed for this project? (the session picker counts it like the working copy) */
 	isOpenModelPath?: (projectId: string | null, path: string) => boolean;
+	/** is the open-model permission on for this project? (revit_save_copy is refused while it is) */
+	openModelOn?: (projectId: string | null) => boolean;
 	/** is this file the project's working copy (<name>_WORK.rvt in its data folder)? An open_document of it needs no click; of any other file it does */
 	isWorkCopyPath?: (projectId: string | null, path: string) => boolean;
 	/** The Revit add-in's own word on whether Revit's thread is doing an agent command right now (get_dialog_state `agentWorking`, for the Revit with this pid), on a

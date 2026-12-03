@@ -13,7 +13,9 @@ import { autoMayApprove } from "../src/agent/tools/levels.ts";
 import { REVIT_RULES } from "../src/agent/tools/revit.ts";
 import { ProjectStore } from "../src/core/store.ts";
 import { ThreadStore } from "../src/core/threads.ts";
-import { elementIdsOf, OpenModelLeases, openModelCardLine, openModelSaveBlock, ownershipNotice, ownershipRefusal, parseOwnership, revitArgsBlock } from "../src/revit/open-model.ts";
+import { elementIdsOf, OpenModelLeases, openModelCardLine, openModelCopyBlock, openModelFile, openModelSaveBlock, ownershipNotice, ownershipRefusal, ownershipUserLine, parseOwnership, readOpenModelFile, revitArgsBlock } from "../src/revit/open-model.ts";
+import { toolsSessionRules } from "../src/agent/tools/revit-commands.ts";
+import { readFileSync } from "node:fs";
 import { makeWorkCopy } from "../src/revit/revision.ts";
 import { confirmNotes } from "../src/shared/confirm-text.ts";
 import { DEFAULT_SETTINGS, type RunEvent } from "../src/shared/types.ts";
@@ -23,7 +25,7 @@ const toolCtx = (calls: { name: string; args?: unknown }[]) =>
 	({ toolCall: { name: calls[0]!.name, id: "t0", arguments: calls[0]!.args ?? {} }, args: calls[0]!.args ?? {}, assistantMessage: { content: calls.map((c, i) => ({ type: "toolCall", id: `t${i}`, name: c.name, arguments: c.args ?? {} })) } }) as never;
 
 /** A run whose model makes one batch of Revit calls; `work` answers the working-copy check, `allow` is the user's click. */
-async function run(work: (ids: string[] | undefined) => RevitWorkState, allow: boolean, calls: { name: string; args?: unknown }[], grant?: { notice: string | null; refusal: string | null }) {
+async function run(work: (ids: string[] | undefined) => RevitWorkState, allow: boolean, calls: { name: string; args?: unknown }[], grant?: { notice: string | null; refusal: string | null }, openModelOn = false) {
 	const dir = tmp("open-model-");
 	const store = new ThreadStore(join(dir, "th"));
 	const rt = createPiRuntime({ path: join(dir, "pi.json"), apiKey: () => null });
@@ -32,7 +34,7 @@ async function run(work: (ids: string[] | undefined) => RevitWorkState, allow: b
 	const asked: { batch: { tool: string; args: unknown }[] }[] = [];
 	const granted: { offer: OpenModelOffer; ids: string[] }[] = [];
 	const seenIds: (string[] | undefined)[] = [];
-	const levels = { create_level: "confirm", operate_element: "confirm", save_document: "confirm", open_document: "confirm" } as const;
+	const levels = { create_level: "confirm", operate_element: "confirm", save_document: "confirm", open_document: "confirm", revit_save_copy: "run" } as const;
 	const runner = new ThreadRunner({
 		runtime: async () => rt,
 		settings: () => DEFAULT_SETTINGS,
@@ -40,6 +42,7 @@ async function run(work: (ids: string[] | undefined) => RevitWorkState, allow: b
 		revit: () => ({ command: "node", args: [], env: {}, tools: Object.keys(levels), levels }),
 		revitWork: async (_p, _c, ids) => (seenIds.push(ids), work(ids)),
 		grantOpenModel: async (_p, offer, ids) => (granted.push({ offer, ids }), grant ?? { notice: null, refusal: null }),
+		openModelOn: () => openModelOn,
 		ctx: { projectsDir: dir, dataDir: dir, appDir: dir },
 		agents: () => [spec],
 		runsDir: join(dir, "runs"),
@@ -97,6 +100,39 @@ test("on the allowed open model: no card for a change, save_document refused wha
 	assert.equal(owned.result?.block, true);
 	assert.match(owned.result?.reason ?? "", /B30.*5 Rooms «Kabinets»/);
 	assert.match(owned.result?.reason ?? "", /Relinquish/);
+	assert.ok(owned.events.some((e) => e.type === "text" && /B30: 1.*Relinquish All Mine/.test(e.text)), "the user is told whose elements and how to free them, not only the agent");
+});
+
+test("revit_save_copy (a run tool, never in the card) is refused while the open-model permission is on, and runs as before when it is off", async () => {
+	const open: RevitWorkState = { ok: true, open: true, title: "DUN8", path: "C:/x.rvt", pid: 1, workshared: false };
+	const on = await run(() => open, true, [{ name: "revit_save_copy" }], undefined, true);
+	assert.equal(on.result?.block, true);
+	assert.match(on.result?.reason ?? "", /revit_save_copy nav atļauts/);
+	const off = await run(() => open, true, [{ name: "revit_save_copy" }], undefined, false);
+	assert.equal(off.result, undefined);
+	assert.equal(openModelCopyBlock("revit__revit_save_copy", true)?.startsWith("revit_save_copy"), true);
+	assert.equal(openModelCopyBlock("save_document", true), null);
+});
+
+test("the permission reaches the tools server (another process) through open-models.json: its revit_* tools pick the open model's Revit session", () => {
+	const appDir = tmp("om-app-");
+	const file = openModelFile(appDir);
+	const l = new OpenModelLeases(() => undefined, file);
+	assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), [], "written empty at the start: nothing outlives the app");
+	l.grant({ projectId: "BD424", path: "C:/M/A_B30.rvt", title: "A", pid: 10, workshared: true });
+	assert.ok(readOpenModelFile(file, "BD424", "c:/m/a_b30.rvt"));
+	assert.ok(!readOpenModelFile(file, "BD999", "C:/M/A_B30.rvt"));
+	const rules = toolsSessionRules({ PROJEKTESANA_APP: appDir, PROJEKTESANA_PROJECT: "BD424", PROJEKTESANA_PROJECTS: tmp() });
+	assert.ok(rules.isWork("C:/M/A_B30.rvt"));
+	l.revoke("BD424");
+	assert.ok(!rules.isWork("C:/M/A_B30.rvt"), "✕ reaches it too");
+	assert.ok(!readOpenModelFile(join(appDir, "nav.json"), "BD424", "C:/x.rvt"), "no file: no");
+});
+
+test("an agent's app_confirm revit.workCopy (Save As of the open model) is never answered by Auto mode", () => {
+	assert.equal(autoMayApprove([{ tool: "app_confirm", args: { call: "revit.workCopy", args: ["BD424"] } }]), false);
+	const n = confirmNotes(JSON.stringify([{ tool: "app_confirm", args: { call: "revit.workCopy" } }]));
+	assert.match(n[0]?.text ?? "", /atdala no centrālā/);
 });
 
 test("a save in the batch on a model not yet allowed: refused at once, no card for something that cannot run", async () => {
@@ -126,8 +162,9 @@ test("hard refusals by arguments, on every model: detach, the central itself, sy
 	assert.match(openModelSaveBlock([{ tool: "revit__save_document" }]) ?? "", /save_document/);
 });
 
-test("element ids from any id-named key, numbers or digit strings, nested", () => {
-	assert.deepEqual(elementIdsOf([{ args: { elementIds: [1, "2", "x", 0] } }, { args: { data: { roomId: 33, name: "12" }, id: "44" } }, { args: { viewId: 5 } }]).sort(), ["1", "2", "33", "44", "5"]);
+test("element ids from the keys that name changed elements, numbers or digit strings, nested", () => {
+	assert.deepEqual(elementIdsOf([{ args: { elementIds: [1, "2", "x", 0] } }, { args: { data: { roomId: 33, name: "12" }, id: "44" } }]).sort(), ["1", "2", "33", "44"]);
+	assert.deepEqual(elementIdsOf([{ args: { levelId: 5, typeId: 6, viewId: 7, tagTypeId: 8, familyId: 9 } }]), [], "references a call places by, not elements it changes (2.34.0 review)");
 	assert.deepEqual(elementIdsOf([{ args: { code: "var x = 1;" } }]), []);
 });
 
@@ -164,7 +201,10 @@ test("Auto mode never answers the open-model card, and the card says in plain wo
 test("ownership texts: who holds what, and what the user does about it", () => {
 	const o = parseOwnership({ workshared: true, blocked: [{ id: "9", owner: "", category: "Walls", name: "W", reason: "reload" }], others: [{ owner: "B30", count: 34, categories: ["Rooms 30", "Walls 4"] }] });
 	assert.match(ownershipRefusal(o) ?? "", /Reload Latest/);
-	assert.match(ownershipNotice(o) ?? "", /B30 — 34 \(Rooms 30, Walls 4\)/);
+	assert.match(ownershipNotice(o) ?? "", /ir aizņēmušies citi lietotāji: B30 — 34 \(Rooms 30, Walls 4\)/);
+	assert.match(ownershipNotice(o) ?? "", /Relinquish All Mine/);
+	assert.match(ownershipUserLine(o) ?? "", /Reload Latest/);
+	assert.equal(ownershipUserLine(parseOwnership({ workshared: true, blocked: [], others: [] })), null);
 	assert.equal(ownershipNotice(parseOwnership({ workshared: false })), null);
 	assert.equal(ownershipRefusal(parseOwnership({ workshared: true, blocked: [], others: [] })), null);
 });

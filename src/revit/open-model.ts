@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 // Working in the model the user has open (2.34.0, Boris 2026-12-03: "sometimes I need to work in the central model, just don't save/sync, or ask").
 //
 // The rule until now: an agent changes only the project's working copy (<name>_WORK.rvt). Any other active document was refused, and an agent once
@@ -48,7 +51,27 @@ export function leaseMatches(l: Pick<OpenModelLease, "path" | "title">, doc: { p
 /** The permissions, one per project (a second allow in the same project replaces the first: one open model per project at a time). */
 export class OpenModelLeases {
 	private byProject = new Map<string, OpenModelLease>();
-	constructor(private changed: () => void = () => undefined) {}
+	/** `file`: where the permissions are written for the tools server's own Revit client (another process: its session picker reads them, readOpenModelFile).
+	 *  Written empty at the start, so a permission never outlives the app. */
+	constructor(
+		private changed: () => void = () => undefined,
+		private file: string | null = null,
+	) {
+		this.save();
+	}
+	private save(): void {
+		if (!this.file) return;
+		try {
+			mkdirSync(dirname(this.file), { recursive: true });
+			writeFileSync(this.file, JSON.stringify(this.list()), "utf8");
+		} catch {
+			// the tools server then knows only the working copy: its revit_* calls refuse with several Revits open, nothing worse
+		}
+	}
+	private touched(): void {
+		this.save();
+		this.changed();
+	}
 
 	get(projectId: string | null | undefined): OpenModelLease | null {
 		return (projectId && this.byProject.get(projectId)) || null;
@@ -59,19 +82,19 @@ export class OpenModelLeases {
 	grant(l: Omit<OpenModelLease, "at"> & { at?: string }): OpenModelLease {
 		const lease = { ...l, at: l.at ?? new Date().toISOString() };
 		this.byProject.set(l.projectId, lease);
-		this.changed();
+		this.touched();
 		return lease;
 	}
 	revoke(projectId: string): boolean {
 		const had = this.byProject.delete(projectId);
-		if (had) this.changed();
+		if (had) this.touched();
 		return had;
 	}
 	/** Drops the permissions whose Revit process is gone (Revit closed or restarted: a new process). A lease without a pid stays until the user's ✕. */
 	prune(alive: (pid: number) => boolean = pidAlive): void {
 		let n = 0;
 		for (const [k, l] of this.byProject) if (l.pid != null && !alive(l.pid)) (this.byProject.delete(k), n++);
-		if (n) this.changed();
+		if (n) this.touched();
 	}
 	/** Does the permission of this project cover this document in this session? A pid of null on either side does not rule it out (a single Revit). */
 	covers(projectId: string | null | undefined, doc: { path: string; title: string }, pid: number | null | undefined): boolean {
@@ -84,6 +107,20 @@ export class OpenModelLeases {
 		return !!l && !!l.path && !!path && same(l.path, path);
 	}
 }
+
+/** The tools server's side (another process): is this path the open model the user allowed for this project? Read at each call; unreadable = no. */
+export function readOpenModelFile(file: string, projectId: string | null | undefined, path: string): boolean {
+	if (!projectId || !path) return false;
+	try {
+		const list = JSON.parse(readFileSync(file, "utf8")) as OpenModelLease[];
+		return Array.isArray(list) && list.some((l) => l?.projectId === projectId && typeof l.path === "string" && !!l.path && same(l.path, path));
+	} catch {
+		return false;
+	}
+}
+
+/** Where main writes the permissions (OpenModelLeases `file`). */
+export const openModelFile = (appDir: string): string => join(appDir, "open-models.json");
 
 const bareName = (tool: string) => tool.replace(/^.*__/, "");
 
@@ -107,6 +144,13 @@ export function revitArgsBlock(tool: string, args: unknown): string | null {
 	return null;
 }
 
+/** revit_save_copy is a "run" tool (it never reaches the gate's batch): while the user's open-model permission is on for the project, the gate's `deny` refuses it,
+ *  so the open model is never Save-As'd into a copy (2.34.0 review). The user's own Versijas → Revit → Darba kopija still can. */
+export function openModelCopyBlock(tool: string, permissionOn: boolean): string | null {
+	if (!permissionOn || bareName(tool) !== "revit_save_copy") return null;
+	return "revit_save_copy nav atļauts, kamēr lietotājs ir atļāvis strādāt atvērtajā modelī: lietotne to nesaglabā un no tā neveido kopiju. Turpini izmaiņas atvērtajā modelī, vai lūdz lietotāju izslēgt atļauju apakšējā joslā un izveidot darba kopiju pašam (Versijas → Revit → Darba kopija).";
+}
+
 /** The tools that write the model's file (or another file from it), refused on an open model whatever the arguments. */
 const SAVES = new Set(["save_document", "revit_save_copy"]);
 
@@ -121,7 +165,9 @@ export function openModelSaveBlock(batch: readonly { tool: string }[]): string |
  *  names none (create_*, send_code_to_revit) is checked by Revit itself, and its failure is reported. */
 export function elementIdsOf(batch: readonly { args: unknown }[]): string[] {
 	const out = new Set<string>();
-	const idKey = /(^ids?$|Ids?$|_ids?$)/;
+	// only the elements a call changes: not the references it places by (levelId, typeId, viewId, tagTypeId…), which are routinely "updated in central"
+	// and which Revit does not need to own (the 2.34.0 review)
+	const idKey = /^(ids?|(element|room|wall|door|window|floor|roof|ceiling|column|beam|grid|opening|target|source|selected|instance)_?ids?)$/i;
 	const take = (v: unknown) => {
 		if (typeof v === "number" && Number.isInteger(v) && v > 0) out.add(String(v));
 		else if (typeof v === "string" && /^\d{1,12}$/.test(v.trim()) && v.trim() !== "0") out.add(v.trim());
@@ -190,16 +236,33 @@ export function ownershipRefusal(o: Ownership): string | null {
 	const reload = o.blocked.filter((b) => b.reason === "reload");
 	const list = (xs: Ownership["blocked"]) => xs.slice(0, 12).map((b) => `${b.id} ${b.category}${b.name ? ` «${b.name}»` : ""}${b.owner ? ` (${b.owner})` : ""}`).join("; ") + (xs.length > 12 ? `; … vēl ${xs.length - 12}` : "");
 	const parts: string[] = [];
-	if (owned.length) parts.push(`${owned.length} elementus tur aizņemtus citi lietotāji (${[...new Set(owned.map((b) => b.owner))].join(", ")}): ${list(owned)}. Lai tos atbrīvotu, tam lietotājam jāsinhronizē ar centrālo (Synchronize with Central ar Relinquish) vai jāatbrīvo (Collaborate → Relinquish All Mine), vai jāapstiprina tava rediģēšanas pieprasījums.`);
-	if (reload.length) parts.push(`${reload.length} elementi centrālajā mainīti pēc tavas pēdējās ielādes: ${list(reload)}. Lietotājam jāspiež Collaborate → Reload Latest.`);
+	if (owned.length) parts.push(`${owned.length} elementus ir aizņēmušies citi lietotāji (${[...new Set(owned.map((b) => b.owner))].join(", ")}): ${list(owned)}. ${FREE_OWNED}`);
+	if (reload.length) parts.push(`${reload.length} elementi centrālajā mainīti pēc pēdējās ielādes: ${list(reload)}. ${FREE_RELOAD}`);
 	return `Revit izmaiņa NAV izpildīta (lietotājs partiju NENORAIDĪJA), jo Revit to atceltu: ${parts.join(" ")} Pasaki to lietotājam; pārējo, ko vari mainīt, dari atsevišķā partijā.`;
+}
+
+const FREE_OWNED = "Lai tos atbrīvotu: tajā sesijā Synchronize with Central ar atzīmētu Relinquish vai Collaborate → Relinquish All Mine; ja tas lietotājs ir kolēģis, viņš to dara pats vai apstiprina tavu rediģēšanas pieprasījumu (Revit to piedāvā, kad mēģini mainīt elementu); ja tā lokālā kopija ir zudusi, Revit lietotājvārdu uz laiku nomaina uz to pašu, atver jaunu lokālo kopiju un spiež Relinquish All Mine.";
+const FREE_RELOAD = "Spied Collaborate → Reload Latest.";
+
+/** The chat line for the user when a batch is refused for ownership: which elements, whose, and what he does about it. */
+export function ownershipUserLine(o: Ownership): string | null {
+	if (!o.blocked.length) return null;
+	const owned = o.blocked.filter((b) => b.reason === "owned");
+	const reload = o.blocked.filter((b) => b.reason === "reload");
+	const parts: string[] = [];
+	if (owned.length) {
+		const byOwner = [...new Set(owned.map((b) => b.owner))].map((w) => `${w}: ${owned.filter((b) => b.owner === w).length}`).join(", ");
+		parts.push(`elementus ir aizņēmušies citi lietotāji (${byOwner}). ${FREE_OWNED}`);
+	}
+	if (reload.length) parts.push(`${reload.length} elementi centrālajā mainīti pēc pēdējās ielādes. ${FREE_RELOAD}`);
+	return `Revit partija nav izpildīta, jo Revit to atceltu: ${parts.join(" ")}`;
 }
 
 /** The chat line when the permission is granted: what other users hold in the model, so the user can free it before the agent runs into it. */
 export function ownershipNotice(o: Ownership): string | null {
 	if (!o.workshared || !o.others.length) return null;
 	const who = o.others.map((x) => `${x.owner} — ${x.count} (${x.categories.join(", ")})`).join("; ");
-	return `Šajā koplietojamā modelī citi lietotāji tur aizņemtus elementus: ${who}. Tos aģents mainīt nevarēs, kamēr tie nav atbrīvoti (Synchronize with Central ar Relinquish tajā sesijā).`;
+	return `Šajā koplietojamā modelī elementus ir aizņēmušies citi lietotāji: ${who}. Tos aģents mainīt nevarēs, kamēr tie nav atbrīvoti. ${FREE_OWNED}`;
 }
 
 /** The approval card's first line when the gate asks for the open model: what the user allows, in the card's own words (shared/confirm-text.ts explains it). */

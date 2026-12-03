@@ -8,6 +8,7 @@ import { revitExport, runSnippet } from "../../revit/exports.js";
 import { exportIfcToOutput, exportViewsToOutputs } from "../../revit/output-export.js";
 import { saveSetFile, versionLine } from "../../core/outputs.js";
 import { isWorkCopy, makeWorkCopy, revitWorkEnvFor } from "../../revit/revision.js";
+import { openModelFile, readOpenModelFile } from "../../revit/open-model.js";
 import { choiceFile, pickSession, readChoice, type SessionRules } from "../../revit/target.js";
 import { inventoryTables } from "../../sources/room-table.js";
 import { writeXlsx } from "../../sources/export/xlsx.js";
@@ -20,6 +21,8 @@ export function toolsSessionRules(env: NodeJS.ProcessEnv): SessionRules {
 	return {
 		choice: appDir && thread ? readChoice(choiceFile(appDir, thread)) : null,
 		isWork: (path) => {
+			// the open model the user allowed counts like the working copy (main writes the permissions to open-models.json: revit/open-model.ts)
+			if (appDir && readOpenModelFile(openModelFile(appDir), project, path)) return true;
 			try {
 				return !!projects && !!project && isWorkCopy(ProjectStore.load(projects, project), path);
 			} catch {
