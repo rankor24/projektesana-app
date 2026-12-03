@@ -1,76 +1,42 @@
-// Pixel diff of two rendered sheets: ported from BIM Crew apps/client/src/features/blueprint-diff/services/diffService.ts
-// (branch feat/agent-harness-v2): content in both = grey, only in A = red (removed), only in B = blue (added); changed
-// pixels counted on a 40 px grid and clustered into zones. Changed: the colour constants are named; B is drawn onto A's
-// frame before the compare (see SheetCompare), so a re-plotted sheet does not light up everywhere.
+// Pixel diff of two rendered sheets (the loop is pixel-diff-core.ts). B is drawn onto A's frame before the compare (see
+// SheetCompare), so a re-plotted sheet does not light up everywhere. It runs in a web worker: on the window's thread the
+// loop over two A1 pages stalled the whole window for a moment on every sheet.
 import { tr } from "../i18n";
+import { diffPixels, type DiffZone } from "./pixel-diff-core";
 
-export interface DiffZone {
-	id: number;
-	x: number;
-	y: number;
-	width: number;
-	height: number;
-}
-
-const GRID = 40;
-const ACTIVE = 5;
-const BOTH = [80, 80, 80];
-const REMOVED = [239, 68, 68];
-const ADDED = [59, 130, 246];
+export type { DiffZone } from "./pixel-diff-core";
 
 export function computeDiff(a: ImageData, b: ImageData, threshold = 240): { diff: ImageData; zones: DiffZone[] } {
 	if (a.width !== b.width || a.height !== b.height) throw new Error(tr("Izmēri nesakrīt: {aw}×{ah} pret {bw}×{bh}", { aw: a.width, ah: a.height, bw: b.width, bh: b.height }));
-	const { width, height } = a;
-	const out = new ImageData(width, height);
-	const gw = Math.ceil(width / GRID);
-	const gh = Math.ceil(height / GRID);
-	const grid = new Int32Array(gw * gh);
-	const d1 = a.data;
-	const d2 = b.data;
-	const r = out.data;
-	for (let y = 0; y < height; y++) {
-		for (let x = 0; x < width; x++) {
-			const i = (y * width + x) * 4;
-			const c1 = (d1[i] + d1[i + 1] + d1[i + 2]) / 3 < threshold && d1[i + 3] > 0;
-			const c2 = (d2[i] + d2[i + 1] + d2[i + 2]) / 3 < threshold && d2[i + 3] > 0;
-			const col = c1 && c2 ? BOTH : c1 ? REMOVED : c2 ? ADDED : null;
-			if (!col) continue;
-			r[i] = col[0];
-			r[i + 1] = col[1];
-			r[i + 2] = col[2];
-			r[i + 3] = 255;
-			if (c1 !== c2) grid[Math.floor(y / GRID) * gw + Math.floor(x / GRID)]++;
-		}
+	const { data, zones } = diffPixels(a.width, a.height, a.data, b.data, threshold);
+	return { diff: new ImageData(data as Uint8ClampedArray<ArrayBuffer>, a.width, a.height), zones };
+}
+
+/**
+ * The same, in a web worker. The pixels go to the worker as copies (A and B stay here for the A | B view and for the inline
+ * fallback); the diff comes back transferred. If the worker cannot start or fails, the diff runs here.
+ */
+export function computeDiffOffThread(a: ImageData, b: ImageData): Promise<{ diff: ImageData; zones: DiffZone[] }> {
+	const inline = () => Promise.resolve().then(() => computeDiff(a, b));
+	if (a.width !== b.width || a.height !== b.height) return inline();
+	let w: Worker;
+	try {
+		w = new Worker(new URL("./pixel-diff.worker.ts", import.meta.url), { type: "module" });
+	} catch {
+		return inline();
 	}
-	// zones: 8-connected clusters of active grid cells (BIM Crew clusterZones)
-	const zones: DiffZone[] = [];
-	const seen = new Int8Array(gw * gh);
-	let id = 1;
-	for (let gy = 0; gy < gh; gy++)
-		for (let gx = 0; gx < gw; gx++) {
-			const idx = gy * gw + gx;
-			if (grid[idx] <= ACTIVE || seen[idx]) continue;
-			let [x0, x1, y0, y1] = [gx, gx, gy, gy];
-			const stack = [[gx, gy]];
-			seen[idx] = 1;
-			while (stack.length) {
-				const [cx, cy] = stack.pop()!;
-				x0 = Math.min(x0, cx);
-				x1 = Math.max(x1, cx);
-				y0 = Math.min(y0, cy);
-				y1 = Math.max(y1, cy);
-				for (let dx = -1; dx <= 1; dx++)
-					for (let dy = -1; dy <= 1; dy++) {
-						const nx = cx + dx;
-						const ny = cy + dy;
-						if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
-						const n = ny * gw + nx;
-						if (seen[n] || grid[n] <= ACTIVE) continue;
-						seen[n] = 1;
-						stack.push([nx, ny]);
-					}
-			}
-			zones.push({ id: id++, x: x0 * GRID, y: y0 * GRID, width: (x1 - x0 + 1) * GRID, height: (y1 - y0 + 1) * GRID });
-		}
-	return { diff: out, zones };
+	return new Promise((resolve, reject) => {
+		w.onmessage = (e: MessageEvent<{ ok: true; data: Uint8ClampedArray<ArrayBuffer>; zones: DiffZone[] } | { ok: false; message: string }>) => {
+			w.terminate();
+			const m = e.data;
+			if (m.ok) resolve({ diff: new ImageData(m.data, a.width, a.height), zones: m.zones });
+			else inline().then(resolve, reject);
+		};
+		w.onerror = (ev) => {
+			ev.preventDefault();
+			w.terminate();
+			inline().then(resolve, reject);
+		};
+		w.postMessage({ width: a.width, height: a.height, a: a.data, b: b.data });
+	});
 }

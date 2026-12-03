@@ -781,9 +781,9 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .sheet-group { gap: 4px; padding: 2px 6px; font-weight: 600; border-top: 1px solid var(--border); }
 .sheet-group.depth-1 { padding-left: 18px; font-weight: 500; border-top: none; }
 .sheet-group.sel { background: var(--elev2); }
-.sheet-group .click { cursor: pointer; }
+.sheet-group .click { cursor: pointer; user-select: none; }
 .sheet-caret { padding: 0 4px; min-width: 18px; }
-.sheet-change { padding-left: 28px; }
+.sheet-change { padding-left: 28px; user-select: none; }
 .sheet-more { margin: 2px 0 4px 28px; }
 .sheet-selbar { position: sticky; top: 0; z-index: 1; gap: 4px; padding: 4px 6px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .dwg-dot.kind-dimension-changed { background: #d9a441; }

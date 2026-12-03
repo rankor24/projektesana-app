@@ -89,6 +89,7 @@ export const part4: Record<string, string> = {
 	"Piezīme A lapā pie pirmās iezīmētās izmaiņas": "A note on sheet A at the first selected change",
 	"Notīrīt iezīmi (Esc)": "Clear the selection (Esc)",
 	"rādīt vēl ({n})": "show more ({n})",
+	"lapā rādītas pirmās {n}": "the first {n} shown on the sheet",
 	"piezīme": "note",
 	"Šim avotam teksta nav (nav nolasīts vai formāts netiek lasīts).": "This source has no text (not read, or the format is not readable).",
 	"{v} lapas · {state}": "{v} sheets · {state}",

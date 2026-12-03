@@ -193,9 +193,9 @@ function Mark({ rect, colour: first }: { rect: Rect; colour: string }) {
 			<canvas ref={canvas} className="grab-canvas" style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} onMouseDown={down} />
 			<div className="grab-bar" style={{ left: barLeft, top: barTop }} onMouseDown={(e) => e.stopPropagation()}>
 				{TOOLS.map((t) => (
-					<button key={t.id} className={`grab-tool ${tool === t.id ? "on" : ""}`} title={t.label} onClick={() => setTool(t.id)}>
+					<button key={t.id} className={`grab-tool ${tool === t.id ? "on" : ""}`} title={t.label} aria-label={t.label} onClick={() => setTool(t.id)}>
+						{/* icon only, the name in the tooltip: no word buttons for shapes anywhere (as the comment tool column) */}
 						<span>{t.icon}</span>
-						{t.label}
 					</button>
 				))}
 				<span className="grab-sep" />

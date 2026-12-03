@@ -183,7 +183,8 @@ export function diffPages(a: SheetPage, b: SheetPage, tol = 0.3): PageDiff {
 		const lk = Math.round(lr / tol);
 		const dk = Math.round(dr / DIR);
 		// direction wraps at π: a line at 179.9° and one at 0.1° point the same way
-		const dks = [dk - 1, dk, dk + 1, dk - Math.round(Math.PI / DIR), dk + Math.round(Math.PI / DIR)];
+		const wrap = Math.round(Math.PI / DIR);
+		const dks = [dk - 1, dk, dk + 1].flatMap((d) => [d, d - wrap, d + wrap]);
 		for (let i = -1; i <= 1; i++)
 			for (const d of dks)
 				for (const x of byKind.get(kindKey(lk + i, d)) ?? []) {

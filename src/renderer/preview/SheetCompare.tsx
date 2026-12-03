@@ -14,7 +14,7 @@ import { pdfSketchFocus } from "../../shared/focus-items";
 import { call, errText } from "../bridge";
 import { ui } from "../state";
 import { Badge, Empty } from "../ui";
-import { computeDiff, type DiffZone } from "./pixel-diff";
+import { computeDiffOffThread, type DiffZone } from "./pixel-diff";
 import { TracePanel } from "./TracePanel";
 import { tr, trDyn } from "../i18n";
 import type { Markup } from "../../core/model";
@@ -124,6 +124,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 	useEffect(() => {
 		let live = true;
 		setRows(null);
+		setErr(null);
 		Promise.all([call("sheets.bytes", projectId, a), call("sheets.bytes", projectId, b), call("sheets.diff", projectId, a, b)])
 			.then(([x, y, d]) => {
 				if (!live) return;
@@ -158,7 +159,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 			const ia = await renderPage(bytes.current!.a, r.a);
 			const ib = await renderPage(bytes.current!.b, r.b, ia.width, ia.height, { from: r.frameB, to: r.frameA });
 			if (!live) return;
-			const { diff, zones: z } = computeDiff(ia, ib);
+			const { diff, zones: z } = await computeDiffOffThread(ia, ib);
 			if (!live) return;
 			sides.current = { a: ia, b: ib, diff };
 			setDims({ w: ia.width, h: ia.height });
@@ -185,6 +186,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 	}, [mode, drawn]);
 
 	const r = rows?.[i];
+	const selSet = useMemo(() => new Set(sel), [sel]);
 	const groups = useMemo<ChangeGroup[]>(() => (r ? groupChanges(r.changes) : []), [r]);
 	const changes = r?.changes ?? [];
 
@@ -221,14 +223,17 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 	}, [focused, r, shape, marks.length, sel.length, surface, a]);
 
 	useEffect(() => {
+		if (!focused) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== "Escape") return;
+			const t = e.target as HTMLElement | null;
+			if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
 			if (pending) return (setPending(null), setMsg(null), setDrag(null));
 			setSel([]);
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [pending]);
+	}, [pending, focused]);
 
 	/** scrolls the sheet so the change is in the middle of the view */
 	const reveal = (k: number) => {
@@ -244,18 +249,19 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 		sc.scrollBy({ left: px - (v.left + v.width / 2), top: py - (v.top + v.height / 2), behavior: "smooth" });
 	};
 
-	const pickOne = (k: number, g: ChangeGroup, e: React.MouseEvent) => {
+	/** `list`: the rows the click was in (a group, or one step of a move), so a Shift range runs down what is on screen */
+	const pickOne = (k: number, list: number[], e: React.MouseEvent) => {
 		if (e.shiftKey && anchor !== null) {
-			const p = g.idx.indexOf(anchor);
-			const q = g.idx.indexOf(k);
+			const p = list.indexOf(anchor);
+			const q = list.indexOf(k);
 			if (p >= 0 && q >= 0) {
-				const range = g.idx.slice(Math.min(p, q), Math.max(p, q) + 1);
+				const range = list.slice(Math.min(p, q), Math.max(p, q) + 1);
 				setSel(e.ctrlKey || e.metaKey ? [...new Set([...sel, ...range])] : range);
 				return;
 			}
 		}
 		if (e.ctrlKey || e.metaKey) {
-			setSel(sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]);
+			setSel(selSet.has(k) ? sel.filter((x) => x !== k) : [...sel, k]);
 			setAnchor(k);
 			return;
 		}
@@ -264,8 +270,11 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 		reveal(k);
 	};
 	const pickAll = (idx: number[], e: React.MouseEvent) => {
-		const all = idx.every((k) => sel.includes(k));
-		if (e.ctrlKey || e.metaKey) setSel(all ? sel.filter((k) => !idx.includes(k)) : [...new Set([...sel, ...idx])]);
+		const all = idx.every((k) => selSet.has(k));
+		if (e.ctrlKey || e.metaKey) {
+			const drop = new Set(idx);
+			setSel(all ? sel.filter((k) => !drop.has(k)) : [...new Set([...sel, ...idx])]);
+		}
 		else setSel(all && sel.length === idx.length ? [] : idx);
 		setAnchor(null);
 	};
@@ -280,6 +289,13 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 	if (!rows) return <Empty title={tr("salīdzina…")} />;
 	if (!rows.length || !r) return <Empty title={tr("no data")}>{tr("Lapas nav sapārotas.")}</Empty>;
 
+	/** a pin on A's page with the marks drawn on the sheet (as SourcePdf does); the marks go with it */
+	const addPin = (x: number, y: number, text: string) => {
+		const drawnMarks = pageMarks.of(surface);
+		return call("pins.add", projectId, { sourceId: a.slice(4), page: r.a, x, y }, text, drawnMarks.length ? { intent: "mark", markup: drawnMarks } : undefined)
+			.then(() => (setMsg(tr("Piezīme pielikta.")), pageMarks.clear(surface)))
+			.catch((e) => setErr(errText(e)));
+	};
 	const selTexts = () => sel.map((k) => changes[k]?.text ?? "").filter(Boolean);
 	const pinSel = () => {
 		if (!sel.length) return;
@@ -287,9 +303,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 		const t = selTexts();
 		const text = `${r.sheetNo ?? ""}: ${t.slice(0, 10).join("; ")}${t.length > 10 ? tr(" … un vēl {n}", { n: t.length - 10 }) : ""}`;
 		const at = changeCentre(changes[sel[0]]);
-		call("pins.add", projectId, { sourceId: a.slice(4), page: r.a, x: at.x, y: at.y }, text)
-			.then(() => setMsg(tr("Piezīme pielikta.")))
-			.catch((e) => setErr(errText(e)));
+		void addPin(at.x, at.y, text);
 	};
 	const agentSel = () => {
 		if (!sel.length) return;
@@ -325,9 +339,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 			onMouseDown={(e) => {
 				const p = rel(e);
 				if (pending.kind === "pin") {
-					call("pins.add", projectId, { sourceId: a.slice(4), page: r.a, x: p.x, y: p.y }, `${r.sheetNo ?? ""}: ${pending.text}`)
-						.then(() => setMsg(tr("Piezīme pielikta.")))
-						.catch((x) => setErr(errText(x)));
+					void addPin(p.x, p.y, `${r.sheetNo ?? ""}: ${pending.text}`);
 					setPending(null);
 					return;
 				}
@@ -340,12 +352,12 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 		</div>
 	);
 
-	const itemRows = (idx: number[], g: ChangeGroup, key: string) => {
+	const itemRows = (idx: number[], key: string) => {
 		const n = shown[key] ?? PAGE;
 		return (
 			<>
 				{idx.slice(0, n).map((k) => (
-					<div key={k} className={`row small dwg-change sheet-change ${sel.includes(k) ? "sel" : ""}`} onClick={(e) => pickOne(k, g, e)} title={tr("Klikšķis: parādīt lapā · Ctrl: pievienot · Shift: diapazons")}>
+					<div key={k} className={`row small dwg-change sheet-change ${selSet.has(k) ? "sel" : ""}`} onClick={(e) => pickOne(k, idx, e)} title={tr("Klikšķis: parādīt lapā · Ctrl: pievienot · Shift: diapazons")}>
 						<span className={`dwg-dot kind-${changes[k].kind}`} />
 						<span className="grow">{changes[k].text}</span>
 					</div>
@@ -359,7 +371,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 		);
 	};
 	const header = (key: string, label: string, idx: number[], depth: number) => {
-		const all = idx.length > 0 && idx.every((k) => sel.includes(k));
+		const all = idx.length > 0 && idx.every((k) => selSet.has(k));
 		return (
 			<div className={`row small sheet-group depth-${depth} ${all ? "sel" : ""}`}>
 				<button className="ghost small sheet-caret" onClick={() => toggle(key)} aria-label={open.has(key) ? tr("Sakļaut") : tr("Izvērst")}>
@@ -380,6 +392,9 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 			<button className="small" onClick={() => setZoom((z) => Math.min(8, z * 1.25))}>+</button>
 		</>
 	);
+	const zoneBoxes =
+		dims &&
+		zones.map((z) => <div key={z.id} className="region" style={{ left: pct(z.x / dims.w), top: pct(z.y / dims.h), width: pct(z.width / dims.w), height: pct(z.height / dims.h) }} />);
 	const marksLayer = (
 		<>
 			<ChangeMarks changes={changes} sel={sel} />
@@ -426,6 +441,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 							<div ref={scA} className="viewer-body" onScroll={() => syncScroll(scA.current, scB.current)}>
 								<div ref={sheetA} className="sheet-wrap" style={{ width: `${zoom * 100}%` }}>
 									<canvas ref={canA} />
+									{zoneBoxes}
 									{marksLayer}
 								</div>
 							</div>
@@ -435,6 +451,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 							<div ref={scB} className="viewer-body" onScroll={() => syncScroll(scB.current, scA.current)}>
 								<div className="sheet-wrap" style={{ width: `${zoom * 100}%` }}>
 									<canvas ref={canB} />
+									{zoneBoxes}
 									<ChangeMarks changes={changes} sel={sel} />
 								</div>
 							</div>
@@ -445,10 +462,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 						<div ref={sheet} className="sheet-wrap" style={{ width: `${zoom * 100}%` }}>
 							<canvas ref={canvas} />
 							{/* zones in fractions of the sheet: the canvas is drawn at its own size, so pixels put them off the page */}
-							{dims &&
-								zones.map((z) => (
-									<div key={z.id} className="region" style={{ left: pct(z.x / dims.w), top: pct(z.y / dims.h), width: pct(Math.min(z.width, dims.w - z.x) / dims.w), height: pct(Math.min(z.height, dims.h - z.y) / dims.h) }} />
-								))}
+							{zoneBoxes}
 							{marksLayer}
 						</div>
 					</div>
@@ -459,6 +473,7 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 					{sel.length > 0 && (
 						<div className="row small sheet-selbar">
 							<b>{tr("iezīmētas {n}", { n: sel.length })}</b>
+							{sel.length > MAX_DRAWN && <span className="dim">{tr("lapā rādītas pirmās {n}", { n: MAX_DRAWN })}</span>}
 							<span className="grow" />
 							<button className="small ghost" onClick={pinSel} title={tr("Piezīme A lapā pie pirmās iezīmētās izmaiņas")}>
 								{tr("piezīme")}
@@ -479,10 +494,10 @@ export function SheetCompare({ projectId, a, b, aLabel, bLabel, only = false, pa
 									? g.sub.map((s) => (
 											<div key={s.key}>
 												{header(s.key, s.shift ? tr("par {step}", { step: stepText(s.shift) }) : tr("citas pārvietošanas"), s.idx, 1)}
-												{open.has(s.key) && itemRows(s.idx, g, s.key)}
+												{open.has(s.key) && itemRows(s.idx, s.key)}
 											</div>
 										))
-									: itemRows(g.idx, g, g.key))}
+									: itemRows(g.idx, g.key))}
 						</div>
 					))}
 					<TracePanel projectId={projectId} a={a} b={b} />

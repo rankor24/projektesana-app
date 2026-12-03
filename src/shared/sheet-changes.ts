@@ -65,8 +65,19 @@ export function groupChanges(changes: SheetChangeRow[]): ChangeGroup[] {
 				if (e) e.idx.push(i);
 				else steps.set(k, { shift: [Math.round(s[0] / STEP_MM) * STEP_MM, Math.round(s[1] / STEP_MM) * STEP_MM], idx: [i] });
 			}
-			const big = [...steps.entries()].filter(([, e]) => e.idx.length >= MIN_STEP).sort((p, q) => q[1].idx.length - p[1].idx.length);
-			const rest = [...steps.values()].filter((e) => e.idx.length < MIN_STEP).flatMap((e) => e.idx);
+			// a block whose step sits on a bucket edge (10.24 / 10.26 mm) lands in two neighbouring buckets: the smaller one joins
+			// the larger neighbour, so one block stays one group
+			const cell = (k: string) => k.split(",").map(Number);
+			const merged = new Map<string, { shift: [number, number]; idx: number[] }>();
+			for (const [k, e] of [...steps.entries()].sort((p, q) => q[1].idx.length - p[1].idx.length)) {
+				const [cx, cy] = cell(k);
+				let host: string | undefined;
+				for (let i = -1; i <= 1 && !host; i++) for (let j = -1; j <= 1 && !host; j++) if (merged.has(`${cx + i},${cy + j}`)) host = `${cx + i},${cy + j}`;
+				if (host) merged.get(host)!.idx.push(...e.idx);
+				else merged.set(k, { shift: e.shift, idx: [...e.idx] });
+			}
+			const big = [...merged.entries()].filter(([, e]) => e.idx.length >= MIN_STEP).sort((p, q) => q[1].idx.length - p[1].idx.length);
+			const rest = [...merged.values()].filter((e) => e.idx.length < MIN_STEP).flatMap((e) => e.idx);
 			g.sub = [...big.map(([k, e]) => ({ key: `${kind}:${k}`, shift: e.shift, idx: e.idx })), ...(rest.length ? [{ key: `${kind}:rest`, shift: null, idx: rest }] : [])];
 			// the list order follows the sub-groups, so a Shift range runs down what the user sees
 			g.idx = g.sub.flatMap((s) => s.idx);

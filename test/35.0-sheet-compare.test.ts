@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { changeRow, diffPages, sheetRows, type SheetPage } from "../src/sources/sheets/vector-diff.ts";
-import { diffSheetsOffThread } from "../src/sources/sheets/diff-run.ts";
+import { diffSheetsOffThread, traceItemsOffThread } from "../src/sources/sheets/diff-run.ts";
+import { diffPixels } from "../src/renderer/preview/pixel-diff-core.ts";
 import { changeBox, changeCentre, countByKind, groupChanges, MIN_STEP, type SheetChangeRow } from "../src/shared/sheet-changes.ts";
 import type { Segment } from "../src/sources/extract/kl-geometry.ts";
 
@@ -72,6 +73,27 @@ test("unchanged lines are not changes; a block that moved is one step; a moved l
 	]);
 });
 
+test("a block whose step sits on a bucket edge stays one group; a horizontal line moved across the direction wrap is still a move", () => {
+	const rows: SheetChangeRow[] = [10.24, 10.26, 10.24, 10.26].map((dx) => ({ kind: "line-moved", text: "", at: [0, 0, 0.1, 0], shift: [dx, 0] }));
+	const g = groupChanges(rows)[0];
+	assert.equal(g.sub!.length, 1, "one block, one group");
+	assert.equal(g.sub![0].idx.length, 4);
+	// direction just under π and just over 0 are the same direction
+	// A at 0.006 rad (bucket 1), B at π − 0.003 rad (bucket 314): 0.009 rad apart, buckets the old ±1 around the wrap never met
+	const a = page([{ x1: 100, y1: 100, x2: 100 + 50 * Math.cos(0.006), y2: 100 + 50 * Math.sin(0.006) }]);
+	const b = page([{ x1: 200, y1: 120, x2: 200 - 50 * Math.cos(0.003), y2: 120 + 50 * Math.sin(0.003) }]);
+	const d = diffPages(a, b);
+	assert.deepEqual(d.changes.map((c) => c.kind), ["line-moved"]);
+});
+
+test("trace items come from the worker (no pdfjs on the main thread) and a stuck run times out", async () => {
+	const x = new Uint8Array(readFileSync("test/fixtures/text-lv.pdf"));
+	const y = new Uint8Array(readFileSync("test/fixtures/scan-lv.pdf"));
+	const t = await traceItemsOffThread(x, y);
+	assert.ok(Array.isArray(t.items) && Array.isArray(t.untraceable));
+	await assert.rejects(diffSheetsOffThread(y, x, 1), /nepabeidzās/, "1 ms is not enough: the worker is stopped, the ask fails");
+});
+
 test("a row says where the change is on A's page in fractions, top-left origin; texts and dimensions too", () => {
 	const a = page([], [
 		{ str: "2400", x: 420.5, y: 297 },
@@ -99,6 +121,20 @@ test("a row says where the change is on A's page in fractions, top-left origin; 
 	assert.ok(Math.abs(c.x - 0.1) < 1e-9 && Math.abs(c.y - 0.3) < 1e-9);
 	assert.deepEqual(changeCentre({ kind: "text-added", text: "", at: [1.4, -2] }), { x: 1, y: 0 }, "a pin stays on the page");
 	assert.equal(groupChanges(rows)[0].kind, "dimension-changed", "dimensions are listed first");
+});
+
+test("pixel diff zones never reach past the canvas (the blue box off the page)", () => {
+	const w = 95;
+	const h = 61;
+	const a = new Uint8ClampedArray(w * h * 4).fill(255);
+	const b = new Uint8ClampedArray(w * h * 4).fill(255);
+	// B has ink in the bottom-right corner only
+	for (let y = 45; y < h; y++) for (let x = 80; x < w; x++) b.set([0, 0, 0, 255], (y * w + x) * 4);
+	const { zones, data } = diffPixels(w, h, a, b);
+	assert.equal(zones.length, 1);
+	const z = zones[0];
+	assert.ok(z.x + z.width <= w && z.y + z.height <= h, JSON.stringify(z));
+	assert.deepEqual([...data.slice(((h - 1) * w + w - 1) * 4, ((h - 1) * w + w) * 4)], [59, 130, 246, 255], "only in B = blue");
 });
 
 test("sheet rows: summary and changes line up one to one", () => {

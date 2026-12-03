@@ -15,14 +15,13 @@ import { listModels } from "../../sources/models.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { diffIfc } from "../../sources/ifc-diff.js";
 import { bimcraftStatus } from "../bimcraft-status.js";
-import { pairPages, diffPages, readSheet } from "../../sources/sheets/vector-diff.js";
-import { diffSheetsOffThread } from "../../sources/sheets/diff-run.js";
-import { describeMatch, itemsFromPage, traceItem, type TraceModel } from "../../sources/sheets/trace.js";
+import { diffSheetsOffThread, traceItemsOffThread } from "../../sources/sheets/diff-run.js";
+import { describeMatch, traceItem, type TraceModel } from "../../sources/sheets/trace.js";
 import { withTraceModel } from "../../sources/ifc-trace-model.js";
 import { insideBase } from "../../sources/tree.js";
 import { rootDir } from "./files.js";
 import type { FileRoot } from "../../shared/api.js";
-import type { TraceItem, TraceRow, TraceView } from "../../shared/trace-types.js";
+import type { TraceRow } from "../../shared/trace-types.js";
 
 /** How many labelled changes one trace works through: each one looks at the model, and a sheet reissued whole has hundreds. */
 const TRACE_MAX = 60;
@@ -104,15 +103,8 @@ export function compareHandlers(d: { registry: Registry; bimcraftApp: string; op
 		},
 		"sheets.trace": async (id, a, b, newIfc, oldIfc) => {
 			const store = d.registry.store(id);
-			const [pa, pb] = await Promise.all([readSheet(refBytes(store, a, /\.pdf$/i)), readSheet(refBytes(store, b, /\.pdf$/i))]);
-			const items: { sheetNo: string | null; page: number; item: TraceItem }[] = [];
-			const untraceable: TraceView["untraceable"] = [];
-			for (const [x, y] of pairPages(pa, pb)) {
-				const diff = diffPages(x, y);
-				const r = itemsFromPage(diff, x, y, `${diff.sheetNo ?? `lpp${x.page}`}:`);
-				for (const item of r.items) items.push({ sheetNo: diff.sheetNo, page: x.page, item });
-				for (const u of r.untraceable) untraceable.push({ sheetNo: diff.sheetNo, ...u });
-			}
+			// the PDFs are read and diffed in the worker (as sheets.diff): on this thread a large sheet froze the app
+			const { items, untraceable } = await traceItemsOffThread(refBytes(store, a, /\.pdf$/i), refBytes(store, b, /\.pdf$/i));
 			const cut = items.slice(0, TRACE_MAX);
 			const newBytes = refBytes(store, newIfc, /\.ifc$/i);
 			const oldBytes = oldIfc ? refBytes(store, oldIfc, /\.ifc$/i) : null;
