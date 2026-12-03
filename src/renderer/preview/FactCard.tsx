@@ -41,16 +41,20 @@ export function FactCard() {
 	}, [r.current, queue, live.length, facts.data, r.startedAt]);
 
 	const item = queue.find((i) => i.factId === r.current) ?? null;
-	// the source opens at the cited page with the quote marked
+	// the source opens at the cited page with the quote marked; `jump` turns the page even when the tab was already "at" it
+	// and the user had scrolled away, so the card never asks him to find the page himself
+	const showQuote = () => item && ui.show({ kind: "source", sourceId: item.sourceId, page: item.page, quote: item.quote, jump: Date.now() });
 	useEffect(() => {
 		if (!item) return;
 		setErr(null);
 		setOwn("");
-		ui.show({ kind: "source", sourceId: item.sourceId, page: item.page, quote: item.quote });
+		showQuote();
 	}, [item?.factId]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const shown = view.kind === "source" || view.kind === "ifc" ? { sourceId: view.sourceId ?? null, page: view.page ?? null } : null;
 	const problem = confirmProblem(item, shown, item?.factId ?? null);
+	// the quote's file or page is not the one on screen: one click shows it (not an instruction to go find it)
+	const offQuote = !!item && !!problem && (!shown || shown.sourceId !== item.sourceId || shown.page !== item.page);
 
 	const decide = (id: string, state: "confirmed" | "rejected") => {
 		if (!r.projectId) return;
@@ -116,7 +120,11 @@ export function FactCard() {
 			</div>
 			<div className="quote small">{item.quote}</div>
 			<div className="small dim">{r.found === "whole" ? tr("Citāts ir iezīmēts lapā.") : r.found === "start" ? tr("Lapā iezīmēts citāta sākums (rindas sadalītas citādi).") : tr("Citāts lapā nav atrasts (skenēta lapa?): lasi to šeit.")}</div>
-			{problem && <div className="err small">{problem}</div>}
+			{offQuote ? (
+				<button className="small" onClick={showQuote}>{tr("Rādīt citātu: lpp. {page}", { page: item.page })}</button>
+			) : (
+				problem && <div className="err small">{problem}</div>
+			)}
 			{err && <div className="err small">{err}</div>}
 			<div className="row">
 				<button className="primary" disabled={!!problem} title={tr("Enter")} onClick={confirm}>{tr("Apstiprināt")}</button>

@@ -350,5 +350,6 @@ export const part4: Record<string, string> = {
 	"INV Area": "INV Area",
 	"S5 ekspertīzei vajag aģentu eks: pievieno to profilā (vai Iestatījumi → Aģenti) vai iestati S5 uz \"izlaiž\".": "S5 expert review needs the eks agent: add it in the profile (or Settings → Agents) or set S5 to \"izlaiž\".",
 	"Terminālī palaid: claude setup-token — un ielīmē izdrukāto atslēgu.": "In a terminal run: claude setup-token — and paste the printed token.",
+	"Rādīt citātu: lpp. {page}": "Show the quote: page {page}",
 	"Claude abonementa sarunu Claude saspiež pats, kad tā tuvojas limitam. Jaunai tēmai sāc jaunu sarunu.": "Claude compacts a Claude-subscription conversation itself when it nears the limit. Start a new conversation for a new topic.",
 };

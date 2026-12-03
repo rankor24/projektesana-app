@@ -16,7 +16,7 @@ import { tr } from "../i18n";
 
 type Geo = Awaited<ReturnType<typeof call<"rooms.geometry">>>;
 
-export function SourcePdf({ projectId, sourceId, sheet, title, page, quote, paneIndex = 0, focused = true }: { projectId: string; sourceId?: string; sheet?: string; title: string; page?: number; quote?: string; paneIndex?: number; focused?: boolean }) {
+export function SourcePdf({ projectId, sourceId, sheet, title, page, jump: jumpAsk, quote, paneIndex = 0, focused = true }: { projectId: string; sourceId?: string; sheet?: string; title: string; page?: number; jump?: number; quote?: string; paneIndex?: number; focused?: boolean }) {
 	// a scanned source (sourceId) or a project file the scan did not register (sheet: its path, e.g. a sheet PDF from Faili or
 	// Versijas): both get the comment tools; the file's pins hang on its path, and only a source has the plan geometry
 	const key = sourceId ?? `sheet:${sheet ?? ""}`;
@@ -29,13 +29,15 @@ export function SourcePdf({ projectId, sourceId, sheet, title, page, quote, pane
 	const control = useRef<PdfControl | null>(null);
 	const [active, setActive] = useState<string | null>(null);
 	const [jump, setJump] = useState<number | undefined>(page);
+	// each new ask (a pin, a fact's quote) turns the page even when it is the number asked last time
+	const [jumpN, setJumpN] = useState(0);
 	// marks drawn and not yet saved with a note (page, mark), and the shape being drawn
 	const [shape, setShape] = useState<Markup["shape"] | null>(null);
 	const [drawn, setDrawn] = useState<{ page: number; m: Markup }[]>([]);
 	// a linked split turns this page when the other one turns
 	useEffect(() => {
-		if (page) setJump(page);
-	}, [page]);
+		if (page) (setJump(page), setJumpN((n) => n + 1));
+	}, [page, jumpAsk]);
 	// the comment tool window drives this view while it is the focused pane (viewer-actions.ts, kind "page")
 	useEffect(() => {
 		if (!focused) return;
@@ -83,7 +85,7 @@ export function SourcePdf({ projectId, sourceId, sheet, title, page, quote, pane
 	const select = (p: Pin) => {
 		setActive(p.id);
 		focusPin(p);
-		if ("page" in p.target && p.target.page) setJump(p.target.page);
+		if ("page" in p.target && p.target.page) (setJump(p.target.page), setJumpN((n) => n + 1));
 	};
 	const numberOf = new Map(pins.items.map((x) => [x.pin.id, x.n]));
 	return (
@@ -99,6 +101,7 @@ export function SourcePdf({ projectId, sourceId, sheet, title, page, quote, pane
 						sheet={sourceId ? undefined : sheet}
 						title={title}
 						initialPage={jump}
+						jumpKey={jumpN}
 						highlight={quote}
 						onQuote={(k) => factReview.quoteFound(k)}
 						onPage={(pg) => {

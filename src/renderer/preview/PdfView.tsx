@@ -34,6 +34,7 @@ export function PdfView({
 	sheet,
 	title,
 	initialPage,
+	jumpKey,
 	overlay,
 	onPageClick,
 	onPage,
@@ -52,6 +53,8 @@ export function PdfView({
 	sheet?: string;
 	title: string;
 	initialPage?: number;
+	/** a new value turns to initialPage again (and re-marks the quote) even if the number did not change */
+	jumpKey?: number;
 	overlay?: (page: number, size: PageSize) => ReactNode;
 	/** a click in "pin" mode (set by the comment tool window): page fractions */
 	onPageClick?: (page: number, x: number, y: number) => void;
@@ -114,8 +117,9 @@ export function PdfView({
 	}, [sourceId, sheet]);
 
 	useEffect(() => {
-		if (initialPage) setPage(initialPage);
-	}, [initialPage]);
+		if (initialPage && doc) setPage(Math.min(initialPage, doc.numPages));
+		else if (initialPage) setPage(initialPage);
+	}, [initialPage, jumpKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	useEffect(() => {
 		if (!doc || !canvas.current || !textDiv.current || !body.current) return;
@@ -164,7 +168,7 @@ export function PdfView({
 		}
 		onQuote?.(m ? m.kind : null);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [highlight, size, page]);
+	}, [highlight, size, page, jumpKey]);
 
 	// text selected in the text layer goes to the Fokuss
 	const onMouseUp = () => {

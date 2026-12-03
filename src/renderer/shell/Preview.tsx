@@ -148,7 +148,7 @@ function ViewPane({ target, paneIndex, focused, sources, loading }: { target: Vi
 	if (sourceExt(s) === ".dwg") return <DwgView key={s.id} projectId={projectId} path={`src:${s.id}`} title={s.title} />;
 	if (sourceExt(s) === ".ifc") return <IfcView projectId={projectId} key={s.id} name={s.title} load={() => call("models.bytes", projectId, `src:${s.id}`)} paneIndex={paneIndex} focused={focused} />;
 	return sourceExt(s) === ".pdf" ? (
-		<SourcePdf key={s.id} projectId={projectId} sourceId={s.id} title={s.title} page={target.page} quote={target.quote} paneIndex={paneIndex} focused={focused} />
+		<SourcePdf key={s.id} projectId={projectId} sourceId={s.id} title={s.title} page={target.page} jump={target.jump} quote={target.quote} paneIndex={paneIndex} focused={focused} />
 	) : (
 		<TextView sourceId={s.id} title={s.title} page={target.page} />
 	);

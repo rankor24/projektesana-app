@@ -5,8 +5,9 @@
 import type { CompareMode } from "./compare2d.js";
 
 export type ViewTarget =
-	/** `quote`: text to highlight on the page (a fact's citation, task 9.7); it is not part of the file's identity */
-	| { kind: "source"; sourceId: string; page?: number; quote?: string }
+	/** `quote`: text to highlight on the page (a fact's citation, task 9.7); it is not part of the file's identity. `jump`: a new
+	 * number turns the view to `page` even when the tab already had that page (the user may have scrolled away) */
+	| { kind: "source"; sourceId: string; page?: number; quote?: string; jump?: number }
 	| { kind: "ifc"; path: string; label: string }
 	/** a PDF that is not a registered source (the Faili tab): `path` is a sheets.bytes ref, "file:<root>:<rel>" */
 	| { kind: "pdf"; path: string; label: string }
