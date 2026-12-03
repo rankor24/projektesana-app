@@ -21,6 +21,7 @@ import type { AppSettingChange, AppSettingEvent } from "./app-settings.js";
 import type { PauseTarget, QueueView, SteerView, Thread, WaitingItem } from "./thread-types.js";
 import type { Message, Topic } from "./message-types.js";
 import type { SearchKind, SearchResult, SearchStatus } from "./search-types.js";
+import type { VoiceLang, VoiceModelId, VoicePrefs, VoiceStatus } from "./voice-types.js";
 import type { ChecklistRow, CopyPlan, StageSheetsResult } from "./nodevums.js";
 import type { LayoutStore } from "./layout.js";
 import type { PlanStep } from "./plan.js";
@@ -657,6 +658,14 @@ export interface ApiSpec {
 	"search.query": (id: string, query: string, kind?: SearchKind, limit?: number) => SearchResult;
 	"rooms.table": (id: string) => InventoryTable[];
 	/** Deletes rooms from a document's inventory: the row ids from rooms.table, or "all" for the whole table. The table becomes a correction (labots), so re-reading the document does not bring them back; rooms.restore is the way back. */
+	/** Voice input of the agent chat (src/voice): the chosen Whisper model and language, which models are on disk, a download going on. */
+	"voice.status": () => VoiceStatus;
+	/** Saves the model / language choice (settings.json → voice). */
+	"voice.setPrefs": (patch: Partial<VoicePrefs>) => VoiceStatus;
+	/** Fetches a Whisper model once in the background; the window watches `voice.progress`. */
+	"voice.download": (model: VoiceModelId) => void;
+	/** Mono PCM at 16 kHz from the microphone → text, on this PC (no server). Empty for silence. */
+	"voice.transcribe": (pcm: Float32Array, lang?: VoiceLang) => string;
 	"rooms.delete": (id: string, sourceId: string, rowIds: string[] | "all") => { removed: number; left: number };
 	/** Changes fields of one room of a document's inventory (row id from rooms.table): floor, no, name, area, height, page. */
 	"rooms.update": (id: string, sourceId: string, rowId: string, patch: { floor?: string; no?: string; name?: string; area?: number; height?: number | null; page?: number }) => void;
@@ -1027,6 +1036,10 @@ export const API_NAMES = [
 	"rooms.update",
 	"rooms.restore",
 	"facts.list",
+	"voice.status",
+	"voice.setPrefs",
+	"voice.download",
+	"voice.transcribe",
 	"deliveries.list",
 	"deliveries.prepare",
 	"deliveries.markSent",
@@ -1233,7 +1246,9 @@ export interface EventSpec {
 	"agentlog.entry": LogNotice;
 }
 
+	/** voice input changed state: a model download moved on or ended, the model / language choice changed */
+	"voice.progress": VoiceStatus;
 export type EventName = keyof EventSpec;
-export const EVENT_NAMES = ["data.changed", "agent.event", "agent.login", "appSettings.changed", "layout.changed", "layout.popped", "layout.relay", "scan.progress", "search.progress", "activity", "agentlog.entry", "threads.changed", "queue.changed", "waiting.changed"] as const satisfies readonly EventName[];
+export const EVENT_NAMES = ["data.changed", "agent.event", "agent.login", "appSettings.changed", "layout.changed", "layout.popped", "layout.relay", "scan.progress", "search.progress", "voice.progress", "activity", "agentlog.entry", "threads.changed", "queue.changed", "waiting.changed"] as const satisfies readonly EventName[];
 
 export type Handlers = { [K in ApiName]: (...args: Parameters<ApiSpec[K]>) => ReturnType<ApiSpec[K]> | Promise<ReturnType<ApiSpec[K]>> };

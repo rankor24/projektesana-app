@@ -2,6 +2,7 @@
 import type { ChatAttachmentRef, ChatMail } from "./api.js";
 import { DEFAULT_LIMITS, type Limits } from "./thread-types.js";
 import type { AsanaSettings } from "./asana-types.js";
+import type { VoicePrefs } from "./voice-types.js";
 
 export type RunEvent =
 	| { type: "text"; text: string }
@@ -120,6 +121,8 @@ export interface Settings {
 	appAuthor?: boolean;
 	/** The Asana worker of this PC (shared/asana-types.ts). Written only through AppSettings.setAsana (the Asana page's calls run the identity check); settings.set never takes it. */
 	asana?: AsanaSettings;
+	/** Voice input of the agent chat: the Whisper model and the language spoken (shared/voice-types.ts). Absent = turbo, Latvian. Written through voice.setPrefs. */
+	voice?: VoicePrefs;
 }
 
 /** Run length limits (model responses per run): effectively unlimited, like Claude Code, so an agent works until its task is done. The settings keep them inside 1 – MAX_TURNS_LIMIT. */

@@ -52,6 +52,7 @@ import { PageRenderer } from "./offscreen.js";
 import { RoutineService } from "./routines-scheduler.js";
 import { AsanaWorkerService } from "./asana-worker.js";
 import { SearchIndexer } from "../search/manager.js";
+import { VoiceService } from "../voice/manager.js";
 
 const here = import.meta.dirname; // dist/main
 const dataDir = app.isPackaged ? join(process.resourcesPath, "data") : join(here, "..", "..", "data");
@@ -223,6 +224,15 @@ const searchIndex = new SearchIndexer({
 			return s.kind === "document" && v?.sha256 ? [{ id: s.id, title: s.title, sha: v.textCache ? v.textCache.replace(/\.json$/, "") : v.sha256 }] : [];
 		}),
 	emit: (s) => emit("search.progress", s),
+	log,
+});
+
+// Voice input of the agent chat (src/voice): Whisper in a worker thread, the model fetched into <appDir>\models once, on the user's «Lejupielādēt».
+const voice = new VoiceService({
+	appDir,
+	prefs: () => settings.get().voice,
+	savePrefs: (v) => settings.setVoice(v),
+	emit: (s) => emit("voice.progress", s),
 	log,
 });
 
@@ -466,6 +476,7 @@ const handlers = createHandlers({
 	asana,
 	appSettings: appSettingsHost,
 	search: searchIndex,
+	voice,
 	onScanned: (projectId) => searchIndex.request(projectId, "update"),
 	skillsDir,
 	bimcraftApp: join(resourcesDir, "bimcraft", "app"),
@@ -633,7 +644,7 @@ app.whenReady().then(() => {
 let closing = false;
 async function shutdown(): Promise<void> {
 	pageRenderer.close();
-	const closeAll = Promise.allSettled([searchIndex.dispose(), session.shutdown(), revit.close(), revitState.close(), ocr.close(), claudeAccount.dispose(), antigravityAccount.dispose()]);
+	const closeAll = Promise.allSettled([searchIndex.dispose(), voice.dispose(), session.shutdown(), revit.close(), revitState.close(), ocr.close(), claudeAccount.dispose(), antigravityAccount.dispose()]);
 	popouts.closeAll();
 	await Promise.race([closeAll, new Promise((r) => setTimeout(r, 4000))]);
 }

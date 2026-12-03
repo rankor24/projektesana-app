@@ -142,6 +142,17 @@ const SHAPES = {
 	send: <path d="m5 12 7-7 7 7M12 19V5" />,
 	paperclip: <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />,
 	plus: <path d="M5 12h14M12 5v14" />,
+	/** voice input (Lucide mic) */
+	mic: (
+		<>
+			<rect width="6" height="13" x="9" y="2" rx="3" />
+			<path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3" />
+		</>
+	),
+	/** Lucide loader-circle; turns with the .icon-spin class */
+	loader: <path d="M21 12a9 9 0 1 1-6.219-8.56" />,
+	/** Lucide download */
+	download: <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />,
 	x: <path d="M18 6 6 18M6 6l12 12" />,
 	chevronDown: <path d="m6 9 6 6 6-6" />,
 	chevronRight: <path d="m9 18 6-6-6-6" />,

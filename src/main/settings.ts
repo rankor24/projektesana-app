@@ -12,6 +12,7 @@ import { DEFAULT_DEPARTMENTS, type Department } from "../shared/departments.js";
 import type { Limits } from "../shared/thread-types.js";
 import { cleanAsanaSettings } from "../asana/ledger.js";
 import { DEFAULT_ASANA, type AsanaSettings } from "../shared/asana-types.js";
+import type { VoicePrefs } from "../shared/voice-types.js";
 import { DEFAULT_MAX_TURNS, DEFAULT_MAX_TURNS_SUB, DEFAULT_SETTINGS, clampTurns, type Settings } from "../shared/types.js";
 
 export interface Crypto {
@@ -78,6 +79,11 @@ export class AppSettings {
 		const clean = cleanAsanaSettings(a, DEFAULT_ASANA);
 		writeAtomic(join(this.dir, "settings.json"), JSON.stringify({ ...this.get(), asana: clean }, null, 2));
 		return clean;
+	}
+
+	/** Only the VoiceService writes these (voice.setPrefs, already cleaned there); settings.set drops the field. */
+	setVoice(v: VoicePrefs): void {
+		writeAtomic(join(this.dir, "settings.json"), JSON.stringify({ ...this.get(), voice: v }, null, 2));
 	}
 
 	/** the specialists (task 8.15): the saved list, or the shipped one until the user saves */

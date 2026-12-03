@@ -105,6 +105,11 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"search.query": "read",
 	"rooms.table": "read",
 	// the app's own project data, no click since 2.15.0 (the same as the tools delete_inventory_rooms, start_delivery, unstage_file)
+	"voice.status": "read",
+	// the microphone is the user's: the model choice, a download of up to 1 GB, raw sound
+	"voice.setPrefs": "never",
+	"voice.download": "never",
+	"voice.transcribe": "never",
 	"rooms.delete": "run",
 	"rooms.update": "run",
 	"rooms.restore": "run",

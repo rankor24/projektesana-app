@@ -11,6 +11,6 @@
 		"sourceMap": true,
 		"types": ["node"]
 	},
-	"include": ["src/core/**/*", "src/sources/**/*", "src/rules/**/*", "src/checks/**/*", "src/agent/**/*", "src/search/**/*", "src/revit/**/*", "src/main/**/*", "src/shared/**/*", "src/asana/**/*"],
+	"include": ["src/core/**/*", "src/sources/**/*", "src/rules/**/*", "src/checks/**/*", "src/agent/**/*", "src/search/**/*", "src/voice/**/*", "src/revit/**/*", "src/main/**/*", "src/shared/**/*", "src/asana/**/*"],
 	"exclude": ["src/main/preload.cts"]
 }

@@ -10,6 +10,7 @@ import { AnswerText, MailCard, type A2ACtx } from "./A2A";
 import { apply, historyLines, placeSteered, runLines, startChatStreams, startsRun, streamedLines, type Line } from "./chat-lines";
 import { HeldMessage } from "./HeldMessage";
 import { PlanBlock } from "./PlanBlock";
+import { VoiceButton } from "./VoiceButton";
 import { attachBus } from "../attach-bus";
 import { Icon } from "../icons";
 import { Markdown } from "./Markdown";
@@ -245,6 +246,27 @@ export function AgentDock() {
 	const workingHere = !!runId || (!!viewId && (T.queue.running.some((r) => r.threadId === viewId) || T.queue.queued.some((q) => q.threadId === viewId && q.state === "queued")));
 	const held = viewId ? T.queue.steering.find((m) => m.threadId === viewId) : undefined;
 	const canSend = (text.trim().length > 0 || pending.length > 0) && reading === 0 && !closedView;
+	// dictated words go where the caret was in the message box (the end if it was never clicked), with a space either side as needed;
+	// nothing is sent: the user reads it and sends as always
+	const insertDictation = (said: string) => {
+		const el = inputRef.current;
+		setText((cur) => {
+			const a = el ? Math.min(el.selectionStart ?? cur.length, cur.length) : cur.length;
+			const b = el ? Math.min(Math.max(el.selectionEnd ?? a, a), cur.length) : a;
+			const before = cur.slice(0, a);
+			const after = cur.slice(b);
+			const lead = before && !/\s$/.test(before) ? " " : "";
+			const trail = after && !/^\s/.test(after) ? " " : "";
+			const next = before + lead + said + trail + after;
+			const caret = (before + lead + said).length;
+			requestAnimationFrame(() => {
+				el?.focus();
+				el?.setSelectionRange(caret, caret);
+			});
+			return next;
+		});
+		setErr(null);
+	};
 	const saveInputH = (h: number | null) => {
 		setInputH(h);
 		try {
@@ -641,6 +663,7 @@ export function AgentDock() {
 								e.target.value = "";
 							}}
 						/>
+						<VoiceButton onText={insertDictation} onError={setErr} disabled={closedView} />
 						{st ? (
 							<button
 								className={`chip model-chip ${st.signedIn ? "" : "bad"}`}
