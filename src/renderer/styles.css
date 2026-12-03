@@ -442,6 +442,13 @@ button.link { background: none; border: none; padding: 0; color: var(--info); te
 .act-quote { color: var(--text); font-style: italic; overflow-wrap: anywhere; }
 
 /* the bottom strip: one line for every run; it rolls when the runs do not fit and stops under the pointer (2.33.0) */
+/* 2.34.0: the open Revit model the agents may change instead of a working copy (OpenModelChip) */
+.open-model-strip { display: flex; flex-wrap: wrap; gap: 4px 12px; border-top: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--panel)); font-size: 12px; padding: 2px 12px; align-items: center; }
+.open-model-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.open-model-chip .om-label { color: var(--warn); font-weight: 600; }
+.open-model-chip b { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open-model-chip .om-off { background: none; border: 0; padding: 0 4px; color: inherit; cursor: pointer; font: inherit; }
+.open-model-chip .om-off:hover { color: var(--bad); }
 .status-strip { display: flex; border-top: 1px solid var(--border); background: var(--panel); overflow: hidden; white-space: nowrap; font-size: 12px; height: 24px; align-items: center; }
 .strip-track { display: inline-flex; flex: none; }
 .status-strip.rolling .strip-track { animation: strip-roll linear infinite; }

@@ -56,9 +56,10 @@ export function isWorkCopy(store: ProjectStore, docPath: string): boolean {
 	return !!docPath && /_WORK\.rvt$/i.test(docPath) && norm(docPath).startsWith(norm(workDir(store)));
 }
 
-/** The session of a project's Revit work (target.ts): the agent's own choice while it runs, else the one session whose active document is this project's working copy. */
-export const projectSession = (store: ProjectStore, choice: Record<string, unknown> | null = null, onPick?: (pid: number) => void): SessionPicker =>
-	pickSession(() => ({ choice, isWork: (path) => isWorkCopy(store, path) }), onPick);
+/** The session of a project's Revit work (target.ts): the agent's own choice while it runs, else the one session whose active document is this project's working copy
+ *  (or, with `alsoTarget`, the open model the user allowed: revit/open-model.ts). */
+export const projectSession = (store: ProjectStore, choice: Record<string, unknown> | null = null, onPick?: (pid: number) => void, alsoTarget?: (path: string) => boolean): SessionPicker =>
+	pickSession(() => ({ choice, isWork: (path) => isWorkCopy(store, path) || alsoTarget?.(path) === true }), onPick);
 
 /** Runs a write of the app's own into the Revit model (INV Area into rooms) only when the session's active document is this project's working copy. The agents'
  *  batches have the same check in the gate; this one is for calls of the app itself, which Auto mode may approve without the user (app_confirm
@@ -72,15 +73,19 @@ export async function onWorkCopy<T>(store: ProjectStore, revit: RevitCaller, fn:
 
 /** Saves the open document as the working copy in the data folder (the user's click). The office file stays as it was. A family document (.rfa, 2.27.0)
  *  is saved as <project>\work\families\<name>.rfa instead (its tab then shows that copy; the library file on B: is not written). */
-export async function makeWorkCopy(store: ProjectStore, revit: RevitCaller): Promise<string> {
+export async function makeWorkCopy(store: ProjectStore, revit: RevitCaller, by: "user" | "agent" = "user"): Promise<string> {
 	const doc = await revitExport.docInfo(revit);
 	if (doc.isFamily || /\.rfa$/i.test(doc.path || doc.title)) return makeFamilyCopy(store, revit, doc);
 	if (isWorkCopy(store, doc.path)) return doc.path;
+	// 2.34.0: an agent never copies a workshared model (it once detached the user's central to make one). Only the user's click does; otherwise the agent
+	// works in the open model itself, once the user allows it (revit/open-model.ts)
+	if (by === "agent" && doc.isWorkshared)
+		throw new Error(`«${doc.title}» ir koplietojams (workshared) modelis: aģents no tā darba kopiju neveido. Maini atvērto modeli tieši (lietotne prasīs lietotāja atļauju, un modelis netiks ne saglabāts, ne sinhronizēts), vai lūdz lietotāju: Versijas → Revit → Darba kopija.`);
 	mkdirSync(workDir(store), { recursive: true });
 	const target = join(workDir(store), workName(doc.title));
 	if (existsSync(target)) throw new Error(`Darba kopija jau ir: ${target}. Atver to Revit un turpini tajā.`);
 	const path = await revitExport.saveAsWork(revit, target);
-	store.log({ kind: "revit.workCopy", by: "user", data: { from: doc.title, to: target } });
+	store.log({ kind: "revit.workCopy", by, data: { from: doc.title, to: target } });
 	return path;
 }
 

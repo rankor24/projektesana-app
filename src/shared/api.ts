@@ -766,6 +766,10 @@ export interface ApiSpec {
 	"revit.exportView": (id: string, viewId: string, name: string) => string;
 	"revit.exportIfc": (id: string) => string;
 	"revit.workCopy": (id: string) => string;
+	/** the open models the user allowed the agents to change instead of a working copy (2.34.0): never saved or synced by the app; the bottom strip shows them */
+	"revit.openModels": () => { projectId: string; title: string; path: string; pid: number | null; at: string; workshared: boolean }[];
+	/** ends that permission for a project (the strip's ✕) */
+	"revit.openModelOff": (projectId: string) => boolean;
 	"revisions.capture": (id: string, summary: string, sheetIds: string[]) => Revision;
 	"tasks.list": () => { id: string; label: string; text: string }[];
 	"models.list": (id: string) => ModelRow[];
@@ -1085,6 +1089,8 @@ export const API_NAMES = [
 	"revit.exportView",
 	"revit.exportIfc",
 	"revit.workCopy",
+	"revit.openModels",
+	"revit.openModelOff",
 	"revisions.capture",
 	"tasks.list",
 	"models.list",

@@ -33,6 +33,9 @@ export function confirmNotes(batchJson: string): ConfirmNote[] {
 		} else if (tool === "app_confirm" && typeof args.call === "string" && AUTO_STILL_ASKS_CALLS.has(args.call)) {
 			const text = CALL_TEXT[args.call];
 			out.push(text ? { text, vars: {} } : { text: AGENT_CALL, vars: { call: args.call } });
+		} else if (tool === "revit_open_model") {
+			out.push({ text: "Aģents mainīs tieši atvērto Revit modeli «{model}», nevis darba kopiju. Lietotne to NEsaglabā un NEsinhronizē: to dari tu pats. Atļauja der šim modelim šajā Revit sesijā, līdz to izslēdz apakšējā joslā vai Revit aizveras. Darba kopiju var izveidot Versijas → Revit → Darba kopija.", vars: { model: short(args.model, 80) || "?" } });
+			if (args.workshared === true) out.push({ text: "Modelis ir koplietojams (workshared): elementus, ko tur citi lietotāji, Revit neļaus mainīt; lietotne tos nosauks pirms partijas.", vars: {} });
 		} else if (AUTO_STILL_ASKS_TOOLS.has(tool)) {
 			out.push({ text: "{tool}: šo Auto režīms nekad neatļauj pats.", vars: { tool } });
 		}

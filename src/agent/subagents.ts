@@ -174,7 +174,7 @@ export interface LaneDeps {
 	/** the parent run's working-copy check (thread-runner.ts): null when the active Revit document is this project's working copy, else what the agent is told.
 	 *  A lane's batch that changes the Revit model (a revit_* tool, a Revit MCP tool, send_code_to_revit) runs only after it says null; without it such a
 	 *  batch is refused. The 2026-11-30 review found Auto-mode helpers changing whatever model was active, an office one included (since 2.20.0). */
-	revitWork?: () => Promise<string | null>;
+	revitWork?: (batch?: readonly { tool: string; args: unknown }[]) => Promise<string | null>;
 }
 
 /** What a lane is told when its Revit change cannot be checked against the working copy (a run without the check). */
@@ -239,7 +239,7 @@ async function runLane(deps: LaneDeps, job: Job, signal: AbortSignal): Promise<L
 	const ask = async (req: ConfirmRequest): Promise<boolean | string> => {
 		if (!parentAsk) return false;
 		if (req.batch.some((b) => changesRevit(b.tool, deps.revitTools))) {
-			const refused = deps.revitWork ? await deps.revitWork() : LANE_REVIT_UNCHECKED;
+			const refused = deps.revitWork ? await deps.revitWork(req.batch) : LANE_REVIT_UNCHECKED;
 			if (refused) return refused;
 		}
 		return parentAsk(req);

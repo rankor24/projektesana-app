@@ -12,6 +12,7 @@ import { exportIfcToOutput, exportViewsToOutputs } from "../../revit/output-expo
 import { outRefPath } from "../../core/outputs.js";
 import { captureRevision, makeWorkCopy, onWorkCopy, projectSession } from "../../revit/revision.js";
 import { TASKS } from "../../agent/tasks.js";
+import { OpenModelLeases } from "../../revit/open-model.js";
 import { join } from "node:path";
 import { checkRead } from "../../core/guard.js";
 import { listProjectFiles, projectModels } from "../../sources/models.js";
@@ -21,14 +22,25 @@ import { insideBase } from "../../sources/tree.js";
 import { rootDir } from "./files.js";
 import type { FileRoot } from "../../shared/api.js";
 
-type K = "revit.views" | "revit.exportView" | "revit.exportIfc" | "revit.workCopy" | "revisions.capture" | "tasks.list" | "models.list" | "sheets.sets" | "revit.files" | "models.bytes" | "revisions.list" | "revisions.ifc" | "revit.status" | "revit.addins" | "revit.installAddins" | "revit.rooms" | "revit.select" | "rooms.compare" | "rooms.invAreaPlan" | "rooms.writeInvArea";
+type K = "revit.openModels" | "revit.openModelOff" | "revit.views" | "revit.exportView" | "revit.exportIfc" | "revit.workCopy" | "revisions.capture" | "tasks.list" | "models.list" | "sheets.sets" | "revit.files" | "models.bytes" | "revisions.list" | "revisions.ifc" | "revit.status" | "revit.addins" | "revit.installAddins" | "revit.rooms" | "revit.select" | "rooms.compare" | "rooms.invAreaPlan" | "rooms.writeInvArea";
 
-export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcraftApp: string; openPath(p: string): Promise<string> }): Pick<Handlers, K> {
+export function revitHandlers(d: { revit: RevitClient; registry: Registry; bimcraftApp: string; openPath(p: string): Promise<string>; openModels?: OpenModelLeases }): Pick<Handlers, K> {
+	const openModels = d.openModels ?? new OpenModelLeases();
 	const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
-	/** A project's own Revit work: with several sessions open it goes to the one whose active document is this project's working copy, for every call inside `fn`. */
-	const inProject = <T>(id: string, fn: (r: RevitCaller) => Promise<T>): Promise<T> => d.revit.session(fn, projectSession(d.registry.store(id)));
+	/** A project's own Revit work: with several sessions open it goes to the one whose active document is this project's working copy (or the open model the user
+	 *  allowed, revit/open-model.ts), for every call inside `fn`. */
+	const inProject = <T>(id: string, fn: (r: RevitCaller) => Promise<T>): Promise<T> => d.revit.session(fn, projectSession(d.registry.store(id), null, undefined, (p) => openModels.coversPath(id, p)));
 	return {
 		"tasks.list": () => TASKS,
+		"revit.openModels": () => {
+			openModels.prune();
+			return openModels.list();
+		},
+		"revit.openModelOff": (projectId) => {
+			const had = openModels.revoke(projectId);
+			if (had) d.registry.store(projectId).log({ kind: "revit.openModelOff", by: "user" });
+			return had;
+		},
 		"revit.views": () => revitExport.listViews(d.revit),
 		// the user's own exports go through the output register too (core/outputs.ts): exports\<STAGE>\<YYMMDD>_<HHMM>\<set>\, one PDF per view, each a version of its series
 		"revit.exportView": async (id, viewId, name) => {

@@ -12,8 +12,9 @@ import { EDIT_SNIPPETS } from "../src/agent/tools/revit-edit.js";
 import { MODEL_SNIPPETS } from "../src/agent/tools/revit-model.js";
 import { SNIPPETS } from "../src/revit/commands.js";
 import { EXPORT_SNIPPETS, wrap } from "../src/revit/exports.js";
+import { OWNERSHIP_SNIPPET } from "../src/revit/open-model.js";
 
-const groups: Record<string, Record<string, string>> = { CREATE_SNIPPETS, EDIT_SNIPPETS, MODEL_SNIPPETS, SNIPPETS, EXPORT_SNIPPETS };
+const groups: Record<string, Record<string, string>> = { CREATE_SNIPPETS, EDIT_SNIPPETS, MODEL_SNIPPETS, SNIPPETS, EXPORT_SNIPPETS, OPEN_MODEL: { ownership: OWNERSHIP_SNIPPET } };
 const list = Object.entries(groups).flatMap(([g, m]) => Object.entries(m).map(([k, code]) => ({ name: `${g}.${k}`, code: wrap(code, 20) })));
 const dir = mkdtempSync(join(tmpdir(), "pj-snippets-"));
 const file = join(dir, "snippets.json");

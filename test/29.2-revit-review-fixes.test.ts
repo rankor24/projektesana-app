@@ -197,7 +197,8 @@ test("2. an Auto-mode helper's revit_* change runs only on the working copy (2.2
 test("2. the run hands its own working-copy check to its lanes", () => {
 	const src = readFileSync(join(import.meta.dirname, "..", "src", "agent", "thread-runner.ts"), "utf8");
 	assert.match(src, /revitWork: revitWorkRefusal/);
-	assert.match(src, /if \(hasRevit && !onlyOpens\) \{\s*const refused = await revitWorkRefusal\(\);/, "the run's own gate uses the same check");
+	assert.match(src, /if \(hasRevit && !onlyOpens\) \{\s*const checked = await revitWorkCheck\(req\.batch\);/, "the run's own gate uses the same check");
+	assert.match(src, /const c = await revitWorkCheck\(batch\);/, "the lanes' refusal is made from the same check");
 });
 
 // ---------- 3. no "~" in a temporary name ----------

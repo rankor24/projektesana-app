@@ -133,9 +133,9 @@ export const revitCommandTools: ToolDef[] = [
 	tool({
 		name: "revit_save_copy",
 		level: "run",
-		description: "Save the open model as this project's working copy (<name>_WORK.rvt in the data folder) and continue in it. When the active document is a family (.rfa), it is saved as <project>\\work\\families\\<name>.rfa and continued there. The office file (B:) is not written.",
+		description: "Save the open model as this project's working copy (<name>_WORK.rvt in the data folder) and continue in it. Not for a workshared model (central or its local): there change the open model itself (the app asks the user once; it is never saved or synced by the app). When the active document is a family (.rfa), it is saved as <project>\\work\\families\\<name>.rfa and continued there. The office file (B:) is not written.",
 		input: {},
-		run: async (ctx) => ({ ok: true, workCopy: await makeWorkCopy(storeOf(ctx), revit()) }),
+		run: async (ctx) => ({ ok: true, workCopy: await makeWorkCopy(storeOf(ctx), revit(), "agent") }),
 	}),
 	tool({
 		name: "revit_create_plans",

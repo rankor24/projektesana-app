@@ -39,6 +39,33 @@ import { Coordinator, type SystemPost } from "./coordinator.js";
 import { ThreadRunner, type Conversation } from "./thread-runner.js";
 import type { AgentLog } from "../core/agent-log.js";
 
+/** What the working-copy check found (main.ts revitWork). */
+export interface RevitWorkState {
+	/** the batch may run here: the project's working copy, or the open model the user allowed (`open`) */
+	ok: boolean;
+	title: string;
+	/** the Revit process id that answered, when known */
+	pid?: number | null;
+	/** what the agent is told instead of the generic refusal (several Revit sessions and none chosen) */
+	hint?: string;
+	path?: string;
+	workshared?: boolean;
+	/** ok because the user allowed this open model (not a working copy): nothing may save it */
+	open?: boolean;
+	/** not ok, but the user may allow this open model (the gate asks with a card instead of refusing) */
+	canOpen?: boolean;
+	/** the ownership of the batch's elements on a workshared model */
+	ownership?: import("../revit/open-model.js").Ownership;
+}
+
+/** The open model the gate asks the user to allow. */
+export interface OpenModelOffer {
+	title: string;
+	path: string;
+	pid: number | null;
+	workshared: boolean;
+}
+
 export interface ToolServer extends McpLaunchSpec {
 	/** every tool name the server may list; the gate's level table filters what is offered */
 	tools: readonly string[];
@@ -84,7 +111,12 @@ export interface SessionDeps {
 	/** is a Google account signed in to Antigravity (the last look at the disk; nothing is read here) */
 	antigravityConnected?: () => boolean;
 	/** is the active Revit document this project's working copy? (6.3) */
-	revitWork?: (projectId: string | null, choice?: Record<string, unknown> | null) => Promise<{ ok: boolean; title: string; /** the Revit process id that answered, when known */ pid?: number | null; /** what the agent is told instead of the generic refusal (several Revit sessions and none chosen) */ hint?: string }>;
+	revitWork?: (projectId: string | null, choice?: Record<string, unknown> | null, /** element ids the batch names: their worksharing ownership is read (revit/open-model.ts) */ ids?: string[]) => Promise<RevitWorkState>;
+	/** The user allowed the open model (the card's revit_open_model line): remember it for this document and Revit session; returns the chat notice (what other users hold)
+	 *  and a refusal when this batch names elements Revit would refuse. */
+	grantOpenModel?: (projectId: string, offer: OpenModelOffer, ids: string[], choice?: Record<string, unknown> | null) => Promise<{ notice: string | null; refusal: string | null }>;
+	/** is this file the open model the user allowed for this project? (the session picker counts it like the working copy) */
+	isOpenModelPath?: (projectId: string | null, path: string) => boolean;
 	/** is this file the project's working copy (<name>_WORK.rvt in its data folder)? An open_document of it needs no click; of any other file it does */
 	isWorkCopyPath?: (projectId: string | null, path: string) => boolean;
 	/** The Revit add-in's own word on whether Revit's thread is doing an agent command right now (get_dialog_state `agentWorking`, for the Revit with this pid), on a

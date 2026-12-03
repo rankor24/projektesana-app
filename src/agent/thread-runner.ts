@@ -42,6 +42,7 @@ import { PLANNING_TOOL_DATA } from "./tools/planning.js";
 import { Gate, OWN_DATA_TOOLS, makeLevelOf, offered, rvtPathsOf, type ConfirmRequest } from "./tools/levels.js";
 import { freeWrite, officeBlock, resolveWrite } from "./tools/project-write.js";
 import { revitWorkEnvFor } from "../revit/revision.js";
+import { elementIdsOf, openModelCardLine, openModelLaneRefusal, openModelSaveBlock, ownershipRefusal, revitArgsBlock } from "../revit/open-model.js";
 import { choiceFile, pickSession, readChoice } from "../revit/target.js";
 import { agentPopupTools, DIALOG_NOTICES_TOOL, dialogNoticesTool, Notices, ownPathOf, popupKit, startRevitDialogWatch, type PopupKit } from "./dialog-watch.js";
 import { POPUP_TOOLS } from "./dialog-agent.js";
@@ -56,7 +57,7 @@ import { chiefOf, taskTools } from "./task-tools.js";
 import { holdsChiefTools, minLevel, type Level as CapLevel } from "../core/chief.js";
 import { CHECKER_SYSTEM, CHECK_MAX_MS, addTally, addTurn, afterCheck, noUsage, checkBrief, fixBrief, readVerdict, roundsOf, worthChecking } from "../core/check-work.js";
 import { limitsOf, openTasks, openTopicsOf, topicsLine, type Mailbox } from "../core/messages.js";
-import type { SessionDeps, ToolServer } from "./session.js";
+import type { OpenModelOffer, RevitWorkState, SessionDeps, ToolServer } from "./session.js";
 
 /** The process tools that change the process file (not `process_status`); the name may carry the tools server's prefix. */
 const PROCESS_TOOL = /process_(request_gate|skip_stage|set_profile|review_done|change_impact)$/;
@@ -422,20 +423,46 @@ export class ThreadRunner {
 				// Multi-Revit: every run keeps its Revit tools and binds to its own Revit PID via pickSession; write/batch locks are per-PID (locks.ts), never one global seat.
 				const { revit, levelOf, revitTools, listed, own } = plan;
 				const mcp: Record<string, McpLaunchSpec & { allow: readonly string[] }> = {};
-				// The working-copy check of a batch that changes the Revit model: null = the active document is this project's working copy, else what the agent is told.
-				// The run's own gate and its lanes (helpers, delegated specialists in Auto mode) use the same one: the 2026-11-30 review found lanes skipping it.
-				const revitWorkRefusal = async (): Promise<string | null> => {
-					if (!this.d.revitWork) return null;
-					const w = await this.d.revitWork(projectId, revitChoice).catch((e: Error) => ({ ok: false, title: e.message, pid: null as number | null, hint: undefined as string | undefined }));
+				// The working-copy check of a batch that changes the Revit model: `refusal` = what the agent is told, `offer` = the open model the user may allow (the gate asks with a
+				// card), neither = it may run (the project's working copy, or the open model the user allowed: revit/open-model.ts). The run's own gate and its lanes (helpers,
+				// delegated specialists in Auto mode) use the same one: the 2026-11-30 review found lanes skipping it.
+				const revitWorkCheck = async (batch: readonly { tool: string; args: unknown }[] = []): Promise<{ refusal?: string; offer?: OpenModelOffer }> => {
+					if (!this.d.revitWork) return {};
+					const w: RevitWorkState = await this.d.revitWork(projectId, revitChoice, elementIdsOf(batch)).catch((e: Error) => ({ ok: false, title: e.message, pid: null as number | null }));
 					if (w.pid != null) revitPid = w.pid;
-					if (w.ok) return null;
+					const say = (text: string) => emit({ type: "text", text: `\n\n[lietotne] ${text}\n\n` });
+					if (w.ok) {
+						// the user's open model: never saved (no click lifts it), and nothing Revit would roll back for another user's borrow
+						const save = w.open ? openModelSaveBlock(batch) : null;
+						if (save) {
+							say(`Revit partija nav izpildīta: atvērtajā modelī «${w.title}» lietotne neko nesaglabā un nesinhronizē.`);
+							return { refusal: save };
+						}
+						const owned = w.ownership ? ownershipRefusal(w.ownership) : null;
+						if (owned) {
+							say(`Revit partija nav izpildīta: daļu elementu modelī «${w.title}» tur aizņemtus citi lietotāji vai tie jāielādē no centrālā (Reload Latest). Aģents zina, kuri.`);
+							return { refusal: owned };
+						}
+						return {};
+					}
+					if (w.canOpen && projectId && this.d.grantOpenModel) {
+						// nothing to ask for a batch that could not run there anyway
+						const save = openModelSaveBlock(batch);
+						if (save) return { refusal: save };
+						return { offer: { title: w.title, path: w.path ?? "", pid: w.pid ?? null, workshared: w.workshared === true } };
+					}
 					// Not an `error` event: that ends the run in the window (card, chat, activity) while the run goes on. A text line tells the user; the agent gets the real reason, never "the user refused".
-					emit({ type: "text", text: w.hint ? "\n\n[lietotne] Revit izmaiņa nav izpildīta: darbojas vairākas Revit sesijas, un lietotne nevar droši pateikt, kurā strādāt. Aģents zina, kuras sesijas ir atvērtas.\n\n" :`\n\n[lietotne] Revit izmaiņa nav izpildīta: aktīvais Revit dokuments (${w.title}) nav šī projekta darba kopija. Izveido to: Versijas → Revit → Darba kopija.\n\n` });
-					return w.hint ?? workCopyRefusal(w.title);
+					say(w.hint ? "Revit izmaiņa nav izpildīta: darbojas vairākas Revit sesijas, un lietotne nevar droši pateikt, kurā strādāt. Aģents zina, kuras sesijas ir atvērtas." : `Revit izmaiņa nav izpildīta: aktīvais Revit dokuments (${w.title}) nav šī projekta darba kopija. Izveido to: Versijas → Revit → Darba kopija.`);
+					return { refusal: w.hint ?? workCopyRefusal(w.title) };
+				};
+				// a lane cannot show the card: an open model the user has not allowed yet is refused there, with what to do
+				const revitWorkRefusal = async (batch: readonly { tool: string; args: unknown }[] = []): Promise<string | null> => {
+					const c = await revitWorkCheck(batch);
+					return c.refusal ?? (c.offer ? openModelLaneRefusal(c.offer.title) : null);
 				};
 				// the agent's own Revit server is put on its session before each of its tools, by the same rules as the app's check, so both mean one session
 				const isWork = this.d.isWorkCopyPath;
-				const pick = isWork ? pickSession(() => ({ choice: revitChoice, isWork: (p) => isWork(projectId, p) }), (pid) => (revitPid = pid)) : undefined;
+				const pick = isWork ? pickSession(() => ({ choice: revitChoice, isWork: (p) => isWork(projectId, p) || this.d.isOpenModelPath?.(projectId, p) === true }), (pid) => (revitPid = pid)) : undefined;
 				// the run's Revit MCP server works in the project's own folders (2.27.0): new and edited families in <project>\work\families, local copies in <project>\work
 				const revitEnv = revitWorkEnvFor(this.d.ctx.projectsDir, projectId, (dir, id) => ProjectStore.load(dir, id));
 				const withWorkEnv = (rv: ToolServer): ToolServer => ({ ...rv, env: { ...(rv.env ?? {}), ...revitEnv } });
@@ -472,9 +499,11 @@ export class ThreadRunner {
 						emit({ type: "text", text: "\n\n[lietotne] Revit partija nav izpildīta: open_document jāizsauc atsevišķi, bez citām Revit izmaiņām tajā pašā ziņā.\n\n" });
 						return OPEN_ALONE;
 					}
+					let offer: OpenModelOffer | undefined;
 					if (hasRevit && !onlyOpens) {
-						const refused = await revitWorkRefusal();
-						if (refused) return refused;
+						const checked = await revitWorkCheck(req.batch);
+						if (checked.refusal) return checked.refusal;
+						offer = checked.offer;
 					}
 					// No click for a change of the project's working copy (2.15.0, the user's ruling of 2026-11-26: the agents work on their own where they touch only their own copy). The checks above
 					// are the hard rules and stay: not the working copy, never the office file; open_document alone; the seat. An open_document of any file but the working copy still asks (it
@@ -486,7 +515,14 @@ export class ThreadRunner {
 						const paths = rvtPathsOf(b.args);
 						return !paths.length || !paths.every((p) => this.d.isWorkCopyPath?.(projectId, p));
 					};
-					const ok = req.batch.some(needsClick) ? await i.ask(req) : true;
+					// the open model the user has not allowed yet: the card asks for it (its first line, revit_open_model) together with the batch. Auto mode never answers it
+					// (shared/auto-mode.ts AUTO_STILL_ASKS_TOOLS); an allow is kept for that document in that Revit session (revit/open-model.ts)
+					const ok = offer ? await i.ask({ ...req, batch: [openModelCardLine(offer), ...req.batch] }) : req.batch.some(needsClick) ? await i.ask(req) : true;
+					if (ok && offer && projectId && this.d.grantOpenModel) {
+						const g = await this.d.grantOpenModel(projectId, offer, elementIdsOf(req.batch), revitChoice).catch((e: Error) => ({ notice: null, refusal: `Revit izmaiņa NAV izpildīta (lietotājs partiju NENORAIDĪJA): ${e.message}` }));
+						emit({ type: "text", text: `\n\n[lietotne] Aģents strādā atvērtajā modelī «${offer.title}» (ne darba kopijā). Lietotne to nesaglabā un nesinhronizē; to dari tu. Atļauju izslēdz apakšējā joslā.${g.notice ? ` ${g.notice}` : ""}\n\n` });
+						if (g.refusal) return g.refusal;
+					}
 					if (ok) {
 						// a confirmed Revit batch stays whole on its Revit session: other agents targeting the same Revit PID wait until it ends; other Revit PIDs run in parallel
 						if (hasRevit) {
@@ -503,7 +539,7 @@ export class ThreadRunner {
 						if (hasRevit && !onlyOpens) confirmedBatches++;
 					}
 					return ok;
-				}, (tool, args) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true, (tool, args) => officeBlock({ ...this.d.ctx, projectId }, tool, args));
+				}, (tool, args) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true, (tool, args) => officeBlock({ ...this.d.ctx, projectId }, tool, args) ?? revitArgsBlock(tool, args));
 				// the lead's own writes take their lock after the gate has let them through, and free it when the call is done
 				const locks = this.d.locks;
 				const agentId = spec ? spec.id : LEAD_ID;
@@ -790,7 +826,7 @@ ${autoFullText(claudeEngine)}` : "");
 						// a paused specialist is not handed work (holds.ts): the lead is told not to route around the pause
 						held: (agentId) => this.d.held?.(agentId) ?? null,
 						// Auto mode: lanes get every tool; their cards go where this run's go (the coordinator answers yes, except what stays with the user), after the same hard refusals
-						...(full ? { full: true, ask: i.ask, deny: (tool: string, args: unknown) => officeBlock({ ...this.d.ctx, projectId }, tool, args), free: (tool: string, args: unknown) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true } : {}),
+						...(full ? { full: true, ask: i.ask, deny: (tool: string, args: unknown) => officeBlock({ ...this.d.ctx, projectId }, tool, args) ?? revitArgsBlock(tool, args), free: (tool: string, args: unknown) => OWN_DATA_TOOLS.has(tool) || freeWrite({ ...this.d.ctx, projectId }, tool, args) || this.d.freeCall?.(thread.id, tool, args) === true } : {}),
 						// and a lane's Revit change is held to the working copy by the same check as this run's own (without the check a lane's Revit change is refused)
 						...(this.d.revitWork ? { revitWork: revitWorkRefusal } : {}),
 					};

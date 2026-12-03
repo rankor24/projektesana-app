@@ -195,6 +195,8 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"revit.exportView": "run",
 	"revit.exportIfc": "run",
 	"revit.workCopy": "confirm",
+	"revit.openModels": "read",
+	"revit.openModelOff": "never",
 	"revit.files": "read",
 	"revit.rooms": "read",
 	"revit.select": "run",

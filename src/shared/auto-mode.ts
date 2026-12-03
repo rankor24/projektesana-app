@@ -3,7 +3,8 @@
  *  - what changes who the agents are or what they may do (agent_configure and the app calls that save an agent, a department, a role, a skill),
  *  - the one sanctioned write into an office folder (the delivery copy into 1.4_Nodevumi) and "sent", which is the user's own word about what he sent out.
  *  The hard refusals are not here: they come before any card (the gate's `never` and `deny`, the working-copy check) and Auto mode never reaches them. */
-export const AUTO_STILL_ASKS_TOOLS: ReadonlySet<string> = new Set(["agent_configure"]);
+// revit_open_model: the card line that asks to change the user's open model instead of a working copy (revit/open-model.ts): only the user answers it (2.34.0)
+export const AUTO_STILL_ASKS_TOOLS: ReadonlySet<string> = new Set(["agent_configure", "revit_open_model"]);
 export const AUTO_STILL_ASKS_CALLS: ReadonlySet<string> = new Set([
 	"agents.save", "agents.move", "departments.save", "agents.role.set", "agents.role.import", "agents.shared.set", "agents.importTeam", "skills.import",
 	"deliveries.copy", "deliveries.markSent",

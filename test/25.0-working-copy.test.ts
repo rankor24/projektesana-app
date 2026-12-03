@@ -29,8 +29,8 @@ test("every role that changes a model, and BPV, can make its own working copy", 
 	}
 });
 
-test("the rules every Revit agent works by: never the original, make the copy with revit_save_copy, open an existing copy alone", () => {
-	assert.match(REVIT_RULES, /Oriģinālo failu \(arī uz B: diska\) nekad nemaini/);
+test("the rules every Revit agent works by: never write the original file, make the copy with revit_save_copy, open an existing copy alone", () => {
+	assert.match(REVIT_RULES, /Oriģinālo failu \(arī uz B: diska\) aģents nekad neieraksta/);
 	assert.match(REVIT_RULES, /revit_save_copy/);
 	assert.match(REVIT_RULES, /open_document \(atsevišķā ziņā/);
 });

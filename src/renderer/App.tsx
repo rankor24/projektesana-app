@@ -16,6 +16,7 @@ import { DockArea, EdgeArea } from "./shell/DockArea";
 import { Sidebar } from "./shell/Sidebar";
 import { SplitHandle, useSplit } from "./shell/SplitHandle";
 import { StatusStrip } from "./shell/StatusStrip";
+import { OpenModelChip } from "./shell/OpenModelChip";
 import { Viewer } from "./shell/Preview";
 import { ViewerPanel } from "./preview/ViewerPanels";
 import { TelpasDiffs, TelpasInventory, TelpasInvArea, TelpasPlan } from "./panels/Telpas";
@@ -274,6 +275,7 @@ export function App() {
 					<DockArea side="bottom" render={body} />
 				</div>
 			</div>
+			<OpenModelChip />
 			<StatusStrip />
 			<WindowLayer render={body} />
 			<CommandPalette />

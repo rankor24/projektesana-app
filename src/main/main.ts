@@ -35,7 +35,8 @@ import { RevitClient, defaultServerJs, launchSpec, localAppDataDir, resolveRevit
 import { syncAddins } from "../revit/addin-install.js";
 import { revitAgentWorking, revitRead } from "../revit/commands.js";
 import { SessionRefused, pickSession } from "../revit/target.js";
-import { revitExport } from "../revit/exports.js";
+import { revitExport, runSnippet } from "../revit/exports.js";
+import { OpenModelLeases, OWNERSHIP_SNIPPET, ownershipNotice, ownershipRefusal, parseOwnership } from "../revit/open-model.js";
 import { captureRevision, isWorkCopy, projectSession } from "../revit/revision.js";
 import { REVIT_LEVELS, REVIT_TOOLS, revitLevelsFor } from "../agent/tools/revit-levels.js";
 import { Ocr } from "../sources/text/ocr.js";
@@ -271,19 +272,44 @@ const session = new AgentSession({
 		return l ? { ...launchSpec(l, process.execPath), tools: REVIT_TOOLS, levels: revitLevelsFor(l.serverJs, existsSync) } : null;
 	},
 	ctx: { projectsDir: settings.projectsDir(), dataDir, appDir, skillsDir },
-	revitWork: async (projectId, choice) => {
+	revitWork: async (projectId, choice, ids) => {
 		if (!projectId) return { ok: false, title: "nav projekta" };
 		try {
 			// the same rules as the agent's own Revit server and the tools server: the check reads the session the change will go to
 			const store = registry.store(projectId);
 			let pickedPid: number | null = null;
-			const doc = await revit.session((r) => revitExport.docInfo(r), projectSession(store, choice, (pid) => (pickedPid = pid)));
-			return { ok: isWorkCopy(store, doc.path), title: doc.title, pid: pickedPid };
+			openModels.prune();
+			return await revit.session(
+				async (r) => {
+					const doc = await revitExport.docInfo(r);
+					const workshared = doc.isWorkshared === true;
+					const base = { title: doc.title, pid: pickedPid, path: doc.path, workshared };
+					const work = isWorkCopy(store, doc.path);
+					// the open model the user allowed (revit/open-model.ts): this document in this Revit session
+					const open = !work && openModels.covers(projectId, doc, pickedPid);
+					// a family document has its own copy (work\families); any other model may be allowed by the user's click
+					if (!work && !open) return { ok: false, ...base, canOpen: doc.isFamily !== true };
+					// what Revit would roll back: elements of the batch another user holds, or changed in central since the last reload
+					const ownership = workshared && ids?.length ? parseOwnership(await runSnippet(r, OWNERSHIP_SNIPPET, [ids.join(","), "0"])) : undefined;
+					return { ok: true, ...base, open, ...(ownership ? { ownership } : {}) };
+				},
+				projectSession(store, choice, (pid) => (pickedPid = pid), (p) => openModels.coversPath(projectId, p)),
+			);
 		} catch (e) {
 			if (!(e instanceof SessionRefused)) throw e;
 			return { ok: false, title: "vairākas Revit sesijas", hint: `Revit izmaiņa NAV izpildīta, un lietotājs partiju NENORAIDĪJA. ${e.message}` };
 		}
 	},
+	grantOpenModel: async (projectId, offer, ids, choice) => {
+		const store = registry.store(projectId);
+		openModels.grant({ projectId, path: offer.path, title: offer.title, pid: offer.pid, workshared: offer.workshared });
+		store.log({ kind: "revit.openModel", by: "user", data: { title: offer.title, path: offer.path, pid: offer.pid, workshared: offer.workshared } });
+		if (!offer.workshared) return { notice: null, refusal: null };
+		// what other users hold in the model (the user can free it before the agent runs into it), and whether this batch names any of it
+		const o = await revit.session((r) => runSnippet(r, OWNERSHIP_SNIPPET, [ids.join(","), "1"]), projectSession(store, choice, undefined, (p) => openModels.coversPath(projectId, p))).then(parseOwnership);
+		return { notice: ownershipNotice(o), refusal: ownershipRefusal(o) };
+	},
+	isOpenModelPath: (projectId, path) => openModels.coversPath(projectId, path),
 	revitAgentWorking: (pid) => revitState.session((r) => revitAgentWorking(r, pid), null).catch(() => null),
 	isWorkCopyPath: (projectId, path) => {
 		try {
@@ -295,6 +321,12 @@ const session = new AgentSession({
 	afterBatch: async (projectId, summary, choice, signal) => {
 		if (signal?.aborted) throw new Error("aborted");
 		const store = registry.store(projectId);
+		// the user's open model (not a working copy): no revision (it would need the model saved or exported as the agent left it, and the user saves it himself)
+		const lease = openModels.get(projectId);
+		if (lease) {
+			const doc = await revit.session((r) => revitExport.docInfo(r), projectSession(store, choice, undefined, (p) => openModels.coversPath(projectId, p))).catch(() => null);
+			if (doc && !isWorkCopy(store, doc.path)) return `revīzija netiek fiksēta: izmaiņas ir atvērtajā modelī «${doc.title}», ko lietotne nesaglabā (saglabā un sinhronizē tu)`;
+		}
 		const rev = await revit.session((r) => captureRevision(store, r, { trigger: "agentBatch", summary, bimcraftApp: join(resourcesDir, "bimcraft", "app") }), projectSession(store, choice));
 		if (signal?.aborted) throw new Error("aborted");
 		const r = await engine.afterChange(store, "rooms");
@@ -358,6 +390,8 @@ try {
 	log(`revit add-in: sync failed: ${(e as Error).message}`);
 }
 const revit = new RevitClient(() => resolveRevitLaunch(settings.get()), process.execPath);
+// The open models the user allowed the agents to change instead of a working copy (2.34.0, revit/open-model.ts): kept in this process only, so a restart ends them
+const openModels = new OpenModelLeases(() => emit("data.changed", { projectId: null, what: ["openModel"] }));
 // A connection of its own for the popup handling's question "is Revit doing the agent's work?" (get_dialog_state): the main connection runs one call at a time, and a call
 // that waits for the very popup in question would hold this one behind it. Short timeout: the add-in answers on its socket thread at once.
 const revitState = new RevitClient(() => resolveRevitLaunch(settings.get()), process.execPath, 15_000);
@@ -367,7 +401,7 @@ revit.pick = pickSession(() => ({
 	isWork: (path) =>
 		registry.list().some((p) => {
 			try {
-				return isWorkCopy(registry.store(p.id), path);
+				return isWorkCopy(registry.store(p.id), path) || openModels.coversPath(p.id, path);
 			} catch {
 				return false;
 			}
@@ -431,6 +465,7 @@ const handlers = createHandlers({
 	bimcraftApp: join(resourcesDir, "bimcraft", "app"),
 	engine,
 	revit,
+	openModels,
 	registry,
 	hooks: () => ({ ocr: ocrHook(pageRenderer, ocr), officeText: (abs, ext) => officeText(join(resourcesDir, "office-text.ps1"), abs, ext, undefined, appDir) }),
 	version: app.getVersion(),

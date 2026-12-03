@@ -1198,6 +1198,18 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 			"id"
 		]
 	},
+	"revit.openModels": {
+		"sig": "() => { projectId: string; title: string; path: string; pid: number | null; at: string; workshared: boolean }[]",
+		"params": [],
+		"doc": "the open models the user allowed the agents to change instead of a working copy (2.34.0): never saved or synced by the app; the bottom strip shows them"
+	},
+	"revit.openModelOff": {
+		"sig": "(projectId: string) => boolean",
+		"params": [
+			"projectId"
+		],
+		"doc": "ends that permission for a project (the strip's ✕)"
+	},
 	"revisions.capture": {
 		"sig": "(id: string, summary: string, sheetIds: string[]) => Revision",
 		"params": [
