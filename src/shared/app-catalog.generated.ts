@@ -489,6 +489,13 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 			"id"
 		]
 	},
+	"projects.opened": {
+		"sig": "(id: string) => void",
+		"params": [
+			"id"
+		],
+		"doc": "The user opened the project: its time is kept in the app's data (meta \"opened\"), never in the office folder. The Projekti cards show it."
+	},
 	"projects.scan": {
 		"sig": "(id: string) => void",
 		"params": [
