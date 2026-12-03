@@ -94,8 +94,9 @@ export function stripSegments(p: StripParts): StripSegment[] {
 	return out;
 }
 
-/** Whether the strip must roll: what it shows is wider than the room it has. A pixel or two of rounding never starts it. */
-export const mustRoll = (contentWidth: number, room: number): boolean => contentWidth > room + 2;
+/** Whether the strip must roll: what it shows is wider than the room it has. A pixel or two of rounding never starts it, and a
+ *  line that rolls stops only when it is clearly narrower again (40 px), so a width that hovers at the edge does not toggle it. */
+export const mustRoll = (contentWidth: number, room: number, rolling = false): boolean => (rolling ? contentWidth > room - 40 : contentWidth > room + 2);
 
 /** Seconds one full roll takes: about 60 px a second, never under 12 s, in steps of 4 s so a line that changes width a little keeps its pace. */
 export function rollSeconds(contentWidth: number): number {

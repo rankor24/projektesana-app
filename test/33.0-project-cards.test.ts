@@ -66,6 +66,9 @@ test("strip: rolls only when wider than its room, at an even pace that does not 
 	assert.equal(mustRoll(800, 800), false);
 	assert.equal(mustRoll(802, 800), false);
 	assert.equal(mustRoll(900, 800), true);
+	// rolling stops only when clearly narrower: a width at the edge does not toggle it
+	assert.equal(mustRoll(790, 800, true), true);
+	assert.equal(mustRoll(750, 800, true), false);
 	assert.equal(rollSeconds(100), 12);
 	assert.equal(rollSeconds(1500), 28);
 	assert.equal(rollSeconds(1510), rollSeconds(1520));

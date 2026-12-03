@@ -64,14 +64,15 @@ function useLiveWork(projectIds: string[]) {
 			offQ();
 		};
 	}, []);
-	// when an agent last worked in each project: the newest thread of it. Read again when the runs change (a run that ends moves it).
+	// when an agent last worked in each project: the newest run of the run log (its end, or its start while it runs), not the
+	// thread's last message, which the user's own message or a refused send also moves. Read again when the runs change.
 	const key = projectIds.join("|");
 	const runKey = queue.running.map((r) => r.runId).join(",");
 	useEffect(() => {
 		let live = true;
 		for (const pid of projectIds)
-			call("threads.list", pid)
-				.then((list) => live && setAgentAt((m) => ({ ...m, [pid]: latest(list.map((t) => t.lastAt)) })))
+			call("agentlog.runs", pid)
+				.then((runs) => live && setAgentAt((m) => ({ ...m, [pid]: latest(runs.map((r) => new Date(r.endedAt ?? r.startedAt).toISOString())) })))
 				.catch(() => undefined);
 		return () => {
 			live = false;
@@ -88,12 +89,11 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 	const acts = useActivity();
 	const needs = needsByProject(live.waiting);
 	const ordered = sortCards(projects, needs);
-	// the lanes show elapsed time: draw again each second while an agent runs
+	// the lanes show elapsed time: draw again each second while an agent runs; else every half minute, so "5 min ago" moves on
 	const [, setTick] = useState(0);
 	const busy = live.queue.running.length > 0;
 	useEffect(() => {
-		if (!busy) return;
-		const t = setInterval(() => setTick((n) => n + 1), 1000);
+		const t = setInterval(() => setTick((n) => n + 1), busy ? 1000 : 30_000);
 		return () => clearInterval(t);
 	}, [busy]);
 	const now = Date.now();
@@ -136,8 +136,8 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 								{p.missing && <Badge tone="bad">{tr("mape nav pieejama")}</Badge>}
 								<span className="grow" />
 								<span className="dim small dash-when">
-									{p.openedAt ? tr("atvērts {v}", { v: agoText(p.openedAt, now) }) : tr("nav atvērts")}
-									{agentAt ? ` · ${tr("aģents {v}", { v: agoText(agentAt, now) })}` : ""}
+									{/* no time = not opened since 2.33.0 began to keep it: nothing is said rather than "never" */}
+									{[p.openedAt ? tr("atvērts {v}", { v: agoText(p.openedAt, now) }) : null, agentAt ? tr("aģents {v}", { v: agoText(agentAt, now) }) : null].filter(Boolean).join(" · ")}
 								</span>
 							</div>
 							<div className="dash-name">{p.name}</div>
@@ -145,7 +145,7 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 								{p.root}
 							</div>
 							{need && needsTotal(need) > 0 && (
-								<div className="dash-needs click" title={tr("Atvērt projektu")} onClick={() => onOpen(p.id)}>
+								<div className="dash-needs click" role="button" tabIndex={0} title={tr("Atvērt projektu")} onClick={() => onOpen(p.id)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen(p.id))}>
 									<b>{tr("Gaida tevi")}:</b> <span>{needsText(need)}</span>
 								</div>
 							)}
@@ -159,7 +159,7 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 										return (
 											<div key={r.runId} className="dash-lane">
 												<span className="pulse" />
-												<b className="click" onClick={() => openThread(p.id, r.threadId)}>{agentName(r.agent, live.specs)}</b>
+												<button className="dash-lane-name" title={tr("Saruna")} onClick={() => openThread(p.id, r.threadId)}>{agentName(r.agent, live.specs)}</button>
 												<span className="grow dash-lane-step" title={step}>{step}</span>
 												<span className="dim small mono">{duration(now - started)}</span>
 												<button className="ghost small" title={tr("Apturēt")} aria-label={tr("Apturēt")} onClick={() => void call("threads.stop", r.threadId)}>
@@ -171,7 +171,7 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 									{queued.slice(0, 3).map((q) => (
 										<div key={q.id} className="dash-lane queued">
 											<span className="dash-wait" />
-											<b className="click" onClick={() => openThread(p.id, q.threadId)}>{agentName(q.agent, live.specs)}</b>
+											<button className="dash-lane-name" title={tr("Saruna")} onClick={() => openThread(p.id, q.threadId)}>{agentName(q.agent, live.specs)}</button>
 											<span className="grow dim dash-lane-step">{tr("rindā")}</span>
 										</div>
 									))}
@@ -188,12 +188,14 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 									</div>
 									<div className="dash-files" title={s.recentFiles.map((f) => `${f.at.slice(0, 10)}  ${f.label}`).join("\n")}>
 										<span className="dim">{tr("Izmaiņas 30 d.")}</span>{" "}
-										{s.recentCount === 0 ? (
+										{!s.lastScan || p.missing ? (
+											<span className="dim">{tr("nav nolasīts")}</span>
+										) : s.recentCount === 0 ? (
 											<span className="dim">{tr("nav")}</span>
 										) : (
 											<>
-												<b>{s.recentCount}</b> <span className="dim">·</span> {s.recentFiles[0].label} <span className="dim small">{new Date(s.recentFiles[0].at).toLocaleDateString(locale())}</span>
-												{s.recentCount > 1 && <span className="dim small"> {tr("+{n} citi", { n: s.recentCount - 1 })}</span>}
+												<b>{s.recentCount}</b> <span className="dim">·</span> {s.recentFiles.slice(0, 2).map((f) => f.label).join(", ")} <span className="dim small">{new Date(s.recentFiles[0].at).toLocaleDateString(locale())}</span>
+												{s.recentCount > 2 && <span className="dim small"> {tr("+{n} citi", { n: s.recentCount - 2 })}</span>}
 											</>
 										)}
 									</div>

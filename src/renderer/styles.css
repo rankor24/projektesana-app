@@ -443,16 +443,17 @@ button.link { background: none; border: none; padding: 0; color: var(--info); te
 
 /* the bottom strip: one line for every run; it rolls when the runs do not fit and stops under the pointer (2.33.0) */
 .status-strip { display: flex; border-top: 1px solid var(--border); background: var(--panel); overflow: hidden; white-space: nowrap; font-size: 12px; height: 24px; align-items: center; }
-.strip-track { display: inline-flex; flex: none; padding-left: 12px; }
+.strip-track { display: inline-flex; flex: none; }
 .status-strip.rolling .strip-track { animation: strip-roll linear infinite; }
 .status-strip.rolling:hover .strip-track, .status-strip.rolling:focus-within .strip-track { animation-play-state: paused; }
 @keyframes strip-roll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-@media (prefers-reduced-motion: reduce) { .status-strip.rolling .strip-track { animation: none; } .status-strip.rolling { overflow-x: auto; } }
-.strip-copy { display: inline-flex; align-items: center; padding-right: 12px; min-width: 0; }
+.strip-copy { display: inline-flex; align-items: center; padding: 0 12px; min-width: 0; }
 .strip-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .strip-item + .strip-item { border-left: 1px solid var(--border); margin-left: 12px; padding-left: 12px; }
 .strip-open { display: inline-flex; align-items: center; gap: 0; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; min-width: 0; }
 .strip-open:hover .strip-now { text-decoration: underline; }
+.status-strip .strip-open:hover, .status-strip .strip-stop:hover { background: none; }
+.sp-project { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .strip-part + .strip-part::before, .strip-part + .strip-now::before { content: "·"; color: var(--dim); padding: 0 5px; }
 .sp-project, .sp-agent { font-weight: 600; }
 .sp-department, .sp-conversation, .sp-task { color: var(--dim); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
@@ -498,6 +499,8 @@ button.link { background: none; border: none; padding: 0; color: var(--info); te
 .dash-lane { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .dash-lane .ghost.small { padding: 0 4px; line-height: 1; }
 .dash-lane-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.dash-lane .dash-lane-name { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
+.dash-lane .dash-lane-name:hover { background: none; text-decoration: underline; }
 .dash-wait { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--dim); flex: none; }
 .dash-files { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bad-text { color: var(--bad); }

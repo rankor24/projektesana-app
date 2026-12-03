@@ -19,6 +19,15 @@ import { tr } from "../i18n";
 
 const LINGER_MS = 8000;
 
+/** The project as the line names it: its folder name with the underscores read as spaces ("BD424-2026 Riga Duntes 8"); the id in front when the name does not start with it. */
+function projectLabel(p: ProjectRow): string {
+	const name = p.name.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+	return name.toUpperCase().startsWith(p.id.toUpperCase()) ? name : `${p.id} ${name}`.trim();
+}
+
+/** The user asked the system for less motion: the line does not roll, it is cut at the edge (the whole run is in the tooltip). */
+const lessMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 /** What the run is doing now: its newest step that says something. */
 function nowLine(lines: Activity[]): Activity | null {
 	for (let i = lines.length - 1; i >= 0; i--) {
@@ -41,9 +50,16 @@ function useNames(projectIds: string[], threadKey: string) {
 			call("departments.list").then((d) => setDepartments(d.departments)).catch(() => undefined);
 		};
 		load();
-		return on("data.changed", (e) => {
-			if (e.what.includes("projects") || e.what.includes("agents") || e.what.includes("departments")) load();
+		// an agent edit (name, department) is "agent"; the departments are saved with the settings
+		const offData = on("data.changed", (e) => {
+			if (e.what.includes("projects") || e.what.includes("agent") || e.what.includes("settings")) load();
 		});
+		// a thread renamed or titled after its run started: the line follows
+		const offThread = on("threads.changed", (e) => setTitles((t) => (t[e.thread.id] === e.thread.title ? t : { ...t, [e.thread.id]: e.thread.title })));
+		return () => {
+			offData();
+			offThread();
+		};
 	}, []);
 	// the conversations of the projects that have a run: read again when the set of projects or threads with a run changes
 	const key = `${projectIds.join("|")}#${threadKey}`;
@@ -89,7 +105,7 @@ export function StatusStrip() {
 		const c = copy.current;
 		if (!b || !c) return;
 		const w = c.scrollWidth;
-		const next = mustRoll(w, b.clientWidth) ? rollSeconds(w) : null;
+		const next = !lessMotion() && mustRoll(w, b.clientWidth, roll !== null) ? rollSeconds(w) : null;
 		if (next !== roll) setRoll(next);
 	});
 	useEffect(() => {
@@ -109,10 +125,10 @@ export function StatusStrip() {
 		const app = first.who === "app";
 		const spec = first.agent ? names.specs.find((s) => s.id === first.agent) : undefined;
 		const deptId = spec ? departmentOf(spec) : undefined;
-		const department = app ? tr("Lietotne") : deptId ? (names.departments.find((d) => d.id === deptId)?.name ?? null) : null;
+		const department = app ? tr("Lietotne") : deptId ? (names.departments.find((d) => d.id === deptId)?.name ?? deptId) : null;
 		const proj = first.project ? names.projects.find((p) => p.id === first.project) : undefined;
 		const segs = stripSegments({
-			project: first.project,
+			project: proj ? projectLabel(proj) : first.project,
 			department,
 			agent: app ? tr("Nolasīšana") : first.agent ? agentName(first.agent, names.specs) : tr("Aģents"),
 			conversation: first.thread ? (names.titles[first.thread] ?? null) : null,
@@ -127,7 +143,7 @@ export function StatusStrip() {
 			if (first.project && first.project !== projectId) ui.setProject(first.project);
 			if (first.thread) ui.selectThread(first.thread);
 		};
-		const title = [proj ? `${proj.id} ${proj.name}` : null, ...segs.filter((g) => !(proj && g.part === "project")).map((g) => g.text), action].filter(Boolean).join("\n");
+		const title = [...segs.map((g) => g.text), action].filter(Boolean).join("\n");
 		return { run, first, end, app, segs, action, took, progress, open, title };
 	});
 
@@ -148,7 +164,7 @@ export function StatusStrip() {
 						<span style={{ width: `${Math.round(x.progress * 100)}%` }} />
 					</span>
 				)}
-				<span className="dim small">{duration(x.took)}</span>
+				<span className="dim small" aria-hidden>{duration(x.took)}</span>
 				{!x.app && !x.end && x.first.thread && (
 					<button className="strip-stop" tabIndex={hidden ? -1 : 0} title={tr("Apturēt")} aria-label={tr("Apturēt")} onClick={() => void call("threads.stop", x.first.thread!)}>
 						■

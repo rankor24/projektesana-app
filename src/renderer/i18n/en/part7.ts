@@ -317,4 +317,5 @@ export const part7: Record<string, string> = {
 	"Izmaiņas 30 d.": "Changed in 30 d",
 	"+{n} citi": "+{n} more",
 	"Nolasīšana": "Folder scan",
+	"nav nolasīts": "not scanned",
 };
