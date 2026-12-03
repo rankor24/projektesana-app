@@ -95,6 +95,8 @@ export type FactSource = { sourceId: string; sha: string; page: number; quote: s
 export interface Fact {
 	id: string;
 	key: string;
+	/** the name project documentation uses for this value (agent's own keys); the screen shows it instead of the key */
+	label?: string;
 	value: string;
 	source: FactSource;
 	state: FactState;

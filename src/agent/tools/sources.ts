@@ -165,10 +165,17 @@ export const sourceTools: ToolDef[] = [
 		name: "set_fact",
 		level: "propose",
 		description:
-			"Propose a fact with its source: the source id, the page and a verbatim quote from that page (read_source). The code checks the quote; a quote not on that page is refused. The user confirms. Keys: profile.workType|group|procedure|stagesInContract|sections|funding|use|totalAreaM2|floorsAbove|floorsBelow|address|cadastralNo, bim.bipPresent, bim.lodByStage. A value for one of those fields always takes its key (the Project panel shows only them as fields); anything else takes a dotted key of your own (topo.approvedOn, tn.number, …) and shows under Citi fakti.",
-		input: { key: z.string(), value: z.string(), sourceId: z.string(), page: z.number().int().min(1), quote: z.string() },
+			"Propose a fact with its source: the source id, the page and a verbatim quote from that page (read_source). The code checks the quote; a quote not on that page is refused. The user confirms. Keys: profile.workType|group|procedure|stagesInContract|sections|funding|use|totalAreaM2|floorsAbove|floorsBelow|address|cadastralNo, bim.bipPresent, bim.lodByStage. A value for one of those fields always takes its key (the Project panel shows only them as fields); anything else takes a dotted key of your own (topo.approvedOn, tn.number, …) and shows under Citi fakti. The key is an address for code and is never shown: for your own keys always give label = the value's name as project documentation writes it, in Latvian (\"Topogrāfijas apstiprināšanas datums\", \"Tehnisko noteikumu numurs\"). A key ending Mm / M2 / Deg holds a plain number in that unit (mm, m², decimal degrees); the screen writes it in metres / m² / °′″.",
+		input: {
+			key: z.string(),
+			label: z.string().optional().describe("the value's name in project documentation, Latvian; required for keys outside the list"),
+			value: z.string(),
+			sourceId: z.string(),
+			page: z.number().int().min(1),
+			quote: z.string(),
+		},
 		run: (ctx, a) => {
-			const f = proposeFact(storeOf(ctx), { key: a.key, value: a.value, source: { sourceId: a.sourceId, page: a.page, quote: a.quote }, by: "agent" });
+			const f = proposeFact(storeOf(ctx), { key: a.key, label: a.label, value: a.value, source: { sourceId: a.sourceId, page: a.page, quote: a.quote }, by: "agent" });
 			return { ok: true, fact: f.id, state: f.state, note: "Priekšlikums. Lietotājs to apstiprina panelī Projekts." };
 		},
 	}),

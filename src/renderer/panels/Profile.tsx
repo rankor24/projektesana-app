@@ -8,6 +8,7 @@ import { commentSubject } from "../comment-subject";
 import { Badge, Err, useLoad } from "../ui";
 import { locale, tr } from "../i18n";
 import { openCite } from "../cite";
+import { factValue, labelLookup } from "../../shared/fact-label";
 
 const LABEL: Record<ProfileKey, string> = {
 	workType: tr("Būvniecības veids"),
@@ -116,6 +117,8 @@ export function Profile({ projectId }: { projectId: string }) {
 
 function OtherFacts({ facts, title, onDecide }: { facts: Fact[]; title: (id: string) => string; onDecide: (id: string, s: "confirmed" | "rejected") => void }) {
 	if (!facts.length) return null;
+	// named the way project documentation names them; the storage key only on hover
+	const label = labelLookup(facts);
 	return (
 		<>
 			<div className="section-title">{tr("Citi fakti")}</div>
@@ -123,8 +126,10 @@ function OtherFacts({ facts, title, onDecide }: { facts: Fact[]; title: (id: str
 				<tbody>
 					{facts.map((f) => (
 						<tr key={f.id}>
-							<td className="mono small">{f.key}</td>
-							<td>{f.value}</td>
+							<td style={{ width: 260 }} title={f.key}>
+								<b>{label(f.key)}</b>
+							</td>
+							<td>{factValue(f.key, f.value)}</td>
 							<td className="small">
 								{"sourceId" in f.source ? (
 									<button className="ghost small" title={f.source.quote} onClick={() => "sourceId" in f.source && openCite(f.source)}>

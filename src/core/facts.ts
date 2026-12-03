@@ -8,6 +8,8 @@ export const FACT_KEY = /^[a-z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)*$/;
 
 export interface ProposeInput {
 	key: string;
+	/** how project documentation names the value (Latvian), shown instead of the key */
+	label?: string;
 	value: string;
 	source: { sourceId: string; page: number; quote: string };
 	by: Who;
@@ -40,7 +42,8 @@ export function proposeFact(store: ProjectStore, f: ProposeInput, now = new Date
 	// the same value from the same place is one fact
 	const same = all.find((x) => x.key === f.key && x.value === f.value.trim() && "sourceId" in x.source && x.source.sourceId === source.sourceId && x.source.page === source.page);
 	if (same) return same;
-	const fact: Fact = { id: newId("f"), key: f.key, value: f.value.trim(), source, state: "proposed", by: f.by, at: now.toISOString() };
+	const label = f.label?.replace(/\s+/g, " ").trim();
+	const fact: Fact = { id: newId("f"), key: f.key, ...(label ? { label } : {}), value: f.value.trim(), source, state: "proposed", by: f.by, at: now.toISOString() };
 	store.write("facts", [...all, fact], { kind: "fact.proposed", by: f.by, data: { id: fact.id, key: fact.key } });
 	return fact;
 }

@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Fact, Source } from "../../core/model";
 import { afterDecision, confirmProblem, keyAction, othersFor, position, reviewQueue, step, type QuoteFound, type ReviewItem } from "../../shared/fact-review";
-import { PROFILE_LABEL } from "../../shared/dashboard";
+import { factValue, labelLookup } from "../../shared/fact-label";
 import { call, errText } from "../bridge";
 import { factReview, useFactReview } from "../fact-review";
 import { ui, useUi } from "../state";
@@ -26,8 +26,6 @@ const quoteNote = (f: QuoteFound): string =>
 						? tr("Skenēta lapa: citāts iezīmēts pēc OCR — pārbaudi skaitļus.")
 						: tr("Citāts lapā nav atrasts (skenēta lapa?): lasi to šeit.");
 
-const labelOf = (key: string) => PROFILE_LABEL[key.replace(/^profile\./, "") as keyof typeof PROFILE_LABEL] ?? key;
-
 export function FactCard() {
 	const r = useFactReview();
 	const { view } = useUi();
@@ -36,7 +34,7 @@ export function FactCard() {
 	const [own, setOwn] = useState("");
 	const [err, setErr] = useState<string | null>(null);
 	const [queue, setQueue] = useState<ReviewItem[]>([]);
-	const live = useMemo(() => reviewQueue(facts.data ?? [], labelOf), [facts.data]);
+	const live = useMemo(() => reviewQueue(facts.data ?? [], labelLookup(facts.data ?? [])), [facts.data]);
 
 	// the walk is the waiting proposals as they are when the review starts; a decided fact leaves it (afterDecision)
 	useEffect(() => {
@@ -128,7 +126,7 @@ export function FactCard() {
 				<button className="ghost small" title={tr("Nākamais (→)")} onClick={() => go(1)} disabled={!step(queue, item.factId, 1)}>▶</button>
 				<button className="ghost small" title={tr("Beigt pārskatu")} onClick={() => factReview.stop()}>×</button>
 			</div>
-			<div className="fact-value">{item.value}</div>
+			<div className="fact-value" title={item.key}>{factValue(item.key, item.value)}</div>
 			<div className="small dim">
 				{tr("{srcTitle}, lpp. {page} ·", { srcTitle: srcTitle, page: item.page })} {item.by === "agent" ? tr("aģenta priekšlikums") : item.by}
 			</div>
@@ -156,7 +154,7 @@ export function FactCard() {
 						return (
 							<div key={o.id} className="row">
 								<span className="grow">
-									{o.value} <span className="dim">· {o.state === "confirmed" ? tr("apstiprināts") : o.state === "proposed" ? tr("priekšlikums") : o.state}</span>
+									{factValue(o.key, o.value)} <span className="dim">· {o.state === "confirmed" ? tr("apstiprināts") : o.state === "proposed" ? tr("priekšlikums") : o.state}</span>
 								</span>
 								{inWalk && (
 									<button className="small ghost" onClick={() => factReview.go(o.id)}>
