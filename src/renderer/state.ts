@@ -77,6 +77,8 @@ export const ui = {
 	setProject: (projectId: string | null) => {
 		showHook?.(null);
 		set({ projectId, preview: null, focus: [], view: NO_VIEW, thread: null });
+		// "last opened" on the Projekti card; a project that cannot be stamped still opens
+		if (projectId) void call("projects.opened", projectId).catch(() => undefined);
 	},
 	/** Opens a file in the viewer (a tab; the same file again brings its tab forward). The viewer mirrors it back as `preview`. */
 	show: (preview: PreviewTarget) => {

@@ -441,13 +441,26 @@ button.link { background: none; border: none; padding: 0; color: var(--info); te
 .act-fact { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin: 2px 0 2px 22px; }
 .act-quote { color: var(--text); font-style: italic; overflow-wrap: anywhere; }
 
-.status-strip { display: flex; flex-direction: column; border-top: 1px solid var(--border); background: var(--panel); }
-.strip-run { display: flex; align-items: center; gap: 8px; padding: 3px 12px; font-size: 12px; min-width: 0; }
-.strip-run + .strip-run { border-top: 1px solid var(--border); }
-.strip-title { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 28%; }
-.strip-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
-.strip-run.done .strip-now { color: var(--ok); }
-.strip-run.failed .strip-now { color: var(--bad); }
+/* the bottom strip: one line for every run; it rolls when the runs do not fit and stops under the pointer (2.33.0) */
+.status-strip { display: flex; border-top: 1px solid var(--border); background: var(--panel); overflow: hidden; white-space: nowrap; font-size: 12px; height: 24px; align-items: center; }
+.strip-track { display: inline-flex; flex: none; padding-left: 12px; }
+.status-strip.rolling .strip-track { animation: strip-roll linear infinite; }
+.status-strip.rolling:hover .strip-track, .status-strip.rolling:focus-within .strip-track { animation-play-state: paused; }
+@keyframes strip-roll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { .status-strip.rolling .strip-track { animation: none; } .status-strip.rolling { overflow-x: auto; } }
+.strip-copy { display: inline-flex; align-items: center; padding-right: 12px; min-width: 0; }
+.strip-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.strip-item + .strip-item { border-left: 1px solid var(--border); margin-left: 12px; padding-left: 12px; }
+.strip-open { display: inline-flex; align-items: center; gap: 0; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; min-width: 0; }
+.strip-open:hover .strip-now { text-decoration: underline; }
+.strip-part + .strip-part::before, .strip-part + .strip-now::before { content: "·"; color: var(--dim); padding: 0 5px; }
+.sp-project, .sp-agent { font-weight: 600; }
+.sp-department, .sp-conversation, .sp-task { color: var(--dim); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.strip-now { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.strip-item.done .strip-now { color: var(--ok); }
+.strip-item.failed .strip-now { color: var(--bad); }
+.strip-stop { background: none; border: 0; padding: 0 2px; color: var(--dim); cursor: pointer; font-size: 11px; line-height: 1; }
+.strip-stop:hover { color: var(--bad); }
 .strip-bar { width: 90px; height: 4px; border-radius: 2px; background: var(--elev2); overflow: hidden; flex: none; }
 .strip-bar > span { display: block; height: 100%; background: var(--info); }
 
@@ -477,6 +490,16 @@ button.link { background: none; border: none; padding: 0; color: var(--info); te
 .dash-card.sel { border-color: var(--accent); }
 .dash-name { margin-top: 2px; }
 .dash-root { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-card.needs { border-color: var(--warn); }
+.dash-card.needs.sel { border-color: var(--accent); }
+.dash-when { white-space: nowrap; }
+.dash-needs { margin-top: 8px; padding: 4px 8px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-size: 12.5px; }
+.dash-lanes { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 12.5px; }
+.dash-lane { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dash-lane .ghost.small { padding: 0 4px; line-height: 1; }
+.dash-lane-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.dash-wait { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--dim); flex: none; }
+.dash-files { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bad-text { color: var(--bad); }
 .ok-text { color: var(--ok); }
 .warn-text { color: var(--warn); }

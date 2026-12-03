@@ -1,13 +1,20 @@
-// One line per run that is going — the agent's or the app's own folder scan, in any project — above the panel bar, so
-// background work stays visible when a floating panel covers the dock or another project is open. A run that ended
-// stays for a few seconds with how it ended and what it changed.
-import { useEffect, useState } from "react";
+// One line above the panel bar for every run that is going, the agents' and the app's own folder scan, in any project, so
+// background work stays visible when a floating panel covers the dock or another project is open. Gone when nothing runs.
+// Each run reads project · department · agent · conversation · task · what it does now (Boris 2026-12-03: "1 line per agent
+// is overkill"). When the runs do not fit the width, the line rolls; it stops while the pointer is on it. A run that ended
+// stays for a few seconds with how it ended and what it changed. A click on a run opens its conversation.
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { changesText, groupRuns, isRunning, type Activity } from "../../shared/activity";
+import type { ProjectRow } from "../../shared/api";
+import type { AgentSpec } from "../../shared/agent-types";
+import { departmentOf, type Department } from "../../shared/departments";
+import { mustRoll, rollSeconds, stripSegments } from "../../shared/project-cards";
 import { useActivity } from "../activity";
-import { call } from "../bridge";
-import { useUi } from "../state";
+import { call, on } from "../bridge";
+import { ui, useUi } from "../state";
 import { windows } from "../windows";
 import { duration, summaryOf } from "./RunCard";
+import { agentName } from "./useThreads";
 import { tr } from "../i18n";
 
 const LINGER_MS = 8000;
@@ -21,6 +28,36 @@ function nowLine(lines: Activity[]): Activity | null {
 	return null;
 }
 
+/** The names the line needs and the runs carry only as ids: projects, agents, departments, conversation titles. */
+function useNames(projectIds: string[], threadKey: string) {
+	const [projects, setProjects] = useState<ProjectRow[]>([]);
+	const [specs, setSpecs] = useState<AgentSpec[]>([]);
+	const [departments, setDepartments] = useState<Department[]>([]);
+	const [titles, setTitles] = useState<Record<string, string>>({});
+	useEffect(() => {
+		const load = () => {
+			call("projects.list").then(setProjects).catch(() => undefined);
+			call("agents.list").then((v) => setSpecs(v.specs)).catch(() => undefined);
+			call("departments.list").then((d) => setDepartments(d.departments)).catch(() => undefined);
+		};
+		load();
+		return on("data.changed", (e) => {
+			if (e.what.includes("projects") || e.what.includes("agents") || e.what.includes("departments")) load();
+		});
+	}, []);
+	// the conversations of the projects that have a run: read again when the set of projects or threads with a run changes
+	const key = `${projectIds.join("|")}#${threadKey}`;
+	useEffect(() => {
+		for (const pid of projectIds) {
+			call("threads.list", pid === "_" ? null : pid)
+				.then((list) => setTitles((t) => ({ ...t, ...Object.fromEntries(list.map((x) => [x.id, x.title])) })))
+				.catch(() => undefined);
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [key]);
+	return { projects, specs, departments, titles };
+}
+
 export function StatusStrip() {
 	const acts = useActivity();
 	const { projectId } = useUi();
@@ -29,58 +66,109 @@ export function StatusStrip() {
 	const now = Date.now();
 	const runs = groupRuns(acts)
 		.map((g) => ({ ...g, end: g.lines.find((l) => l.kind === "done" || l.kind === "error") ?? null }))
-		.filter((g) => isRunning(g.lines) || (g.end && now - Date.parse(g.end.at) < LINGER_MS))
-		.slice(-3);
+		.filter((g) => isRunning(g.lines) || (g.end && now - Date.parse(g.end.at) < LINGER_MS));
 	const shown = runs.length > 0;
+	// the projects of the agents' runs, and their threads: a thread not seen before makes the titles read again
+	const agentRuns = runs.filter((g) => g.lines[0].who === "agent");
+	const pids = [...new Set(agentRuns.map((g) => g.lines[0].project ?? "_"))].sort();
+	const threadKey = [...new Set(agentRuns.map((g) => g.lines[0].thread ?? ""))].sort().join(",");
+	const names = useNames(pids, threadKey);
 	// tick while something is shown: elapsed time moves and finished runs leave on time
 	useEffect(() => {
 		if (!shown) return;
 		const t = setInterval(() => setTick((n) => n + 1), 1000);
 		return () => clearInterval(t);
 	}, [shown]);
+
+	const box = useRef<HTMLDivElement>(null);
+	const copy = useRef<HTMLSpanElement>(null);
+	const [roll, setRoll] = useState<number | null>(null);
+	// measured after every draw (the text changes each second) and when the window is resized; set only on a change, so no loop
+	useLayoutEffect(() => {
+		const b = box.current;
+		const c = copy.current;
+		if (!b || !c) return;
+		const w = c.scrollWidth;
+		const next = mustRoll(w, b.clientWidth) ? rollSeconds(w) : null;
+		if (next !== roll) setRoll(next);
+	});
+	useEffect(() => {
+		const b = box.current;
+		if (!b || typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(() => setTick((n) => n + 1));
+		ro.observe(b);
+		return () => ro.disconnect();
+	}, [shown]);
+
 	if (!shown) return null;
-	return (
-		<div className="status-strip" role="status" aria-live="polite">
-			{runs.map(({ run, lines, end }) => {
-				const first = lines[0];
-				const start = lines.find((l) => l.kind === "start");
-				const s = summaryOf(lines);
-				const cur = nowLine(lines);
-				const app = first.who === "app";
-				const other = first.project !== projectId;
-				const took = (end ? Date.parse(end.at) : now) - Date.parse(first.at);
-				const progress = cur?.progress && cur.progress.total ? cur.progress.done / cur.progress.total : null;
-				const read = s?.sources.filter((x) => x.state === "read").length ?? 0;
-				const changed = s ? changesText(s.changes) : "";
-				return (
-					<div key={run} className={`strip-run ${end ? (end.kind === "error" ? "failed" : "done") : "running"}`}>
-						{end ? <span className={end.kind === "error" ? "bad-mark" : "ok-mark"}>{end.kind === "error" ? "✗" : "✓"}</span> : <span className="pulse" />}
-						<b>{app ? tr("Lietotne") : tr("Aģents")}</b>
-						<span className="strip-title">{start?.text ?? tr("Uzdevums")}</span>
-						{other && <span className="badge dim">{tr("cits projekts")}</span>}
-						<span className="strip-now">{end ? (end.kind === "error" ? end.text : changed || tr("Pabeigts")) : (cur?.text ?? tr("sāk…"))}</span>
-						{progress !== null && !end && (
-							<span className="strip-bar" aria-hidden>
-								<span style={{ width: `${Math.round(progress * 100)}%` }} />
-							</span>
-						)}
-						<span className="grow" />
-						<span className="dim small">
-							{!app && s ? tr("solis {steps}{v} · ", { steps: s.steps, v: s.sources.length ? ` · ${read}${s.listed !== null ? `/${s.listed}` : ""} avoti` : "" }) : ""}
-							{duration(took)}
+
+	const items = runs.map(({ run, lines, end }) => {
+		const first = lines[0];
+		const start = lines.find((l) => l.kind === "start");
+		const cur = nowLine(lines);
+		const app = first.who === "app";
+		const spec = first.agent ? names.specs.find((s) => s.id === first.agent) : undefined;
+		const deptId = spec ? departmentOf(spec) : undefined;
+		const department = app ? tr("Lietotne") : deptId ? (names.departments.find((d) => d.id === deptId)?.name ?? null) : null;
+		const proj = first.project ? names.projects.find((p) => p.id === first.project) : undefined;
+		const segs = stripSegments({
+			project: first.project,
+			department,
+			agent: app ? tr("Nolasīšana") : first.agent ? agentName(first.agent, names.specs) : tr("Aģents"),
+			conversation: first.thread ? (names.titles[first.thread] ?? null) : null,
+			task: start?.text ?? null,
+		});
+		const took = (end ? Date.parse(end.at) : now) - Date.parse(first.at);
+		const progress = cur?.progress && cur.progress.total ? cur.progress.done / cur.progress.total : null;
+		const s = end ? summaryOf(lines) : null;
+		const action = end ? (end.kind === "error" ? end.text : (s && changesText(s.changes)) || tr("Pabeigts")) : (cur?.text ?? tr("sāk…"));
+		const open = () => {
+			if (app) return windows.open("projekts");
+			if (first.project && first.project !== projectId) ui.setProject(first.project);
+			if (first.thread) ui.selectThread(first.thread);
+		};
+		const title = [proj ? `${proj.id} ${proj.name}` : null, ...segs.filter((g) => !(proj && g.part === "project")).map((g) => g.text), action].filter(Boolean).join("\n");
+		return { run, first, end, app, segs, action, took, progress, open, title };
+	});
+
+	const row = (hidden: boolean) =>
+		items.map((x) => (
+			<span key={x.run} className={`strip-item ${x.end ? (x.end.kind === "error" ? "failed" : "done") : "running"}`} title={x.title}>
+				{x.end ? <span className={x.end.kind === "error" ? "bad-mark" : "ok-mark"}>{x.end.kind === "error" ? "✗" : "✓"}</span> : <span className="pulse" />}
+				<button className="strip-open" tabIndex={hidden ? -1 : 0} onClick={x.open}>
+					{x.segs.map((g) => (
+						<span key={g.part} className={`strip-part sp-${g.part}`}>
+							{g.text}
 						</span>
-						{app ? (
-							<button className="ghost small" onClick={() => windows.open("projekts")}>{tr("Projekts")}</button>
-						) : (
-							// the open project's runs are stopped from the chat (the composer's Apturēt, the rows of Darbi); only a run elsewhere has no button there
-							!end && other && (
-								<button className="small" onClick={() => void call("agent.stop")}>
-									{tr("Apturēt")}</button>
-							)
-						)}
-					</div>
-				);
-			})}
+					))}
+					<span className="strip-now">{x.action}</span>
+				</button>
+				{x.progress !== null && !x.end && (
+					<span className="strip-bar" aria-hidden>
+						<span style={{ width: `${Math.round(x.progress * 100)}%` }} />
+					</span>
+				)}
+				<span className="dim small">{duration(x.took)}</span>
+				{!x.app && !x.end && x.first.thread && (
+					<button className="strip-stop" tabIndex={hidden ? -1 : 0} title={tr("Apturēt")} aria-label={tr("Apturēt")} onClick={() => void call("threads.stop", x.first.thread!)}>
+						■
+					</button>
+				)}
+			</span>
+		));
+
+	return (
+		<div ref={box} className={`status-strip ${roll ? "rolling" : ""}`} role="status" aria-live="polite">
+			<div className="strip-track" style={roll ? { animationDuration: `${roll}s` } : undefined}>
+				<span ref={copy} className="strip-copy">
+					{row(false)}
+				</span>
+				{roll && (
+					<span className="strip-copy" aria-hidden>
+						{row(true)}
+					</span>
+				)}
+			</div>
 		</div>
 	);
 }

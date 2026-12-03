@@ -25,7 +25,7 @@ export interface ProjectDeps {
 	onScanned?: (projectId: string) => void;
 }
 
-type K = "projects.list" | "projects.summaries" | "projects.dashboard" | "projects.add" | "projects.forget" | "projects.scan" | "projects.scanSummary" | "projects.roleQuestions" | "projects.confirmRole" | "sources.setRole" | "sources.list" | "sources.text" | "sources.bytes" | "sources.openOriginal";
+type K = "projects.list" | "projects.summaries" | "projects.dashboard" | "projects.add" | "projects.forget" | "projects.opened" | "projects.scan" | "projects.scanSummary" | "projects.roleQuestions" | "projects.confirmRole" | "sources.setRole" | "sources.list" | "sources.text" | "sources.bytes" | "sources.openOriginal";
 
 export function projectHandlers(d: ProjectDeps): Pick<Handlers, K> {
 	const scanning = new Set<string>();
@@ -35,7 +35,8 @@ export function projectHandlers(d: ProjectDeps): Pick<Handlers, K> {
 		const open = store.read("findings").filter((f) => f.state === "open");
 		const openFindings = open.filter((f) => f.severity !== "info").length;
 		const openInfo = open.length - openFindings;
-		return { ...p, missing: !existsSync(p.root), stage: stageOf(store.read("deliveries")), openFindings, openInfo };
+		const openedAt = store.readMeta<{ at?: string } | null>("opened", null)?.at ?? null;
+		return { ...p, missing: !existsSync(p.root), stage: stageOf(store.read("deliveries")), openFindings, openInfo, openedAt };
 	};
 	return {
 		"projects.list": () => d.registry.list().map((p) => row(p.id)),
@@ -49,6 +50,10 @@ export function projectHandlers(d: ProjectDeps): Pick<Handlers, K> {
 		"projects.forget": (id) => {
 			d.registry.forget(id);
 			d.emit("data.changed", { projectId: id, what: ["projects"] });
+		},
+		"projects.opened": (id) => {
+			// no log entry and no kept version: a time stamp, not a change of the project
+			d.registry.store(id).writeMeta("opened", { at: new Date().toISOString() });
 		},
 		"projects.scan": (id) => {
 			if (scanning.has(id)) throw new Error("Šis projekts jau tiek nolasīts.");

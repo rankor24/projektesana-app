@@ -3,7 +3,7 @@
 // first; `attentionAcross` merges those lists over all projects for the top of the dashboard.
 import { clockOf, type Clock, type ClockItem } from "../rules/clocks.js";
 import type { BimStage, Delivery, Finding } from "./model.js";
-import type { AttentionItem, ProjectDashboard, ProjectSummary, FolderCount } from "./summary-types.js";
+import type { AttentionItem, ProjectDashboard, ProjectSummary, FolderCount, RecentFile } from "./summary-types.js";
 import type { ProjectStore } from "./store.js";
 import { readHistory } from "./history.js";
 import { versionsBetween } from "./versions.js";
@@ -59,7 +59,18 @@ export function projectSummary(store: ProjectStore, today: string, missing = fal
 	else if (next && next.daysLeft <= 7) add({ level: "warn", open: { panel: "nodevumi", filter: next.id }, text: `Nodevums ${next.label} pēc ${next.daysLeft} d.`, days: next.daysLeft });
 
 	attention.sort((a, b) => Number(b.level === "bad") - Number(a.level === "bad") || (a.days ?? Infinity) - (b.days ?? Infinity));
-	return { id: store.project.id, stage: stageOf(deliveries), findings, next, clock, lastScan: scan?.at ?? null, attention };
+	const recent = recentFiles(store.read("sources"), shiftDay(today, -30));
+	return { id: store.project.id, stage: stageOf(deliveries), findings, next, clock, lastScan: scan?.at ?? null, attention, recentFiles: recent.slice(0, 3), recentCount: recent.length };
+}
+
+/** The files of the project folder whose newest version changed on or after `since` (a day), newest first. Laws are sources but not the project's files: left out. */
+export function recentFiles(sources: readonly { id: string; kind: string; title: string; versions: readonly { mtime: string }[] }[], since: string): RecentFile[] {
+	return sources
+		.filter((s) => s.kind !== "law")
+		.map((s) => ({ s, at: s.versions[s.versions.length - 1]?.mtime ?? "" }))
+		.filter((x) => x.at && x.at.slice(0, 10) >= since)
+		.sort((a, b) => b.at.localeCompare(a.at) || a.s.title.localeCompare(b.s.title))
+		.map(({ s, at }) => ({ at, label: s.title, sourceId: s.id }));
 }
 
 export { attentionAcross } from "../shared/dashboard.js";

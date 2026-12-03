@@ -249,6 +249,8 @@ export interface ProjectRow extends Project {
 	openFindings: number;
 	/** open info notes: shown, never red */
 	openInfo: number;
+	/** when the user last opened the project in the app (app data, meta "opened"); null = not since this was recorded */
+	openedAt: string | null;
 }
 
 export interface ScanSummaryRow {
@@ -617,6 +619,8 @@ export interface ApiSpec {
 	"projects.dashboard": (id: string) => ProjectDashboard;
 	"projects.add": (root: string) => ProjectRow;
 	"projects.forget": (id: string) => void;
+	/** The user opened the project: its time is kept in the app's data (meta "opened"), never in the office folder. The Projekti cards show it. */
+	"projects.opened": (id: string) => void;
 	"projects.scan": (id: string) => void;
 	"projects.scanSummary": (id: string) => ScanSummaryRow | null;
 	"projects.roleQuestions": (id: string) => RoleQuestion[];
@@ -984,6 +988,7 @@ export const API_NAMES = [
 	"projects.dashboard",
 	"projects.add",
 	"projects.forget",
+	"projects.opened",
 	"projects.scan",
 	"projects.scanSummary",
 	"projects.roleQuestions",

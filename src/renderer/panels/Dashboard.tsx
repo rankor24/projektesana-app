@@ -1,9 +1,20 @@
 // Projekti as a dashboard (task 8.4; decision 8: Projekti and Pārskats are one thing). On top, what needs the user today
 // across all projects, worst first; below, one card per project: stage, next delivery, open findings, closest clock, last
 // scan. Every number comes from the project's own stores through projects.summaries — nothing is kept twice.
+// 2.33.0 (several projects at once, Boris 2026-12-03): each card also says what waits for the user in it, which agents work
+// or wait in the queue there, when the user last opened it and an agent last worked in it, and which files changed lately.
+// Cards that wait for the user come first; inside each group the order is by BD number.
+import { useEffect, useState } from "react";
 import type { ProjectRow } from "../../shared/api";
+import type { AgentSpec } from "../../shared/agent-types";
+import type { QueueView, WaitingItem } from "../../shared/thread-types";
 import type { AttentionItem, ProjectSummary } from "../../core/summary-types";
 import { attentionAcross } from "../../shared/dashboard";
+import { agoOf, latest, needsByProject, needsTotal, sortCards, type NeedsYou } from "../../shared/project-cards";
+import { useActivity } from "../activity";
+import { call, on } from "../bridge";
+import { duration } from "../shell/RunCard";
+import { agentName } from "../shell/useThreads";
 import { ui } from "../state";
 import { Badge } from "../ui";
 import { windows } from "../windows";
@@ -11,12 +22,88 @@ import { locale, tr } from "../i18n";
 
 const when = (days: number) => (days < 0 ? tr("kavējas {days} d.", { days: -days }) : days === 0 ? tr("šodien") : tr("pēc {days} d.", { days }));
 
+function agoText(iso: string, now: number): string {
+	const a = agoOf(iso, now);
+	if (a.unit === "now") return tr("tikko");
+	if (a.unit === "min") return tr("pirms {n} min", { n: a.n });
+	if (a.unit === "h") return tr("pirms {n} h", { n: a.n });
+	return tr("pirms {n} d.", { n: a.n });
+}
+
+/** The parts of "Gaida tevi" in this project, in words; the order is how pressing they are. */
+function needsText(n: NeedsYou): string {
+	const out: string[] = [];
+	if (n.confirm) out.push(tr("{n} apstiprināt", { n: n.confirm }));
+	if (n.incident) out.push(tr("{n} neizdevās", { n: n.incident }));
+	if (n.question) out.push(tr("{n} jautājumi", { n: n.question }));
+	if (n.gate) out.push(tr("{n} vārti", { n: n.gate }));
+	if (n.escalated) out.push(tr("{n} eskalēti", { n: n.escalated }));
+	if (n.wave) out.push(tr("{n} apturēts vilnis", { n: n.wave }));
+	if (n.startEks) out.push(tr("jāsāk ekspertīze"));
+	return out.join(" · ");
+}
+
+const NO_QUEUE: QueueView = { running: [], queued: [], why: {}, paused: false, waves: [], held: { agents: [], departments: [], all: false }, steering: [] };
+
+/** What runs and waits in every project, kept current by the main process's events. */
+function useLiveWork(projectIds: string[]) {
+	const [waiting, setWaiting] = useState<WaitingItem[]>([]);
+	const [queue, setQueue] = useState<QueueView>(NO_QUEUE);
+	const [specs, setSpecs] = useState<AgentSpec[]>([]);
+	const [agentAt, setAgentAt] = useState<Record<string, string | null>>({});
+	useEffect(() => {
+		let live = true;
+		call("waiting.list").then((v) => live && setWaiting(v)).catch(() => undefined);
+		call("queue.view").then((v) => live && setQueue(v)).catch(() => undefined);
+		call("agents.list").then((v) => live && setSpecs(v.specs)).catch(() => undefined);
+		const offW = on("waiting.changed", (v) => setWaiting(v));
+		const offQ = on("queue.changed", (v) => setQueue(v));
+		return () => {
+			live = false;
+			offW();
+			offQ();
+		};
+	}, []);
+	// when an agent last worked in each project: the newest thread of it. Read again when the runs change (a run that ends moves it).
+	const key = projectIds.join("|");
+	const runKey = queue.running.map((r) => r.runId).join(",");
+	useEffect(() => {
+		let live = true;
+		for (const pid of projectIds)
+			call("threads.list", pid)
+				.then((list) => live && setAgentAt((m) => ({ ...m, [pid]: latest(list.map((t) => t.lastAt)) })))
+				.catch(() => undefined);
+		return () => {
+			live = false;
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [key, runKey]);
+	return { waiting, queue, specs, agentAt };
+}
+
 export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onForget }: { projects: ProjectRow[]; summaries: ProjectSummary[]; projectId: string | null; onOpen: (id: string) => void; onScan: (id: string) => void; onForget: (id: string) => void }) {
 	const sum = new Map(summaries.map((s) => [s.id, s]));
 	const attention = attentionAcross(summaries);
+	const live = useLiveWork(projects.map((p) => p.id));
+	const acts = useActivity();
+	const needs = needsByProject(live.waiting);
+	const ordered = sortCards(projects, needs);
+	// the lanes show elapsed time: draw again each second while an agent runs
+	const [, setTick] = useState(0);
+	const busy = live.queue.running.length > 0;
+	useEffect(() => {
+		if (!busy) return;
+		const t = setInterval(() => setTick((n) => n + 1), 1000);
+		return () => clearInterval(t);
+	}, [busy]);
+	const now = Date.now();
 	const go = (pid: string, panel: AttentionItem["open"]["panel"], filter?: string) => {
 		ui.setProject(pid);
 		windows.open(panel, filter);
+	};
+	const openThread = (pid: string, threadId: string) => {
+		if (pid !== projectId) ui.setProject(pid);
+		ui.selectThread(threadId);
 	};
 	return (
 		<>
@@ -35,19 +122,62 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 				{attention.length > 12 && <div className="dim small">{tr("… vēl")} {attention.length - 12}</div>}
 			</div>
 			<div className="dash-grid">
-				{projects.map((p) => {
+				{ordered.map((p) => {
 					const s = sum.get(p.id);
+					const need = needs.get(p.id);
+					const running = live.queue.running.filter((r) => r.projectId === p.id);
+					const queued = live.queue.queued.filter((q) => q.projectId === p.id && q.state === "queued");
+					const agentAt = live.agentAt[p.id] ?? null;
 					return (
-						<div key={p.id} className={`dash-card ${p.id === projectId ? "sel" : ""}`}>
+						<div key={p.id} className={`dash-card ${p.id === projectId ? "sel" : ""} ${need && needsTotal(need) ? "needs" : ""}`}>
 							<div className="row" style={{ alignItems: "baseline" }}>
 								<b style={{ fontSize: 15 }}>{p.id}</b>
 								{s?.stage ? <Badge tone="info">{s.stage}</Badge> : <span className="dim small">{tr("nav nodevumu")}</span>}
 								{p.missing && <Badge tone="bad">{tr("mape nav pieejama")}</Badge>}
+								<span className="grow" />
+								<span className="dim small dash-when">
+									{p.openedAt ? tr("atvērts {v}", { v: agoText(p.openedAt, now) }) : tr("nav atvērts")}
+									{agentAt ? ` · ${tr("aģents {v}", { v: agoText(agentAt, now) })}` : ""}
+								</span>
 							</div>
 							<div className="dash-name">{p.name}</div>
 							<div className="dim small mono dash-root" title={p.root}>
 								{p.root}
 							</div>
+							{need && needsTotal(need) > 0 && (
+								<div className="dash-needs click" title={tr("Atvērt projektu")} onClick={() => onOpen(p.id)}>
+									<b>{tr("Gaida tevi")}:</b> <span>{needsText(need)}</span>
+								</div>
+							)}
+							{(running.length > 0 || queued.length > 0) && (
+								<div className="dash-lanes">
+									{running.map((r) => {
+										const mine = acts.filter((a) => a.run === r.runId);
+										const last = mine[mine.length - 1];
+										const started = mine[0] ? Date.parse(mine[0].at) : now;
+										const step = r.waitingConfirm ? tr("gaida apstiprinājumu") : (last?.text ?? tr("strādā…"));
+										return (
+											<div key={r.runId} className="dash-lane">
+												<span className="pulse" />
+												<b className="click" onClick={() => openThread(p.id, r.threadId)}>{agentName(r.agent, live.specs)}</b>
+												<span className="grow dash-lane-step" title={step}>{step}</span>
+												<span className="dim small mono">{duration(now - started)}</span>
+												<button className="ghost small" title={tr("Apturēt")} aria-label={tr("Apturēt")} onClick={() => void call("threads.stop", r.threadId)}>
+													■
+												</button>
+											</div>
+										);
+									})}
+									{queued.slice(0, 3).map((q) => (
+										<div key={q.id} className="dash-lane queued">
+											<span className="dash-wait" />
+											<b className="click" onClick={() => openThread(p.id, q.threadId)}>{agentName(q.agent, live.specs)}</b>
+											<span className="grow dim dash-lane-step">{tr("rindā")}</span>
+										</div>
+									))}
+									{queued.length > 3 && <div className="dim small">{tr("… vēl")} {queued.length - 3}</div>}
+								</div>
+							)}
 							{s && (
 								<div className="dash-facts">
 									<div>
@@ -55,6 +185,17 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 										{s.findings.error ? <Badge tone="bad">{tr("{error} kļūdas", { error: s.findings.error })}</Badge> : null} {s.findings.warning ? <Badge tone="warn">{tr("{warning} brīdinājumi", { warning: s.findings.warning })}</Badge> : null}
 										{!s.findings.error && !s.findings.warning ? <Badge tone="ok">0</Badge> : null}
 										{s.findings.info > 0 && <span className="dim small"> {tr("+{info} info", { info: s.findings.info })}</span>}
+									</div>
+									<div className="dash-files" title={s.recentFiles.map((f) => `${f.at.slice(0, 10)}  ${f.label}`).join("\n")}>
+										<span className="dim">{tr("Izmaiņas 30 d.")}</span>{" "}
+										{s.recentCount === 0 ? (
+											<span className="dim">{tr("nav")}</span>
+										) : (
+											<>
+												<b>{s.recentCount}</b> <span className="dim">·</span> {s.recentFiles[0].label} <span className="dim small">{new Date(s.recentFiles[0].at).toLocaleDateString(locale())}</span>
+												{s.recentCount > 1 && <span className="dim small"> {tr("+{n} citi", { n: s.recentCount - 1 })}</span>}
+											</>
+										)}
 									</div>
 									<div>
 										<span className="dim">{tr("Nākamais nodevums")}</span>{" "}

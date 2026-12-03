@@ -23,6 +23,17 @@ export interface ProjectSummary {
 	clock: { label: string; due: string; daysLeft: number; state: "gaida" | "kavē" | "saņemts" } | null;
 	lastScan: string | null;
 	attention: AttentionItem[];
+	/** files of the project folder that came or changed in the last 30 days, newest first, three at most (the Projekti card, 2.33.0) */
+	recentFiles: RecentFile[];
+	/** how many files came or changed in those 30 days */
+	recentCount: number;
+}
+
+/** A file of the scanned folder by the time it last changed (its newest version's file time). */
+export interface RecentFile {
+	at: string;
+	label: string;
+	sourceId: string;
 }
 
 // ---- the project's own page, Pārskats (task 9.6): every number from the stores that exist, never a second copy ----

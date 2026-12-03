@@ -88,6 +88,8 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"projects.dashboard": "read",
 	"projects.add": "confirm",
 	"projects.forget": "confirm",
+	// the user's own opening of a project: an agent opening nothing is not "last opened"
+	"projects.opened": "never",
 	"projects.scan": "run",
 	"projects.scanSummary": "read",
 	"projects.roleQuestions": "read",
