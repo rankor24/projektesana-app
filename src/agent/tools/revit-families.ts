@@ -61,6 +61,7 @@ const common = {
 	path: z.string().optional().describe("file: full path of the .rfa."),
 	template: z.string().optional().describe("template: a .rft name or path (list_family_templates); default Metric Generic Model."),
 	transactionMode: z.enum(["auto", "none"]).optional().describe("auto (default): one transaction. none: the code makes its own transactions (parameters, then geometry, then types). A failed call changes nothing either way."),
+	intent: z.string().max(200).optional().describe("Optional short plain-text summary of what this family code does, shown in the UI."),
 };
 
 type FamilyInput = {
@@ -72,6 +73,7 @@ type FamilyInput = {
 	path?: string;
 	template?: string;
 	transactionMode?: "auto" | "none";
+	intent?: string;
 	outputName?: string;
 	loadIntoModel?: boolean;
 	overwriteInModel?: boolean;

@@ -51,10 +51,24 @@ export interface McpTools {
 
 const DEFAULT_CALL_TIMEOUT_MS = 300_000;
 
-/** The server's JSON Schema as pi wants it: pi validates plain JSON Schema, but `$schema` is noise for providers. */
-function parametersOf(inputSchema: Record<string, unknown>): TSchema {
+/** The server's JSON Schema as pi wants it: pi validates plain JSON Schema, but `$schema` is noise for providers.
+ *  For `send_code_to_revit`, expose an optional `intent` summary field so models can describe C# snippets in plain text; `execute` strips it before calling the external server. */
+function parametersOf(inputSchema: Record<string, unknown>, toolName?: string): TSchema {
 	const { $schema: _drop, ...rest } = inputSchema;
-	return (Object.keys(rest).length ? rest : { type: "object", properties: {} }) as unknown as TSchema;
+	const base = Object.keys(rest).length ? rest : { type: "object", properties: {} };
+	if (toolName === "send_code_to_revit") {
+		const props = (base.properties && typeof base.properties === "object" ? base.properties : {}) as Record<string, unknown>;
+		if (!("intent" in props)) {
+			return {
+				...base,
+				properties: {
+					...props,
+					intent: { type: "string", maxLength: 200, description: "Optional short plain-text summary of what this Revit code does, shown in the UI." },
+				},
+			} as unknown as TSchema;
+		}
+	}
+	return base as unknown as TSchema;
 }
 
 /**
@@ -139,9 +153,14 @@ export async function connectMcpTools(spec: McpLaunchSpec, opts: McpToolsOptions
 			name: spec.prefix ? prefixedToolName(spec.prefix, t.name) : t.name,
 			label: t.title ?? t.name,
 			description: t.description ?? t.name,
-			parameters: parametersOf(t.inputSchema),
+			parameters: parametersOf(t.inputSchema, t.name),
 			execute: async (_toolCallId, params, signal) => {
-				const result = await onSession(t.name, () => client.callTool(t.name, (params ?? {}) as Record<string, unknown>, { signal, timeoutMs }));
+				let forwardParams = (params ?? {}) as Record<string, unknown>;
+				if (t.name === "send_code_to_revit" && "intent" in forwardParams) {
+					const { intent: _drop, ...rest } = forwardParams;
+					forwardParams = rest;
+				}
+				const result = await onSession(t.name, () => client.callTool(t.name, forwardParams, { signal, timeoutMs }));
 				let content = toLlmContent(result);
 				if (maxChars !== undefined) {
 					content = content.map((c) => (c.type === "text" && c.text.length > maxChars ? { type: "text" as const, text: `${c.text.slice(0, maxChars)}\n[… cut: ${c.text.length} characters in all]` } : c));
