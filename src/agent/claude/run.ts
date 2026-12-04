@@ -252,7 +252,7 @@ export function createClaudeRun(cfg: ClaudeEngineConfig) {
 				if (watch.stalled && !abort.signal.aborted) {
 					if (!session) throw new Error(stallError(stallMs));
 					going.clear();
-					send({ type: "text", text: STALL_NOTE });
+					send(STALL_NOTE);
 					watch.start();
 					await once(session, STALL_RESUME, undefined);
 					if (watch.stalled && !abort.signal.aborted) throw new Error(stallError(stallMs));

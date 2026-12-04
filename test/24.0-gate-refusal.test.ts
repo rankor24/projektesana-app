@@ -78,7 +78,7 @@ test("a Revit write on a document that is not the working copy: the agent is tol
 	assert.doesNotMatch(r.result?.reason ?? "", /^Lietotājs šo partiju noraidīja/);
 	assert.equal(r.asked.length, 0, "no approval card for a batch that cannot run");
 	assert.equal(r.events.some((e) => e.type === "error"), false, "an `error` event closes the run card and the chat's live line in the window");
-	assert.ok(r.events.some((e) => e.type === "text" && /\[lietotne\].*darba kopija/.test(e.text)), "the user is told in the chat");
+	assert.ok(r.events.some((e) => e.type === "notice" && e.topic === "revit" && /darba kopija/.test(e.text)), "the user is told in the chat (the app's notice, a Revit pill)");
 	// the chat keeps following: text after the refusal reaches the lines, nothing was closed
 	let lines: Line[] = [];
 	for (const e of r.events) if (e.type !== "done") lines = apply(lines, e);

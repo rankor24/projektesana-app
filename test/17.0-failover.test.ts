@@ -123,13 +123,13 @@ test("failover flow: a limit before any tool ran holds the provider; the next ru
 	await a.settle(s);
 	assert.deepEqual(a.calls.map((c) => c.provider), ["openai-codex"], "no retry with automatic recovery off");
 	assert.ok(a.events.some((e) => e.type === "error" && e.message === LIMIT), "the provider's own words are shown");
-	const told = a.events.filter((e) => e.type === "text" && e.text.includes("sasniedza lietojuma limitu"));
+	const told = a.events.filter((e) => e.type === "notice" && e.text.includes("sasniedza lietojuma limitu"));
 	assert.equal(told.length, 1);
 	assert.deepEqual(s.holds().map((h) => h.provider), ["openai-codex"]);
 	await s.send(null, "vēlreiz", []);
 	await a.settle(s);
 	assert.deepEqual(a.calls.map((c) => c.provider), ["openai-codex", "xai"], "the next run starts on the backup, with no refused try first");
-	assert.equal(a.events.filter((e) => e.type === "text" && e.text.includes("sasniedza lietojuma limitu")).length, 1, "told once for the stretch");
+	assert.equal(a.events.filter((e) => e.type === "notice" && e.text.includes("sasniedza lietojuma limitu")).length, 1, "told once for the stretch");
 	// a restart keeps the hold: a new session on the same folder starts on the backup at once
 	const again = a.make();
 	await again.send(null, "pēc restartes", []);
@@ -167,5 +167,5 @@ test("failover flow: a limit before any tool ran holds the provider; the next ru
 	await sd.send(null, "sveiki", []);
 	await d.settle(sd);
 	assert.deepEqual(d.calls.map((x) => x.provider), ["openai-codex"]);
-	assert.ok(d.events.some((e) => e.type === "text" && e.text.includes("nav izvēlēta rezerves AI")));
+	assert.ok(d.events.some((e) => e.type === "notice" && e.text.includes("nav izvēlēta rezerves AI")));
 });

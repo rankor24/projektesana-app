@@ -96,7 +96,7 @@ test("open_document alone is allowed to run while another model is active (the u
 	assert.match(OPEN_ALONE, /NENORAIDĪJA/);
 	assert.equal(mixed.asked.length, 0, "no approval card for a batch that cannot run");
 	assert.equal(mixed.events.some((e) => e.type === "error"), false);
-	assert.ok(mixed.events.some((e) => e.type === "text" && /open_document jāizsauc atsevišķi/.test(e.text)));
+	assert.ok(mixed.events.some((e) => e.type === "notice" && /open_document jāizsauc atsevišķi/.test(e.text)));
 
 	const change = await batchRun(["create_level"], true);
 	assert.equal(change.result?.block, true, "a change while another model is active is still refused");

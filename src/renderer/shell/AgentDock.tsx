@@ -7,7 +7,7 @@ import type { Source } from "../../core/model";
 import { groupRuns, isRunning } from "../../shared/activity";
 import { useActivity } from "../activity";
 import { PastRunCard, RunCard } from "./RunCard";
-import { WorkStream } from "./WorkStream";
+import { NoticePill, WorkStream } from "./WorkStream";
 import { AnswerText, MailCard, type A2ACtx } from "./A2A";
 import { apply, historyLines, placeSteered, runLines, stamp, startChatStreams, startsRun, streamedLines, type Line } from "./chat-lines";
 import { fmtAt, splitNext } from "../../shared/chat-extras";
@@ -42,7 +42,11 @@ import { Waiting } from "./Waiting";
 import { TeamOffer } from "./TeamOffer";
 import { tr } from "../i18n";
 import { confirmNotes } from "../../shared/confirm-text";
-import { describeBatch, splitOpenModelNotices, type TextOrModelPart } from "../../shared/work-view";
+import { describeBatch, noticeModel, noticeTopic, splitNoticeParts } from "../../shared/work-view";
+import type { NoticeTopic } from "../../shared/types";
+
+/** A piece of an answer as the chat draws it: the agent's words, or an app notice inside them (an answer from before 2.39.0 carried them as "[lietotne]" lines). */
+type Piece = { kind: "text"; text: string } | { kind: "notice"; text: string; topic?: NoticeTopic };
 import { splitQuotes } from "../../shared/quote";
 import { composeWithCitations, splitTranscriptCitations, type CitationAttachment } from "../../shared/citations";
 import { findInChat, highlightQuote, isFindShortcut, showFinds } from "../quote-dom";
@@ -656,26 +660,51 @@ export function AgentDock() {
 	const lastAnswer = lines.findLastIndex((l) => l.kind === "assistant");
 	const usersBefore: number[] = [];
 	lines.reduce((n, l, i) => ((usersBefore[i] = n), l.kind === "user" ? n + 1 : n), 0);
+	// the pieces of each answer line: its words, and the app's old "[lietotne]" notices as pills. The open model is named once per stretch in it.
 	const assistantParts = useMemo(() => {
 		let activeOpenModel: string | null = null;
+		const seen = (text: string, topic?: NoticeTopic): boolean => {
+			if ((topic ?? noticeTopic(text)) !== "open-model") return false;
+			const model = noticeModel(text);
+			if (!model) return false;
+			if (model === activeOpenModel) return true;
+			activeOpenModel = model;
+			return false;
+		};
 		return lines.map((l) => {
-			if (l.kind !== "assistant") return null;
-			const body = splitNext(l.text).text;
-			const parts = splitOpenModelNotices(body);
-			const out: TextOrModelPart[] = [];
-			for (const p of parts) {
-				if (p.kind === "model-switch") {
-					if (p.model !== activeOpenModel) {
-						activeOpenModel = p.model;
-						out.push(p);
-					}
-				} else {
-					out.push(p);
-				}
+			if (l.kind === "notice") {
+				seen(l.text, l.topic);
+				return null;
 			}
-			return out;
+			if (l.kind !== "assistant") return null;
+			const cut = (t: string): Piece[] => splitNoticeParts(t).filter((p) => p.kind === "text" || !seen(p.text));
+			return { notes: (l.notes ?? []).map(cut), parts: cut(splitNext(l.text).text) };
 		});
 	}, [lines]);
+	// Darbs: a live run's stream draws every message and notice of the run in its place; only the message being written now stays under it as the answer
+	const workHidden = useMemo(() => {
+		const hidden = new Set<number>();
+		const answerOf = new Map<number, number>();
+		if (dockMode !== "work") return { hidden, answerOf };
+		lines.forEach((l, i) => {
+			if (l.kind !== "run" && l.kind !== "pastRun") return;
+			let answer = -1;
+			for (let j = i + 1; j < lines.length; j++) {
+				const n = lines[j]!;
+				if (n.kind === "user" || n.kind === "run" || n.kind === "pastRun" || n.kind === "compact") break;
+				if (n.kind === "assistant") {
+					if (answer >= 0) hidden.add(answer);
+					answer = j;
+				} else if (n.kind === "notice") hidden.add(j);
+			}
+			if (answer >= 0) answerOf.set(i, answer);
+		});
+		return { hidden, answerOf };
+	}, [lines, dockMode]);
+	const answerTextOf = (i: number): string | undefined => {
+		const at = workHidden.answerOf.get(i);
+		return at === undefined ? undefined : (lines[at] as Extract<Line, { kind: "assistant" }>).text || undefined;
+	};
 	const toolsFor = (l: Line, i: number): LineTools | undefined => {
 		if (l.kind === "user" && !l.mail?.length) return { at: l.at, ...(idle && i === lastUser ? { edit: () => startEdit(l.text) } : {}) };
 		if (l.kind === "assistant") {
@@ -832,7 +861,7 @@ export function AgentDock() {
 								runId={l.runId}
 								resolveSource={resolveSource}
 								activityLines={runs.get(l.runId)}
-								suppressTrailingText={lines[i + 1]?.kind === "assistant"}
+								answerText={answerTextOf(i)}
 								a2a={a2a}
 							/>
 						) : runs.get(l.runId) ? (
@@ -846,12 +875,12 @@ export function AgentDock() {
 							runId={l.run.runId}
 							resolveSource={resolveSource}
 							pastRun={l.run}
-							suppressTrailingText={lines[i + 1]?.kind === "assistant"}
+							answerText={answerTextOf(i)}
 							a2a={a2a}
 						/>
-					) : l.kind === "confirm" && !l.answered && T.pending(l.id) ? null : (
+					) : workHidden.hidden.has(i) ? null : l.kind === "confirm" && !l.answered && T.pending(l.id) ? null : (
 						// a card that waits for an answer shows once, in Gaida tevi above the chat; it joins the chat when answered
-						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} tools={toolsFor(l, i)} assistantParts={assistantParts[i] ?? undefined} resolveSource={resolveSource} index={i} onCite={goToCitation} />
+						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} tools={toolsFor(l, i)} assistantParts={assistantParts[i] ?? undefined} showNotes={dockMode !== "work"} resolveSource={resolveSource} index={i} onCite={goToCitation} />
 					),
 				)}
 				{held && viewId && (
@@ -1083,6 +1112,7 @@ function ChatLine({
 	a2a,
 	tools,
 	assistantParts,
+	showNotes,
 	resolveSource,
 	index = 0,
 	onCite,
@@ -1093,7 +1123,9 @@ function ChatLine({
 	projectId: string | null;
 	a2a: A2ACtx;
 	tools?: LineTools;
-	assistantParts?: TextOrModelPart[];
+	assistantParts?: { notes: Piece[][]; parts: Piece[] };
+	/** Saruna: the run's earlier messages are rows of the bubble; in Darbs the stream above draws them */
+	showNotes?: boolean;
 	resolveSource?: (id: string) => string | null;
 	/** the line's place in the chat: its citation id when it has no time stamp */
 	index?: number;
@@ -1125,22 +1157,17 @@ function ChatLine({
 				{tools && <MsgTools tools={tools} />}
 			</div>
 		);
+	if (l.kind === "notice") return <NoticePill text={l.text} topic={l.topic} />;
 	if (l.kind === "assistant") {
-		const parts = assistantParts ?? splitOpenModelNotices(splitNext(l.text).text);
-		const hasProse = parts.some((p) => p.kind === "text");
-		if (parts.length === 0 && !l.thinking) return null;
-		if (!hasProse && !l.thinking) {
-			return (
-				<>
-					{parts.map((p, idx) =>
-						p.kind === "model-switch" ? (
-							<div key={idx} className="ws-div" title={p.text}>
-								<span>{tr("Atvērtais modelis: {model}", { model: p.model })}</span>
-							</div>
-						) : null,
-					)}
-				</>
-			);
+		const body = splitNext(l.text).text;
+		const split = assistantParts?.parts ?? splitNoticeParts(body);
+		const notes = showNotes ? (assistantParts?.notes ?? (l.notes ?? []).map((n) => splitNoticeParts(n))) : [];
+		const draw = (p: Piece, key: string) => (p.kind === "notice" ? <NoticePill key={key} text={p.text} topic={p.topic} /> : <AnswerText key={key} text={p.text} ctx={a2a} />);
+		const hasProse = split.some((p) => p.kind === "text");
+		const hasNotes = notes.some((n) => n.length > 0);
+		if (!hasProse && !l.thinking && !hasNotes) {
+			const pills = split.map((p, idx) => (p.kind === "notice" ? draw(p, String(idx)) : null));
+			return pills.some(Boolean) ? <>{pills}</> : null;
 		}
 		return (
 			<div className="msg assistant">
@@ -1150,17 +1177,15 @@ function ChatLine({
 						{l.thinking}
 					</details>
 				)}
+				{/* what the agent wrote earlier in the run, one row per message, the app's notices in their place: display only, the copied and branched text is the answer */}
+				{hasNotes && (
+					<div className="msg-notes">
+						{notes.flatMap((n, idx) => n.map((p, k) => draw(p, `n${idx}:${k}`)))}
+					</div>
+				)}
 				{/* the answer's words are what Citēt reads and Uz avotu finds again */}
 				<div className="cite-source" data-citation-source={citeId} data-citation-thread={thread ?? ""}>
-					{parts.map((p, idx) =>
-						p.kind === "model-switch" ? (
-							<div key={idx} className="ws-div" title={p.text}>
-								<span>{tr("Atvērtais modelis: {model}", { model: p.model })}</span>
-							</div>
-						) : (
-							<AnswerText key={idx} text={p.text} ctx={a2a} />
-						),
-					)}
+					{split.map((p, idx) => draw(p, String(idx)))}
 				</div>
 				{hasProse && tools && <MsgTools tools={tools} text={l.text} />}
 				{hasProse && tools?.next && tools.onNext && <NextChips next={tools.next} onNext={tools.onNext} />}

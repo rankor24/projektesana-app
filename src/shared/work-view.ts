@@ -4,6 +4,7 @@
 import { baseName, TOOLS, type ActKind, type Activity } from "./activity.js";
 import type { LogEntry, LogLane } from "./agent-log.js";
 import { tr, trDyn } from "./i18n.js";
+import type { NoticeTopic } from "./types.js";
 
 export type ActionCategory =
 	| "revit"
@@ -88,12 +89,15 @@ export type WorkItem =
 			steps: PlanStepView[];
 			running: boolean;
 	  }
+	/** the app's own notice (a Revit window, a refused Revit change, the open model the agent works in, a provider switch): a pill in its place between the agent's messages.
+	 *  `tag` revit for everything about Revit, app for the rest; `title` one sentence, `text` the whole notice when it says more. */
 	| {
-			kind: "model-switch";
+			kind: "notice";
 			key: string;
 			at: number;
-			model: string;
-			text: string;
+			tag: "revit" | "app";
+			title: string;
+			text?: string;
 	  }
 	| {
 			kind: "text";
@@ -140,9 +144,6 @@ export interface BuildWorkItemsOpts {
 	resolveSource?: (id: string) => string | null;
 }
 
-export type TextOrModelPart =
-	| { kind: "text"; text: string }
-	| { kind: "model-switch"; model: string; text: string };
 
 export const MAIL_TOOLS: ReadonlySet<string> = new Set([
 	"send_message",
@@ -1017,23 +1018,61 @@ export function classifyError(toolName: string, resultText?: string, ok?: boolea
 	};
 }
 
-const OPEN_MODEL_NOTICE_RE = /\[Lietotne\]\s*Aģents strādā atvērtajā modelī\s*<([^>]+)>[^\r\n]*/gi;
+const LIETOTNE_RE = /^\s*\[lietotne\]\s*/i;
 
-export function splitOpenModelNotices(text: string): TextOrModelPart[] {
-	if (!text) return [];
-	const parts: TextOrModelPart[] = [];
-	let lastIdx = 0;
-	OPEN_MODEL_NOTICE_RE.lastIndex = 0;
-	let m: RegExpExecArray | null;
-	while ((m = OPEN_MODEL_NOTICE_RE.exec(text)) !== null) {
-		const before = text.slice(lastIdx, m.index).trim();
-		if (before) parts.push({ kind: "text", text: before });
-		parts.push({ kind: "model-switch", model: m[1]!.trim(), text: m[0] });
-		lastIdx = m.index + m[0].length;
+/** What an app notice is about, from its words: a notice from before 2.39.0 has only its words ("[lietotne] Revit rāda logu …"). Every Revit line of the app starts with "Revit". */
+export function noticeTopic(text: string): NoticeTopic {
+	const t = text.replace(LIETOTNE_RE, "").trim();
+	if (/^Aģents strādā atvērtajā modelī/i.test(t)) return "open-model";
+	if (/^Revit/i.test(t)) return "revit";
+	return "app";
+}
+
+/** The first sentence of a notice: up to the first ". " (or "!", "?") that is not inside «…» (a file name, a window title may hold dots); a line end ends it too. */
+function firstSentence(t: string): string {
+	let depth = 0;
+	for (let i = 0; i < t.length; i++) {
+		const c = t[i]!;
+		if (c === "«") depth++;
+		else if (c === "»") depth = Math.max(0, depth - 1);
+		else if (c === "\n") return t.slice(0, i).trim();
+		else if ((c === "." || c === "!" || c === "?") && depth === 0 && (i + 1 === t.length || /\s/.test(t[i + 1]!))) return t.slice(0, i + 1);
 	}
-	const tail = text.slice(lastIdx).trim();
-	if (tail) parts.push({ kind: "text", text: tail });
-	return parts;
+	return t;
+}
+
+/** The pill of an app notice: its tag (Revit for a Revit window, a refused Revit change and the open model; Lietotne for the rest), one sentence for its row, and the whole
+ *  text when it says more. `topic` from the notice event; a notice from before 2.39.0 is read from its words. */
+export function noticePill(text: string, topic?: NoticeTopic): { tag: "revit" | "app"; title: string; text?: string } {
+	const whole = text.replace(LIETOTNE_RE, "").trim();
+	const t = topic ?? noticeTopic(whole);
+	const title = trimAt(firstSentence(whole), 140);
+	return { tag: t === "app" ? "app" : "revit", title, ...(title !== whole ? { text: whole } : {}) };
+}
+
+/** The open model an open-model notice names, or null. */
+export function noticeModel(text: string): string | null {
+	return /Aģents strādā atvērtajā modelī\s*[<«]([^>»]+)[>»]/i.exec(text)?.[1]?.trim() ?? null;
+}
+
+/** Text that may hold the app's "[lietotne]" lines (an answer or a log saved before 2.39.0): the agent's own words and the notices, in order. A notice runs from its
+ *  "[lietotne]" to the end of its line. Text with no notice comes back as one part; empty text as none. */
+export function splitNoticeParts(text: string): ({ kind: "text"; text: string } | { kind: "notice"; text: string })[] {
+	const out: ({ kind: "text"; text: string } | { kind: "notice"; text: string })[] = [];
+	if (!text) return out;
+	const re = /\[lietotne\][^\r\n]*/gi;
+	let last = 0;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(text)) !== null) {
+		const before = text.slice(last, m.index).trim();
+		if (before) out.push({ kind: "text", text: before });
+		const n = m[0].replace(LIETOTNE_RE, "").trim();
+		if (n) out.push({ kind: "notice", text: n });
+		last = m.index + m[0].length;
+	}
+	const tail = text.slice(last).trim();
+	if (tail) out.push({ kind: "text", text: tail });
+	return out;
 }
 
 function parsePlanFromCall(call: LogEntry, result?: LogEntry): Extract<WorkItem, { kind: "plan" }> | null {
@@ -1135,6 +1174,19 @@ function buildSliceItems(
 		if (e.kind === "note" && /^turn\s+\d+$/i.test(e.title.trim())) {
 			continue;
 		}
+		if (e.kind === "note" && e.name?.startsWith("notice:")) {
+			// the app's own notice (2.39.0 and later): a pill in its place, Revit's tagged as Revit. The open model is named once per stretch in that model.
+			const topic = e.name.slice("notice:".length) as NoticeTopic;
+			const whole = e.text ?? e.title;
+			if (topic === "open-model") {
+				const model = noticeModel(whole);
+				if (model && model === seenModel.current) continue;
+				if (model) seenModel.current = model;
+			}
+			const pill = noticePill(whole, topic);
+			rawItems.push({ kind: "notice", key: `ntc:${e.n}`, at: e.at, tag: pill.tag, title: pill.title, ...(pill.text ? { text: pill.text } : {}) });
+			continue;
+		}
 		if (e.kind === "result") {
 			continue;
 		}
@@ -1157,25 +1209,20 @@ function buildSliceItems(
 		if (e.kind === "text") {
 			const txt = (e.text ?? "").trim();
 			if (!txt) continue;
-			for (const part of splitOpenModelNotices(txt)) {
-				if (part.kind === "model-switch") {
-					if (part.model !== seenModel.current) {
-						seenModel.current = part.model;
-						rawItems.push({
-							kind: "model-switch",
-							key: `ms:${e.n}:${rawItems.length}`,
-							at: e.at,
-							model: part.model,
-							text: part.text,
-						});
+			// a log from before 2.39.0 carried the app's notices inside the text ("[lietotne] …" lines): pills in their place, like the new notice entries
+			let k = 0;
+			for (const part of splitNoticeParts(txt)) {
+				if (part.kind === "notice") {
+					const topic = noticeTopic(part.text);
+					if (topic === "open-model") {
+						const model = noticeModel(part.text);
+						if (model && model === seenModel.current) continue;
+						if (model) seenModel.current = model;
 					}
-				} else if (part.text) {
-					rawItems.push({
-						kind: "text",
-						key: `txt:${e.n}:${rawItems.length}`,
-						at: e.at,
-						text: part.text,
-					});
+					const pill = noticePill(part.text, topic);
+					rawItems.push({ kind: "notice", key: `ntc:${e.n}:${k++}`, at: e.at, tag: pill.tag, title: pill.title, ...(pill.text ? { text: pill.text } : {}) });
+				} else {
+					rawItems.push({ kind: "text", key: `txt:${e.n}:${k++}`, at: e.at, text: part.text });
 				}
 			}
 			continue;
@@ -1479,6 +1526,12 @@ export function activityToWorkItems(
 				error: err ?? undefined,
 				calls: [],
 			});
+			continue;
+		}
+		if (a.kind === "note" && (a.tool === "revit" || a.tool === "other") && !a.step) {
+			// the app's notice (main/activity.ts): a Revit window, a refused Revit change or the open model carry the Revit kind, the rest "other"
+			const pill = noticePill(a.detail ?? a.text, a.tool === "revit" ? (noticeTopic(a.text) === "open-model" ? "open-model" : "revit") : "app");
+			out.push({ kind: "notice", key: `act-ntc:${i}`, at, tag: pill.tag, title: pill.title, ...(pill.text ? { text: pill.text } : {}) });
 			continue;
 		}
 		if (a.kind === "error") {

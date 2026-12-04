@@ -156,6 +156,9 @@ export class AgentLog {
 				return void this.add(st, "prompt", e.starts ? "message held while the agent answered: sent as this run" : "message written during the run: read by the agent after its step", { text: e.text }, lane, at);
 			case "confirm":
 				return void this.add(st, "confirm", e.tool, { text: pretty(e.batch), id: e.id }, lane, at);
+			case "notice":
+				// the app's own notice to the person (a Revit window, the open model, a provider switch): a note of its own, its topic in `name` (shared/work-view.ts draws it as a pill)
+				return void this.add(st, "note", firstLine(e.text), { text: e.text, name: `notice:${e.topic}` }, lane, at);
 			case "retry":
 				return void this.add(st, "retry", `attempt ${e.attempt}/${e.of}, again in ${Math.round(e.delayMs / 1000)} s`, { text: e.message }, lane, at);
 			case "mail":

@@ -180,6 +180,11 @@ export class ActivityLog {
 		}
 		if (e.type === "thinking") return this.grow(r, "thinking", e.text);
 		this.close(r);
+		if (e.type === "notice") {
+			// the app's own notice (a Revit window, the open model, a provider switch): a line of the run in its place, before and after the run's end alike
+			this.line(r, "note", e.text, { tool: e.topic === "app" ? "other" : "revit" });
+			return;
+		}
 		switch (e.type) {
 			case "turn":
 				return;

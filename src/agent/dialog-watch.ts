@@ -247,7 +247,7 @@ export function popupKit(o: KitOptions): PopupKit | null {
 	const log: WatchDeps["log"] = (l) => {
 		const line: DialogLogLine = { at: new Date().toISOString(), source: "screen", run: o.run, ...l };
 		appendDialogLog(file, line);
-		o.emit({ type: "text", text: `\n[lietotne] ${chatLine(line)}\n` });
+		o.emit({ type: "notice", topic: "revit", text: chatLine(line) });
 	};
 	let sees = false;
 	try {
@@ -318,7 +318,7 @@ export function startRevitDialogWatch(o: StartWatch): () => void {
 	const tail = new LogTail(file);
 	const onAddin = (l: DialogLogLine) => {
 		if (l.action === "seen" || l.action === "installed") return;
-		o.emit({ type: "text", text: `\n[lietotne] ${chatLine(l)}\n` });
+		o.emit({ type: "notice", topic: "revit", text: chatLine(l) });
 		// a rolled-back transaction means the change did not happen, and the call that made it may have reported success
 		if (l.action === "rollback") o.tell?.(`[lietotne] Revit atcēla darbību (kļūda, ko nevar ignorēt): ${(l.text ?? "").slice(0, 300)}. Izmaiņa NENOTIKA. Pārbaudi modeļa stāvokli un izlabo cēloni; neatkārto to pašu partiju neizmainītu.`, true);
 		// the add-in answered Revit's failures window itself (Cancel): the same, the change was rolled back

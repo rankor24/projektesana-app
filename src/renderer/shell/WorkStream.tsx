@@ -1,14 +1,15 @@
 // Flat, unboxed Work stream for one agent run in the Chat dock.
-// Renders Thinking, Plan updates, Plain-text Actions, Model switches, Errors, and Subagent helpers
+// Renders Thinking, Plan updates, Plain-text Actions, the app's notices (Revit / Lietotne pills), Errors, and Subagent helpers
 // at the same compact density as native activity/log rows, with zero clipping and click-to-inspect raw details.
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { isRunning, type Activity } from "../../shared/activity";
 import { spanText, type LogEntry, type LogRun } from "../../shared/agent-log";
 import type { RunRecord } from "../../shared/api";
 import { heartbeatState } from "../../shared/log-view";
-import { activityToWorkItems, buildWorkItems, type ActionCategory, type ErrorSeverity, type WorkItem } from "../../shared/work-view";
+import type { NoticeTopic } from "../../shared/types";
+import { activityToWorkItems, buildWorkItems, noticePill, type ActionCategory, type ErrorSeverity, type WorkItem } from "../../shared/work-view";
 import { call, on } from "../bridge";
-import { tr } from "../i18n";
+import { locale, tr } from "../i18n";
 import { windows } from "../windows";
 import { AnswerText, type A2ACtx } from "./A2A";
 import { Markdown } from "./Markdown";
@@ -61,6 +62,50 @@ function Mark({ running, ok, severity }: { running?: boolean; ok?: boolean; seve
 	if (ok === true) return <span className="ws-mark ok" aria-label={tr("izdevās")}>✓</span>;
 	return <span className="ws-mark muted">·</span>;
 }
+
+/** When a row happened, as the clock said (the Log shows the same moment from the run's start). Nothing for a row with no time. */
+function Clock({ at }: { at: number }) {
+	if (!at) return null;
+	const d = new Date(at);
+	return (
+		<span className="ws-time" title={d.toLocaleString(locale())}>
+			{d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}
+		</span>
+	);
+}
+
+/** The pill of an app notice: Revit (a Revit window, a refused Revit change, the open model) or Lietotne, one sentence, the whole text on a click. */
+function NoticeRow({ tag, title, text, at, bad, open, onToggle }: { tag: "revit" | "app"; title: string; text?: string; at?: number; bad?: boolean; open: boolean; onToggle: () => void }) {
+	const hasBody = !!text;
+	return (
+		<div className="ws-item ws-note notice-pill">
+			<div className={`ws-row ${hasBody ? "can" : ""}`} onClick={hasBody ? onToggle : undefined}>
+				<Mark ok={bad ? false : undefined} />
+				<span className={`ws-tag ${tag === "revit" ? "t-revit" : "t-note"}`}>{tag === "revit" ? tr("Revit") : tr("Lietotne")}</span>
+				<span className="ws-main">
+					<span className="ws-sub">{title}</span>
+				</span>
+				{at ? <Clock at={at} /> : null}
+				{hasBody && <span className="ws-caret">{open ? "▾" : "▸"}</span>}
+			</div>
+			{open && hasBody && (
+				<div className="ws-detail">
+					<pre className="ws-pre">{text}</pre>
+				</div>
+			)}
+		</div>
+	);
+}
+
+/** An app notice in the Saruna view: the same pill as in the Darbs stream. `topic` from the notice event; an old "[lietotne]" line is read from its words. */
+export function NoticePill({ text, topic, bad }: { text: string; topic?: NoticeTopic; bad?: boolean }) {
+	const pill = noticePill(text, topic);
+	const [open, setOpen] = useState(false);
+	return <NoticeRow tag={pill.tag} title={pill.title} text={pill.text} bad={bad} open={open} onToggle={() => setOpen((o) => !o)} />;
+}
+
+/** Text without its spacing, to tell whether the answer under the stream is the stream's last message. */
+const flat = (t: string) => t.replace(/\s+/g, " ").trim();
 
 const ActionRow = memo(function ActionRow({
 	item,
@@ -316,16 +361,14 @@ function WorkItemsList({
 						return <ThinkingRow key={it.key} item={it} open={!!expanded[it.key]} onToggle={onToggle} />;
 					case "plan":
 						return <PlanRow key={it.key} item={it} open={!!expanded[it.key]} onToggle={onToggle} />;
-					case "model-switch":
-						return (
-							<div key={it.key} className="ws-div" title={it.text}>
-								<span>{tr("Atvērtais modelis: {model}", { model: it.model })}</span>
-							</div>
-						);
+					case "notice":
+						return <NoticeRow key={it.key} tag={it.tag} title={it.title} text={it.text} at={it.at} open={!!expanded[it.key]} onToggle={() => onToggle(it.key)} />;
 					case "text":
+						// each message the agent wrote between its steps is a row of its own, with the time it was written (as the Log shows it)
 						return (
 							<div key={it.key} className="ws-text">
-								{it.text ? (a2a ? <AnswerText text={it.text} ctx={a2a} /> : <Markdown text={it.text} />) : null}
+								<div className="ws-text-body">{it.text ? (a2a ? <AnswerText text={it.text} ctx={a2a} /> : <Markdown text={it.text} />) : null}</div>
+								<Clock at={it.at} />
 							</div>
 						);
 					case "confirm":
@@ -353,14 +396,15 @@ export function WorkStream({
 	resolveSource,
 	activityLines,
 	pastRun,
-	suppressTrailingText,
+	answerText,
 	a2a,
 }: {
 	runId: string;
 	resolveSource?: (id: string) => string | null;
 	activityLines?: Activity[];
 	pastRun?: RunRecord;
-	suppressTrailingText?: boolean;
+	/** the answer drawn under the stream (the run's last message): the stream's own copy of it stays out */
+	answerText?: string;
 	a2a?: A2ACtx;
 }) {
 	const [entries, setEntries] = useState<LogEntry[]>([]);
@@ -434,11 +478,20 @@ export function WorkStream({
 	}, [entries, activityLines, resolveSource]);
 
 	const items = useMemo(() => {
-		if (suppressTrailingText && allItems.length > 0 && allItems[allItems.length - 1]!.kind === "text") {
-			return allItems.slice(0, -1);
+		// the stream's last message is the answer under it: drawn once, there. While it streams one copy may be ahead of the other, so either may start the other.
+		const want = answerText ? flat(answerText) : "";
+		if (!want) return allItems;
+		let at = -1;
+		for (let i = allItems.length - 1; i >= 0; i--) {
+			if (allItems[i]!.kind === "text") {
+				at = i;
+				break;
+			}
 		}
-		return allItems;
-	}, [allItems, suppressTrailingText]);
+		if (at < 0) return allItems;
+		const have = flat((allItems[at] as Extract<WorkItem, { kind: "text" }>).text);
+		return have.startsWith(want) || want.startsWith(have) ? [...allItems.slice(0, at), ...allItems.slice(at + 1)] : allItems;
+	}, [allItems, answerText]);
 
 	const toggleKey = useCallback((key: string) => {
 		setExpanded((cur) => ({ ...cur, [key]: !cur[key] }));

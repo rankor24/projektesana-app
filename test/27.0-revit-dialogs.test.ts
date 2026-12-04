@@ -616,7 +616,7 @@ test("the screen helper switched off in the settings: the user is still told tha
 			await new Promise((done) => setTimeout(done, 13_000));
 		},
 	});
-	const told = events.flatMap((e) => (e.type === "text" ? [e.text] : [])).join("");
+	const told = events.flatMap((e) => (e.type === "text" || e.type === "notice" ? [e.text] : [])).join("");
 	assert.match(told, /Invented popup/);
 	assert.match(told, /gaida tevi.*izslēgts/s);
 	assert.equal(runs, 1, "no screen helper run");

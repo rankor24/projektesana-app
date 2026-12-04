@@ -474,7 +474,7 @@ export class ThreadRunner {
 						revitPid = w.pid;
 						if (revitInfo?.pid !== w.pid) notifyRevitBound({ pid: w.pid, ...(w.title ? { document: w.title } : {}) });
 					}
-					const say = (text: string) => emit({ type: "text", text: `\n\n[lietotne] ${text}\n\n` });
+					const say = (text: string) => emit({ type: "notice", topic: "revit", text });
 					if (w.ok) {
 						// the user's open model: never saved (no click lifts it), and nothing Revit would roll back for another user's borrow
 						const save = w.open ? openModelSaveBlock(batch) : null;
@@ -563,7 +563,7 @@ export class ThreadRunner {
 					// opening a document changes which model is active, and the working-copy check below is made before the batch runs: so an open stands alone, or a change in the same
 					// message could land in the model that was opened (an office file). The user's rule, 2026-11-25: the original is never touched.
 					if (!onlyOpens && revitCalls.some((b) => b.tool === "open_document")) {
-						emit({ type: "text", text: "\n\n[lietotne] Revit partija nav izpildīta: open_document jāizsauc atsevišķi, bez citām Revit izmaiņām tajā pašā ziņā.\n\n" });
+						emit({ type: "notice", topic: "revit", text: "Revit partija nav izpildīta: open_document jāizsauc atsevišķi, bez citām Revit izmaiņām tajā pašā ziņā." });
 						return OPEN_ALONE;
 					}
 					let offer: OpenModelOffer | undefined;
@@ -587,7 +587,7 @@ export class ThreadRunner {
 					const ok = offer ? await i.ask({ ...req, batch: [openModelCardLine(offer), ...req.batch] }) : req.batch.some(needsClick) ? await i.ask(req) : true;
 					if (ok && offer && projectId && this.d.grantOpenModel) {
 						const g = await this.d.grantOpenModel(projectId, offer, elementIdsOf(req.batch), revitChoice).catch((e: Error) => ({ notice: null, refusal: `Revit izmaiņa NAV izpildīta (lietotājs partiju NENORAIDĪJA): ${e.message}` }));
-						emit({ type: "text", text: `\n\n[lietotne] Aģents strādā atvērtajā modelī «${offer.title}» (ne darba kopijā). Lietotne to nesaglabā un nesinhronizē; to dari tu. Atļauju izslēdz apakšējā joslā.${g.notice ? ` ${g.notice}` : ""}\n\n` });
+						emit({ type: "notice", topic: "open-model", text: `Aģents strādā atvērtajā modelī «${offer.title}» (ne darba kopijā). Lietotne to nesaglabā un nesinhronizē; to dari tu. Atļauju izslēdz apakšējā joslā.${g.notice ? ` ${g.notice}` : ""}` });
 						if (g.refusal) return g.refusal;
 					}
 					if (ok) {
@@ -599,7 +599,7 @@ export class ThreadRunner {
 								batchPid = pid;
 								batchOpen = true;
 							} catch (e) {
-								emit({ type: "text", text: `\n\n[lietotne] Revit izmaiņa nav izpildīta: ${(e as Error).message}\n\n` });
+								emit({ type: "notice", topic: "revit", text: `Revit izmaiņa nav izpildīta: ${(e as Error).message}` });
 								return `Revit izmaiņa nav izpildīta (lietotājs partiju NENORAIDĪJA): ${(e as Error).message} Mēģini vēlāk vai pasaki lietotājam.`;
 							}
 						}
@@ -689,7 +689,7 @@ export class ThreadRunner {
 				const backup = backupFor(spec, s);
 				const needImages = files.images.length > 0 || (conv ? countImages(this.shrink(conv.messages)) > 0 : false);
 				const started = fo ? await fo.start({ agent: agentId, name: label, primary, backup, needImages }) : { on: primary, id: primary.model, took: false, notice: undefined };
-				if (started.notice) emit({ type: "text", text: `[lietotne] ${started.notice}\n\n` });
+				if (started.notice) emit({ type: "notice", topic: "app", text: started.notice });
 				// a run already on the backup has no second one; a retry on the backup is made once
 				let retried = !!started.took;
 				// everything that follows the choice of provider: the model, the engine (the Claude Agent SDK for a Claude subscription, pi for every other provider; lanes use the same
@@ -1037,11 +1037,7 @@ ${autoFullText(claudeEngine)}` : "");
 					const err = st.held;
 					st.held = null;
 					const d = fo ? await fo.afterFailure({ agent: agentId, name: label, on: shape.target, id: shape.model.id, backup: retried ? null : backup, error: err.message, hint: err.hint, toolsRan: st.toolsRan, aborted: signal.aborted, mode: i.peer ? "peer" : "direct", recovery: s.automaticRecovery === true, needImages }) : null;
-					if (d?.notice) emit({ type: "text", text: `
-
-[lietotne] ${d.notice}
-
-` });
+					if (d?.notice) emit({ type: "notice", topic: "app", text: d.notice });
 					let next: typeof shape | null = null;
 					if (d?.retryOn) {
 						try {
@@ -1055,11 +1051,7 @@ ${autoFullText(claudeEngine)}` : "");
 						shape = next;
 						this.lastOn.set(thread.id, d!.retryOn!);
 						// the notice above names the switch once per stretch; this line says it for this run
-						if (!d?.notice) emit({ type: "text", text: `
-
-[lietotne] Atkārto ar ${fo!.label(d!.retryOn!.provider)} (rezerve).
-
-` });
+						if (!d?.notice) emit({ type: "notice", topic: "app", text: `Atkārto ar ${fo!.label(d!.retryOn!.provider)} (rezerve).` });
 						await attempt(await historyFor(shape), shape);
 					} else {
 						failed = true;

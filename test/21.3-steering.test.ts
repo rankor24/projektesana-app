@@ -252,6 +252,35 @@ test("chat lines: a steered event is a user line; a run started for it puts the 
 	assert.deepEqual(mid.map((l: Line) => l.kind), ["run", "assistant", "user"]);
 });
 
+test("2.39.0 chat lines: each burst of the agent's text is its own message; the app's notice is its own line in its place; done brings the answer back", () => {
+	const evs: RunEvent[] = [
+		{ type: "text", text: "Columns moved" },
+		{ type: "text", text: " to grid A." },
+		{ type: "tool", id: "c1", name: "create_ceiling" },
+		{ type: "text", text: "Creating ceilings now." },
+		{ type: "notice", topic: "revit", text: "Revit rāda logu «X». Aizvērts." },
+		{ type: "text", text: "Done." },
+		{ type: "tool", id: "c2", name: "check" },
+	];
+	let ls: Line[] = [{ kind: "run", runId: "r1" }];
+	for (const e of evs) ls = apply(ls, e);
+	assert.deepEqual(ls, [
+		{ kind: "run", runId: "r1" },
+		{ kind: "assistant", text: "", notes: ["Columns moved to grid A.", "Creating ceilings now."] },
+		{ kind: "notice", topic: "revit", text: "Revit rāda logu «X». Aizvērts." },
+		{ kind: "assistant", text: "", notes: ["Done."] },
+	]);
+	// the run's end names its answer: the last burst is the answer again, not a note
+	const done = apply(ls, { type: "done", text: "Done." });
+	assert.deepEqual(done[3], { kind: "assistant", text: "Done.", notes: [] });
+	// a notice after the last words: done finds the answer above it and adds no second copy
+	const tail = apply(apply([{ kind: "run", runId: "r1" }, { kind: "assistant", text: "Gatavs." }], { type: "notice", topic: "app", text: "Atkārto ar Codex (rezerve)." }), { type: "done", text: "Gatavs." });
+	assert.deepEqual(tail.map((l) => l.kind), ["run", "assistant", "notice"]);
+	assert.equal((tail[1] as Extract<Line, { kind: "assistant" }>).text, "Gatavs.");
+	// a provider that does not stream: the answer comes with done
+	assert.deepEqual(apply([{ kind: "run", runId: "r1" }], { type: "done", text: "Viss." }).at(-1), { kind: "assistant", text: "Viss." });
+});
+
 test("thread runner: the engine's handle becomes the run's steering handle; a message the engine takes is saved in the thread and announced as `steered`", async () => {
 	const dir = tmp("steer-run-");
 	const stores = new Map<string | null, ThreadStore>();

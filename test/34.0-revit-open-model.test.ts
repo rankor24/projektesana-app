@@ -71,7 +71,7 @@ test("an open model that is not a working copy: the card asks for it first (revi
 	assert.equal(r.asked[0]!.batch[1]!.tool, "operate_element", "the batch itself is on the same card");
 	assert.deepEqual(r.granted, [{ offer: { title: "DUN8_M3_AR_00002", path: central.path, pid: 4242, workshared: true }, ids: ["101", "102"] }]);
 	assert.deepEqual(r.seenIds[0], ["101", "102"], "the check is given the batch's element ids");
-	assert.ok(r.events.some((e) => e.type === "text" && /atvērtajā modelī «DUN8_M3_AR_00002».*nesaglabā un nesinhronizē/.test(e.text)), "the chat says where the agent works and that nothing is saved");
+	assert.ok(r.events.some((e) => e.type === "notice" && e.topic === "open-model" && /atvērtajā modelī «DUN8_M3_AR_00002».*nesaglabā un nesinhronizē/.test(e.text)), "the chat says where the agent works and that nothing is saved");
 });
 
 test("the user says no on the card: the user's refusal, nothing granted", async () => {
@@ -84,7 +84,7 @@ test("the allow comes back with elements another user holds: the batch is refuse
 	const r = await run(() => central, true, [{ name: "operate_element", args: { elementIds: [101] } }], { notice: "B30 — 34 (Rooms 34)", refusal: "Revit izmaiņa NAV izpildīta ... B30" });
 	assert.equal(r.result?.block, true);
 	assert.match(r.result?.reason ?? "", /B30/);
-	assert.ok(r.events.some((e) => e.type === "text" && /B30 — 34/.test(e.text)), "what others hold is said in the chat");
+	assert.ok(r.events.some((e) => e.type === "notice" && /B30 — 34/.test(e.text)), "what others hold is said in the chat");
 });
 
 test("on the allowed open model: no card for a change, save_document refused whatever the click, ownership refused before the batch", async () => {
@@ -100,7 +100,7 @@ test("on the allowed open model: no card for a change, save_document refused wha
 	assert.equal(owned.result?.block, true);
 	assert.match(owned.result?.reason ?? "", /B30.*5 Rooms «Kabinets»/);
 	assert.match(owned.result?.reason ?? "", /Relinquish/);
-	assert.ok(owned.events.some((e) => e.type === "text" && /B30: 1.*Relinquish All Mine/.test(e.text)), "the user is told whose elements and how to free them, not only the agent");
+	assert.ok(owned.events.some((e) => e.type === "notice" && /B30: 1.*Relinquish All Mine/.test(e.text)), "the user is told whose elements and how to free them, not only the agent");
 });
 
 test("revit_save_copy (a run tool, never in the card) is refused while the open-model permission is on, and runs as before when it is off", async () => {
