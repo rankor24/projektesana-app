@@ -148,7 +148,7 @@ export function createAntigravityRun(cfg: AntigravityEngineConfig) {
 			);
 			session = opened.sessionId;
 			o.onSession?.(opened.sessionId);
-			if (o.resume && !opened.resumed) send({ type: "text", text: "[lietotne] Antigravity iepriekšējo sarunu vairs neatrada: šī sākas no jauna.\n\n" });
+			if (o.resume && !opened.resumed) send({ type: "notice", topic: "app", text: "Antigravity iepriekšējo sarunu vairs neatrada: šī sākas no jauna." });
 
 			const blocks = [
 				{ type: "text", text: antigravityPrompt(o.systemPrompt, o.prompt, opened.resumed) },
@@ -193,7 +193,7 @@ export function createAntigravityRun(cfg: AntigravityEngineConfig) {
 				// the server stopped the stuck step: the same session carries on with the task, once
 				const first = antigravityUsage(r.result, context);
 				if (first) send(first);
-				send({ type: "text", text: "[lietotne] Antigravity ilgi neatbildēja: solis pārtraukts, darbs turpinās tajā pašā sesijā.\n\n" });
+				send({ type: "notice", topic: "app", text: "Antigravity ilgi neatbildēja: solis pārtraukts, darbs turpinās tajā pašā sesijā." });
 				r = await prompt([{ type: "text", text: STALL_RESUME }]);
 			}
 			if (r.stalled || !r.result) throw new Error(`Antigravity ilgi (vairāk nekā ${Math.max(1, Math.round(stallMs / 60_000))} min) neko nedarīja un neatsaucās uz pārtraukšanu vai apstājās atkal. Spied «Sūtīt» vēlreiz vai izvēlies citu modeli.`);
@@ -202,7 +202,7 @@ export function createAntigravityRun(cfg: AntigravityEngineConfig) {
 			for (let resumes = 0; r.result?.stopReason === "max_turn_requests" && !limitHit && !o.signal.aborted && toolCalls < maxTurns && resumes < maxTurns; resumes++) {
 				const part = antigravityUsage(r.result, context);
 				if (part) send(part);
-				send({ type: "text", text: "[lietotne] Serveris apturēja gājienu pēc sava limita; darbs turpinās tajā pašā sesijā.\n\n" });
+				send({ type: "notice", topic: "app", text: "Serveris apturēja gājienu pēc sava limita; darbs turpinās tajā pašā sesijā." });
 				r = await prompt([{ type: "text", text: LIMIT_RESUME }]);
 				if (r.stalled || !r.result) throw new Error(`Antigravity ilgi (vairāk nekā ${Math.max(1, Math.round(stallMs / 60_000))} min) neko nedarīja un neatsaucās uz pārtraukšanu vai apstājās atkal. Spied «Sūtīt» vēlreiz vai izvēlies citu modeli.`);
 			}

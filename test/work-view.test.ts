@@ -1,4 +1,4 @@
-// Tests for src/shared/work-view.ts (describeAction, classifyError, buildWorkItems, describeBatch, splitOpenModelNotices),
+// Tests for src/shared/work-view.ts (describeAction, classifyError, buildWorkItems, describeBatch, the app notice pills),
 // English purity (zero Latvian leaking when lang === "en"), and optional `intent` schema handling on code tools.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -21,7 +21,7 @@ import { part5 } from "../src/renderer/i18n/en/part5.ts";
 import { part6 } from "../src/renderer/i18n/en/part6.ts";
 import { part7 } from "../src/renderer/i18n/en/part7.ts";
 import { settings } from "../src/renderer/i18n/en/settings.ts";
-import { activityToWorkItems, buildWorkItems, classifyError, describeAction, describeBatch, splitOpenModelNotices } from "../src/shared/work-view.ts";
+import { activityToWorkItems, buildWorkItems, classifyError, describeAction, describeBatch, noticePill, noticeTopic, splitNoticeParts } from "../src/shared/work-view.ts";
 import { tmp } from "./helpers.ts";
 
 const EN_DICT: Record<string, string> = { ...core, ...settings, ...part1, ...part2, ...part3, ...part4, ...part5, ...part6, ...part7, ...log };
@@ -300,26 +300,95 @@ test("buildWorkItems: preserves all items (no truncation), folds retries, groups
 		assert.equal(actions[0]!.retriesFixed, 1);
 		assert.equal(actions[5]!.label, "Create 2 rooms");
 
-		// Model-switch deduplicated to 1
-		assert.equal(items.filter((x) => x.kind === "model-switch").length, 1);
+		// the open model named twice in a row (an old log's "[lietotne]" text): one Revit pill, the agent's words after it a row of their own
+		const notices = items.filter((x): x is Extract<WorkItem, { kind: "notice" }> => x.kind === "notice");
+		assert.equal(notices.length, 1);
+		assert.equal(notices[0]!.tag, "revit");
+		assert.equal(notices[0]!.title, "Aģents strādā atvērtajā modelī <M1>.");
+		assert.ok(items.find((x) => x.kind === "text" && x.text === "Done."));
 		// Trailing error preserved
 		assert.ok(items.find((x) => x.kind === "error"));
 	});
 });
 
-// ---- describeBatch & splitOpenModelNotices ----
+// ---- describeBatch & the app notice pills ----
 
-test("describeBatch and splitOpenModelNotices work cleanly", () => {
+test("describeBatch and splitNoticeParts work cleanly", () => {
 	withLang("en", () => {
 		const b = describeBatch("revit_open_model, send_code_to_revit", '{"intent":"Place 4 beams"}');
 		assert.equal(b.items.length, 2);
 		assert.match(b.summary, /Place 4 beams/);
 
-		const parts = splitOpenModelNotices("[Lietotne] Aģents strādā atvērtajā modelī <AR_MODEL>.\n\nStarted working.");
-		assert.equal(parts.length, 2);
-		assert.deepEqual(parts[0], { kind: "model-switch", model: "AR_MODEL", text: "[Lietotne] Aģents strādā atvērtajā modelī <AR_MODEL>." });
-		assert.deepEqual(parts[1], { kind: "text", text: "Started working." });
+		const parts = splitNoticeParts("[Lietotne] Aģents strādā atvērtajā modelī <AR_MODEL>.\n\nStarted working.");
+		assert.deepEqual(parts, [
+			{ kind: "notice", text: "Aģents strādā atvērtajā modelī <AR_MODEL>." },
+			{ kind: "text", text: "Started working." },
+		]);
+		// a notice glued to the words before it (no line break) is still cut out; text with none is one part; empty text none
+		assert.deepEqual(splitNoticeParts("Columns moved.[lietotne] Revit rāda logu «A.rvt». Aizvērts.\nCreating ceilings now."), [
+			{ kind: "text", text: "Columns moved." },
+			{ kind: "notice", text: "Revit rāda logu «A.rvt». Aizvērts." },
+			{ kind: "text", text: "Creating ceilings now." },
+		]);
+		assert.deepEqual(splitNoticeParts("Just words."), [{ kind: "text", text: "Just words." }]);
+		assert.deepEqual(splitNoticeParts(""), []);
 	});
+});
+
+test("noticePill: Revit for Revit and the open model, Lietotne for the rest; one sentence, the whole text when it says more", () => {
+	assert.equal(noticeTopic("[lietotne] Revit rāda logu «X»: ok."), "revit");
+	assert.equal(noticeTopic("Aģents strādā atvērtajā modelī «M» (ne darba kopijā)."), "open-model");
+	assert.equal(noticeTopic("Atkārto ar Codex (rezerve)."), "app");
+	// a dot inside «…» (a file name) does not end the sentence
+	const p = noticePill("Revit rāda logu «Project Not Saved Recently»: You have not saved your project recently. Aizvērts ar Close.");
+	assert.deepEqual(p, {
+		tag: "revit",
+		title: "Revit rāda logu «Project Not Saved Recently»: You have not saved your project recently.",
+		text: "Revit rāda logu «Project Not Saved Recently»: You have not saved your project recently. Aizvērts ar Close.",
+	});
+	assert.deepEqual(noticePill("Aģents strādā atvērtajā modelī «a.b.rvt». Lietotne to nesaglabā.", "open-model").title, "Aģents strādā atvērtajā modelī «a.b.rvt».");
+	assert.deepEqual(noticePill("Atkārto ar Codex (rezerve).", "app"), { tag: "app", title: "Atkārto ar Codex (rezerve)." });
+});
+
+test("buildWorkItems: the agent's messages and the app's notices are rows in the order they happened, each with its time", () => {
+	const t0 = 1_700_000_000_000;
+	const entries: LogEntry[] = [
+		{ n: 1, at: t0, kind: "text", title: "text", text: "Columns moved to grid A." },
+		{ n: 2, at: t0 + 10, kind: "note", title: "Revit rāda logu «Project Not Saved Recently»", name: "notice:revit", text: "Revit rāda logu «Project Not Saved Recently»: You have not saved your project recently. Aizvērts ar Close." },
+		{ n: 3, at: t0 + 20, kind: "tool", id: "c1", name: "create_ceiling", title: "create_ceiling", text: '{"data":[{"level":"L1"}]}' },
+		{ n: 4, at: t0 + 30, kind: "result", id: "c1", name: "create_ceiling", title: "create_ceiling", text: "ok", ok: true, ms: 200 },
+		{ n: 5, at: t0 + 40, kind: "note", title: "Atkārto ar Codex (rezerve).", name: "notice:app", text: "Atkārto ar Codex (rezerve)." },
+		{ n: 6, at: t0 + 50, kind: "text", title: "text", text: "Creating ceilings now." },
+		{ n: 7, at: t0 + 60, kind: "note", title: "Aģents strādā atvērtajā modelī «M»", name: "notice:open-model", text: "Aģents strādā atvērtajā modelī «M» (ne darba kopijā). Lietotne to nesaglabā." },
+		{ n: 8, at: t0 + 70, kind: "note", title: "Aģents strādā atvērtajā modelī «M»", name: "notice:open-model", text: "Aģents strādā atvērtajā modelī «M» (ne darba kopijā). Lietotne to nesaglabā." },
+		{ n: 9, at: t0 + 80, kind: "text", title: "text", text: "Done." },
+	];
+	const items = buildWorkItems(entries);
+	assert.deepEqual(
+		items.map((x) => (x.kind === "notice" ? `notice:${x.tag}` : x.kind)),
+		["text", "notice:revit", "action", "notice:app", "text", "notice:revit", "text"],
+	);
+	const revit = items[1] as Extract<WorkItem, { kind: "notice" }>;
+	assert.equal(revit.title, "Revit rāda logu «Project Not Saved Recently»: You have not saved your project recently.");
+	assert.equal(revit.at, t0 + 10);
+	assert.deepEqual(
+		items.filter((x) => x.kind === "text").map((x) => x.at),
+		[t0, t0 + 50, t0 + 80],
+	);
+});
+
+test("activityToWorkItems: the app's notice lines are pills (Revit kind → Revit, other → Lietotne)", () => {
+	const at = new Date(1_700_000_000_000).toISOString();
+	const lines = [
+		{ id: "1", at, run: "r", kind: "note", text: "Revit rāda logu «X». Aizvērts.", tool: "revit" },
+		{ id: "2", at, run: "r", kind: "note", text: "Atkārto ar Codex (rezerve).", tool: "other" },
+		{ id: "3", at, run: "r", kind: "note", text: "Pārbaude 1/2", tool: "check", step: "check-1" },
+	] as unknown as Activity[];
+	const items = activityToWorkItems(lines);
+	assert.deepEqual(
+		items.map((x) => (x.kind === "notice" ? `${x.tag}:${x.title}` : x.kind)),
+		["revit:Revit rāda logu «X».", "app:Atkārto ar Codex (rezerve)."],
+	);
 });
 
 // ---- Optional intent parameter on code tools ----

@@ -81,7 +81,7 @@ const piRun = async (behaviours: ("silent" | "answer")[], stallMs = 300) => {
 test("pi: a silent model turn is stopped and asked again once; the chat says so and the run ends with the answer, not an error", async () => {
 	const { events, calls } = await piRun(["silent", "answer"]);
 	assert.equal(events.some((e) => e.type === "error"), false, JSON.stringify(events.filter((e) => e.type === "error")));
-	assert.ok(events.some((e) => e.type === "text" && /ilgi neatbildēja/.test(e.text)));
+	assert.ok(events.some((e) => e.type === "notice" && /ilgi neatbildēja/.test(e.text)));
 	assert.deepEqual(events.filter((e) => e.type === "done").map((e) => (e as { text: string }).text), ["gatavs"], "one end, with the answer");
 	assert.equal(calls.length, 2);
 	assert.equal(calls[1].messages, calls[0].messages, "the second call carries the same transcript: the stopped turn is not in it");
@@ -133,7 +133,7 @@ const claudeRun = async (behaviours: ("silent" | "answer")[], stallMs = 300, ext
 test("claude: a silent turn is stopped and the same session is asked to carry on, once", async () => {
 	const { events, resumes, prompts, sessions } = await claudeRun(["silent", "answer"]);
 	assert.equal(events.some((e) => e.type === "error"), false, JSON.stringify(events.filter((e) => e.type === "error")));
-	assert.ok(events.some((e) => e.type === "text" && /ilgi neatbildēja/.test(e.text)));
+	assert.ok(events.some((e) => e.type === "notice" && /ilgi neatbildēja/.test(e.text)));
 	assert.deepEqual(events.filter((e) => e.type === "done").map((e) => (e as { text: string }).text), ["gatavs"]);
 	assert.deepEqual(resumes, [undefined, "cs-1"], "the second query resumes the session");
 	assert.equal(prompts[1], STALL_RESUME);

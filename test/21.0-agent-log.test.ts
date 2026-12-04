@@ -73,6 +73,20 @@ test("a run becomes ordered entries: model, system text, prompt, reasoning, answ
 	assert.equal(notices.at(-1)!.run.status, "ok");
 });
 
+test("2.39.0 the app's notice is a note of its own between the answer's blocks, its topic in the entry's name", () => {
+	const { log } = setup();
+	log.start("r1", META, START);
+	feed(log, "r1", [
+		{ type: "text", text: "Pārslēdzos uz AR." },
+		{ type: "notice", topic: "revit", text: "Revit rāda logu «A»: teksts.\nOtrā rinda." },
+		{ type: "text", text: "Kolonnas pārvietotas." },
+	]);
+	const tail = log.read("r1").slice(3);
+	assert.deepEqual(tail.map((e) => e.kind), ["text", "note", "text"]);
+	assert.deepEqual([tail[1]!.name, tail[1]!.title, tail[1]!.text], ["notice:revit", "Revit rāda logu «A»: teksts.", "Revit rāda logu «A»: teksts.\nOtrā rinda."]);
+	assert.equal(tail[2]!.text, "Kolonnas pārvietotas.", "the text after the notice is a block of its own");
+});
+
 test("the tool's whole arguments and answer are kept when the engine cut them for the dock", () => {
 	const { log } = setup();
 	const big = "x".repeat(5000);

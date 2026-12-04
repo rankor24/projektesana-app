@@ -228,7 +228,7 @@ test("#8–#10 Lane 1 is read at most every 5 minutes; a failed look is retried 
 	assert.equal(h.w.autoFor("th-of-ar", "w-asana"), false);
 	const refusal = "\n\n[lietotne] Revit izmaiņa nav izpildīta: aktīvais Revit dokuments (BD111.rvt) nav šī projekta darba kopija.\n\n";
 	h.w.runEvent({ type: "text", text: refusal }, { threadId: "th-of-ar", agent: "ar", projectId: "BD999", wave: "w-asana" });
-	h.w.runEvent({ type: "text", text: refusal }, { threadId: th, agent: "bpv", projectId: "BD999", wave: "w-asana" });
+	h.w.runEvent({ type: "notice", topic: "revit", text: refusal.replace(/^\s*\[lietotne\]\s*/, "").trim() }, { threadId: th, agent: "bpv", projectId: "BD999", wave: "w-asana" });
 	await new Promise((r) => setTimeout(r, 50));
 	assert.equal(comments(h.fa, "49").filter((t) => /nav šī projekta darba kopija/.test(t)).length, 1);
 });

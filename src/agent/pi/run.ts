@@ -209,7 +209,7 @@ export async function runPi(o: PiRunOptions): Promise<void> {
 						break;
 					}
 					resumed = true;
-					send({ type: "text", text: STALL_NOTE });
+					send(STALL_NOTE);
 					watch.start();
 					await agent.continue();
 					continue;

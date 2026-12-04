@@ -328,7 +328,7 @@ test("a second run resumes the session (no instructions repeated); a session the
 		assert.equal(prompts[1].params.text, "otrā", "a resumed session holds the instructions already");
 		const lost: RunEvent[] = [];
 		await run(base(lost, { prompt: "trešā", systemPrompt: "Noteikumi.", resume: "sess-unknown" }) as never);
-		assert.ok(lost.some((e) => e.type === "text" && /sāksies|sākas no jauna/.test(e.text)), "the person is told the conversation could not be continued");
+		assert.ok(lost.some((e) => e.type === "notice" && /sāksies|sākas no jauna/.test(e.text)), "the person is told the conversation could not be continued");
 		assert.equal(lost.some((e) => e.type === "done"), true);
 		assert.match(calls().filter((c) => c.method === "session/prompt")[2].params.text, /Noteikumi\./, "the new session gets the instructions again");
 	} finally {
@@ -361,7 +361,7 @@ test("a prompt that goes silent is cancelled and the same session resumes the ta
 		const sessions: string[] = [];
 		await run(base(events, { prompt: "STALL1 sāc darbu", onSession: (id: string) => sessions.push(id) }) as never);
 		assert.equal(events.some((e) => e.type === "error"), false, JSON.stringify(events.filter((e) => e.type === "error")));
-		assert.ok(events.some((e) => e.type === "text" && /ilgi neatbildēja/.test(e.text)), "the user is told");
+		assert.ok(events.some((e) => e.type === "notice" && /ilgi neatbildēja/.test(e.text)), "the user is told");
 		assert.equal(events.filter((e) => e.type === "done").length, 1, "the resumed prompt ends the run");
 		const prompts = calls().filter((c) => c.method === "session/prompt");
 		assert.equal(prompts.length, 2);
@@ -513,7 +513,7 @@ test("the server's own limit of model requests per prompt does not end the task:
 		await run(base(events, { prompt: "MAXTURNS2 sāc darbu", maxTurns: 1000 }) as never);
 		assert.equal(events.some((e) => e.type === "error"), false, JSON.stringify(events.filter((e) => e.type === "error")));
 		assert.equal(events.filter((e) => e.type === "done").length, 1, "the run ends once, when the task is done");
-		assert.equal(events.filter((e) => e.type === "text" && /apturēja gājienu pēc sava limita/.test(e.text)).length, 2, "the chat says it twice");
+		assert.equal(events.filter((e) => e.type === "notice" && /apturēja gājienu pēc sava limita/.test(e.text)).length, 2, "the chat says it twice");
 		const prompts = calls().filter((c) => c.method === "session/prompt");
 		assert.equal(prompts.length, 3);
 		assert.equal(new Set(prompts.map((p) => p.params.sessionId)).size, 1, "one session");

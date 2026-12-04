@@ -177,7 +177,9 @@ export class AsanaWorkerService {
 		const own = this.threadTask.get(meta.threadId);
 		if (own && meta.wave && !this.waveTask.has(meta.wave)) this.waveTask.set(meta.wave, own);
 		const gid = own ?? (meta.wave ? this.waveTask.get(meta.wave) : undefined);
-		if (!gid || e.type !== "text" || !e.text.includes("Revit izmaiņa nav izpildīta")) return;
+		// the refusal is the app's notice (2.39.0); a build before it wrote it into the text as "[lietotne] …"
+		const said = e.type === "notice" || e.type === "text" ? e.text : "";
+		if (!gid || !said.includes("Revit izmaiņa nav izpildīta")) return;
 		const entry = readLedger(this.file).tasks[gid];
 		if (!entry || entry.revitNoticed || !this.d.secret(ASANA_KEYS.bot)) return;
 		this.update((l) => {

@@ -48,8 +48,14 @@ export type RunEvent =
 	/** Check before done (core/check-work.ts): one check of the answer by a checker, and what it found. `end` carries the verdict and the checker's report; `fix` = the agent is now fixing what the check found (a full turn of its own);
 	 *  `fixed` = that fix turn is over. `end` and `fixed` carry the turn's own `usage`; `total` closes the loop with the checks and fixes made and what all of them used. */
 	| { type: "check"; n: number; of: number; by: string; phase: "start" | "end" | "fix" | "fixed" | "total"; verdict?: "pass" | "issues" | "cannot" | "unclear"; count?: number; report?: string; usage?: CheckUsage; checks?: number; fixes?: number }
+	/** The app's own notice to the person while the run works (not the agent's words): a Revit window, the open model the agent works in, a refused Revit batch, a provider switch.
+	 *  The chat draws it as a pill in its place between the steps; the log keeps it as a `note`. `text` has no "[lietotne]" marker. Before 2.39.0 these rode in `text` as "[lietotne] …". */
+	| { type: "notice"; topic: NoticeTopic; text: string }
 	/** Raw provider error, never rewritten. `hint`: what the engine itself knows about the cause (the Claude CLI names the limit and its reset); the words stay the provider's. */
 	| { type: "error"; engine: "pi"; message: string; hint?: FailureHint };
+
+/** What an app notice is about: `revit` a Revit window or a refused Revit change, `open-model` the user's open model the agent now works in, `app` anything else of the app (a provider switch, a stalled step). */
+export type NoticeTopic = "revit" | "open-model" | "app";
 
 /** What one check or fix turn (or all of them) used: the model turns' tokens, and the catalogue price in US dollars (null = no turn had a price). `turns` model turns, `priced` of them with a price. */
 export interface CheckUsage {
