@@ -5,14 +5,13 @@
 import { useEffect, useState } from "react";
 import type { AgentSpec } from "../../shared/agent-types";
 import { confirmNotes } from "../../shared/confirm-text";
-import { describeBatch } from "../../shared/work-view";
 import type { ExpertRemark } from "../../shared/expert-types";
 import { gateStage } from "../../shared/process-view";
 import { parseEscalation } from "../../shared/escalation";
 import type { WaitingItem } from "../../shared/waiting";
 import { call, errText } from "../bridge";
 import { agentName } from "./useThreads";
-import { tr, trDyn } from "../i18n";
+import { tr } from "../i18n";
 
 interface Props {
 	items: WaitingItem[];
@@ -40,8 +39,7 @@ export function Waiting({ items, specs, projectId, onConfirm, onOpen }: Props) {
 			</div>
 			{items.map((w, i) => {
 				switch (w.kind) {
-					case "confirm": {
-						const batchDesc = describeBatch(w.tool, w.batch);
+					case "confirm":
 						return (
 							<div key={w.id} className="confirm">
 								<div className="row small">
@@ -49,7 +47,7 @@ export function Waiting({ items, specs, projectId, onConfirm, onOpen }: Props) {
 									<span className={`badge ${w.projectId === projectId ? "dim" : "warn"}`} title={w.projectId === projectId ? tr("Atvērtais projekts") : tr("Cits projekts")}>
 										{w.projectId ?? tr("bez projekta")}
 									</span>
-									<span className="dim" title={w.tool}>{tr("apstiprini partiju: {tool}", { tool: trDyn(batchDesc.summary) })}</span>
+									<span className="dim">{tr("apstiprini partiju: {tool}", { tool: w.tool })}</span>
 									<span className="grow" />
 									{w.projectId === projectId && (
 										<button className="ghost small" onClick={() => onOpen(w.threadId)}>
@@ -57,27 +55,13 @@ export function Waiting({ items, specs, projectId, onConfirm, onOpen }: Props) {
 									)}
 								</div>
 								{confirmNotes(w.batch).map((n, j) => <div key={j} className="confirm-note">{tr(n.text, n.vars)}</div>)}
-								{batchDesc.items.length > 0 && (
-									<ul className="confirm-actions">
-										{batchDesc.items.map((it, j) => (
-											<li key={j} title={it.tool}>
-												<span>{trDyn(it.desc.label)}</span>
-												{it.desc.where && <span className="dim small"> · {trDyn(it.desc.where)}</span>}
-											</li>
-										))}
-									</ul>
-								)}
-								<details className="confirm-raw">
-									<summary className="dim small">{tr("Tehniskās detaļas")}</summary>
-									<pre>{w.batch}</pre>
-								</details>
+								<pre>{w.batch}</pre>
 								<div className="row">
 									<button className="primary" onClick={() => run(onConfirm(w.id, true))}>{tr("Atļaut")}</button>
 									<button onClick={() => run(onConfirm(w.id, false))}>{tr("Noraidīt")}</button>
 								</div>
 							</div>
 						);
-					}
 					case "ask":
 						return <AskCard key={w.id} w={w} specs={specs} current={w.projectId === projectId} onOpen={onOpen} />;
 					case "interrupted":

@@ -4,34 +4,15 @@
 // - paired tool call+result rows, grouped subagent lane blocks, directional mail badges, and collapsed Answer previews
 // - live heartbeat footer showing time since last event while a run is active
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Source } from "../../core/model";
 import { clockMs, groupOf, LOG_GROUPS, logMarkdown, matches, spanText, type LogEntry, type LogGroup, type LogKind, type LogRun } from "../../shared/agent-log";
 import { buildLogItems, defaultEntryOpen, firstLine, heartbeatState, mailIdOf, type LaneMode, type LogViewItem } from "../../shared/log-view";
-import { classifyError, describeAction, type ErrorSeverity } from "../../shared/work-view";
 import { fmtTokens } from "../../shared/tokens";
 import { call, errText, on } from "../bridge";
-import { tr, trDyn } from "../i18n";
+import { tr } from "../i18n";
 import { SplitHandle, useSplit } from "../shell/SplitHandle";
 import { useUi } from "../state";
-import { Empty, Err, useLoad } from "../ui";
+import { Empty, Err } from "../ui";
 import "../agent-log.css";
-
-const LOG_MODE_KEY = "projektesana:alog-mode";
-const readLogMode = (): "readable" | "raw" => {
-	try {
-		return localStorage.getItem(LOG_MODE_KEY) === "raw" ? "raw" : "readable";
-	} catch {
-		return "readable";
-	}
-};
-
-const ERR_SEVERITY_LABEL: Record<ErrorSeverity, () => string> = {
-	error: () => tr("KĻŪDA"),
-	warn: () => tr("BRĪDINĀJUMS"),
-	rule: () => tr("NOTEIKUMS"),
-	bug: () => tr("APP KĻŪDA"),
-	info: () => tr("INFO"),
-};
 
 const KIND_LABEL: Record<LogKind, () => string> = {
 	run: () => tr("gājiens"),
@@ -183,8 +164,6 @@ const PairedToolRow = memo(function PairedToolRow({
 	open,
 	onToggle,
 	onJump,
-	readable,
-	resolveSource,
 }: {
 	item: Extract<LogViewItem, { kind: "paired-tool" }>;
 	t0: number;
@@ -193,16 +172,11 @@ const PairedToolRow = memo(function PairedToolRow({
 	onToggle: (key: string, open: boolean) => void;
 	/** a mail call: open the run its message set off (the recipient's work) */
 	onJump?: (messageId: string) => void;
-	readable: boolean;
-	resolveSource?: (id: string) => string | null;
 }) {
 	const [copied, setCopied] = useState(false);
 	const { call: c, result: r } = item;
 	const hasBody = !!(c.text || r?.text);
 	const toolName = c.name ?? c.title;
-	const desc = useMemo(() => (readable ? describeAction(toolName, c.text, r?.text, resolveSource) : null), [readable, toolName, c.text, r?.text, resolveSource]);
-	const classified = useMemo(() => (readable && (r || item.failed) ? classifyError(toolName, r?.text, r?.ok) : null), [readable, r, item.failed, toolName]);
-	const isErr = item.failed || (!!classified && classified.severity !== "info");
 	const doCopy = async (ev: React.MouseEvent) => {
 		ev.stopPropagation();
 		const text = [`[${clockMs(c.at)}] ${toolName}`, c.text ? `Input:\n${c.text}` : "", r?.text ? `Result:\n${r.text}` : ""].filter(Boolean).join("\n\n");
@@ -211,7 +185,7 @@ const PairedToolRow = memo(function PairedToolRow({
 		setTimeout(() => setCopied(false), 1200);
 	};
 	return (
-		<div className={`alog-e k-tool ${isErr ? "failed" : ""} ${item.running ? "running" : ""}`}>
+		<div className={`alog-e k-tool ${item.failed ? "failed" : ""} ${item.running ? "running" : ""}`}>
 			<div className={`alog-h ${hasBody ? "can" : ""}`} onClick={hasBody ? () => onToggle(item.key, open) : undefined}>
 				<span className="alog-caret" aria-hidden>{hasBody ? (open ? "▾" : "▸") : ""}</span>
 				<span className="alog-t" title={clockMs(c.at)}>+{spanText(c.at - t0)}</span>
@@ -222,34 +196,15 @@ const PairedToolRow = memo(function PairedToolRow({
 				) : (
 					<span className="alog-gear" aria-hidden>⚙</span>
 				)}
-				{readable && desc ? (
-					<>
-						<span className="alog-readable-label" title={toolName}>{trDyn(desc.label)}</span>
-						{desc.where && <span className="dim small">· {trDyn(desc.where)}</span>}
-						{classified ? (
-							<>
-								<span className={`alog-err-badge sev-${classified.severity}`}>{ERR_SEVERITY_LABEL[classified.severity]()}</span>
-								<span className="alog-title alog-err-title">{trDyn(classified.title)}</span>
-							</>
-						) : desc.resultSummary ? (
-							<span className="alog-title dim">· {trDyn(desc.resultSummary)}</span>
-						) : (
-							<span className="alog-title" />
-						)}
-					</>
-				) : (
-					<>
-						<code className="alog-tool-name">{toolName}</code>
-						{item.summary && <span className="alog-title dim">{item.summary}</span>}
-						{!item.summary && <span className="alog-title" />}
-					</>
-				)}
+				<code className="alog-tool-name">{toolName}</code>
+				{item.summary && <span className="alog-title dim">{item.summary}</span>}
+				{!item.summary && <span className="alog-title" />}
 				{item.running ? (
 					<>
 						<span className="spin" aria-label={tr("darbojas")} />
 						<span className="badge dim">{spanText(Math.max(0, now - c.at))}</span>
 					</>
-				) : isErr ? (
+				) : item.failed ? (
 					<span className="bad-mark" aria-label={tr("neizdevās")}>✗</span>
 				) : (
 					<span className="ok-mark" aria-label={tr("izdevās")}>✓</span>
@@ -276,7 +231,6 @@ const PairedToolRow = memo(function PairedToolRow({
 			</div>
 			{hasBody && open && (
 				<div className="alog-body">
-					{readable && <div className="dim small alog-raw-name"><code>{toolName}</code></div>}
 					{c.text && (
 						<div className="alog-pair-section">
 							<div className="dim small">{tr("Ievade")}</div>
@@ -303,8 +257,6 @@ const LaneGroupRow = memo(function LaneGroupRow({
 	isOpenKey,
 	onToggle,
 	onJump,
-	readable,
-	resolveSource,
 }: {
 	group: Extract<LogViewItem, { kind: "lane-group" }>;
 	t0: number;
@@ -312,8 +264,6 @@ const LaneGroupRow = memo(function LaneGroupRow({
 	isOpenKey: (key: string, fallback: boolean) => boolean;
 	onToggle: (key: string, open: boolean) => void;
 	onJump?: (messageId: string) => void;
-	readable: boolean;
-	resolveSource?: (id: string) => string | null;
 }) {
 	const open = isOpenKey(group.key, group.running);
 	const who = group.lane.agent ? `${group.lane.agent} · ${group.lane.label}` : group.lane.label;
@@ -336,7 +286,7 @@ const LaneGroupRow = memo(function LaneGroupRow({
 				<div className="alog-lane-items">
 					{group.items.map((sub) =>
 						sub.kind === "paired-tool" ? (
-							<PairedToolRow key={sub.key} item={sub} t0={t0} now={now} open={isOpenKey(sub.key, sub.failed)} onToggle={onToggle} onJump={onJump} readable={readable} resolveSource={resolveSource} />
+							<PairedToolRow key={sub.key} item={sub} t0={t0} now={now} open={isOpenKey(sub.key, sub.failed)} onToggle={onToggle} onJump={onJump} />
 						) : sub.kind === "entry" ? (
 							<Entry key={sub.key} e={sub.entry} t0={t0} open={isOpenKey(sub.key, defaultEntryOpen(sub.entry))} onToggle={onToggle} />
 						) : null,
@@ -371,15 +321,6 @@ export function AgentLog({ filter }: { filter?: string }) {
 	const [lanesOnly, setLanesOnly] = useState(false);
 	// a helper's whole story in one block (default), or in time order with the run's own steps between
 	const [laneMode, setLaneMode] = useState<LaneMode>("grouped");
-	const [logMode, setLogMode] = useState<"readable" | "raw">(readLogMode);
-	const setAndSaveLogMode = (m: "readable" | "raw") => {
-		setLogMode(m);
-		try {
-			localStorage.setItem(LOG_MODE_KEY, m);
-		} catch {
-			// storage unavailable
-		}
-	};
 	const [query, setQuery] = useState("");
 	const [follow, setFollow] = useState(true);
 	const [mode, setMode] = useState<"default" | "all" | "none">("default");
@@ -477,10 +418,6 @@ export function AgentLog({ filter }: { filter?: string }) {
 	}, [runId]);
 
 	const run = runs.find((r) => r.runId === runId) ?? null;
-	const activePid = run?.projectId ?? projectId;
-	const sourcesLoad = useLoad(() => (activePid ? call("sources.list", activePid) : Promise.resolve([] as Source[])), [activePid]);
-	const sourceMap = useMemo(() => new Map((sourcesLoad.data ?? []).map((s) => [s.id, s.title] as const)), [sourcesLoad.data]);
-	const resolveSource = useCallback((id: string) => sourceMap.get(id) ?? null, [sourceMap]);
 	const isRunActive = run?.status === "running";
 
 	useEffect(() => {
@@ -639,10 +576,6 @@ export function AgentLog({ filter }: { filter?: string }) {
 			<Err error={error ? errText(error) : null} />
 			{!wide && narrowPicker}
 			<div className="alog-toolbar">
-				<div className="view-toggle mini" title={tr("Lasāms: darbības parastā valodā. Izejdati: neapstrādātie rīku nosaukumi un argumenti.")}>
-					<button className={logMode === "readable" ? "on" : ""} onClick={() => setAndSaveLogMode("readable")}>{tr("Lasāms")}</button>
-					<button className={logMode === "raw" ? "on" : ""} onClick={() => setAndSaveLogMode("raw")}>{tr("Izejdati")}</button>
-				</div>
 				<input className="alog-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("Meklēt žurnālā…")} aria-label={tr("Meklēt žurnālā…")} />
 				<div className="alog-groups" role="group" aria-label={tr("Ierakstu veidi")}>
 					{LOG_GROUPS.map((g) => (
@@ -703,9 +636,9 @@ export function AgentLog({ filter }: { filter?: string }) {
 				{run && entries.length === 0 && <div className="dim small alog-pad">{tr("ielādē…")}</div>}
 				{items.map((it) =>
 					it.kind === "paired-tool" ? (
-						<PairedToolRow key={it.key} item={it} t0={t0} now={now} open={isOpenKey(it.key, it.failed)} onToggle={toggle} onJump={jumpToMail} readable={logMode === "readable"} resolveSource={resolveSource} />
+						<PairedToolRow key={it.key} item={it} t0={t0} now={now} open={isOpenKey(it.key, it.failed)} onToggle={toggle} onJump={jumpToMail} />
 					) : it.kind === "lane-group" ? (
-						<LaneGroupRow key={it.key} group={it} t0={t0} now={now} isOpenKey={isOpenKey} onToggle={toggle} onJump={jumpToMail} readable={logMode === "readable"} resolveSource={resolveSource} />
+						<LaneGroupRow key={it.key} group={it} t0={t0} now={now} isOpenKey={isOpenKey} onToggle={toggle} onJump={jumpToMail} />
 					) : (
 						<Entry key={it.key} e={it.entry} t0={t0} open={isOpenKey(it.key, defaultEntryOpen(it.entry))} onToggle={toggle} />
 					),

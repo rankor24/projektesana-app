@@ -81,15 +81,6 @@
 .alog-kind.k-prompt, .alog-kind.k-system { color: var(--info); }
 .alog-gear { color: var(--accent); flex: none; }
 .alog-tool-name { font-size: 11.5px; color: var(--text); flex: none; }
-.alog-readable-label { font-size: 12px; font-weight: 600; color: var(--text); flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.alog-err-badge { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.03em; flex: none; }
-.alog-err-badge.sev-error { color: var(--bad); background: color-mix(in srgb, var(--bad) 18%, transparent); }
-.alog-err-badge.sev-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }
-.alog-err-badge.sev-rule { color: var(--muted); background: color-mix(in srgb, var(--muted) 20%, transparent); }
-.alog-err-badge.sev-bug { color: var(--info); background: color-mix(in srgb, var(--info) 22%, transparent); }
-.alog-err-badge.sev-info { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
-.alog-err-title { color: var(--bad); font-weight: 500; }
-.alog-raw-name { margin-bottom: 4px; }
 .alog-mail-badge, .alog-del-badge { font-size: 11px; padding: 0 5px; border-radius: 4px; flex: none; font-weight: 600; }
 .alog-mail-badge { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .alog-del-badge { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
