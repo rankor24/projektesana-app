@@ -96,3 +96,8 @@
 .alog-e.k-error .alog-pre, .alog-e.failed .alog-pre { color: var(--bad); }
 /* a mail call: open the run its message set off (2.30) */
 .alog-jump { flex: none; font-size: 11px; padding: 0 6px; }
+.alog-readable-label { font-weight: 500; color: var(--text); }
+.alog-err-inline.sev-error, .alog-err-inline.sev-bug { color: var(--bad); }
+.alog-err-inline.sev-warn { color: var(--warn); }
+.alog-err-inline.sev-rule, .alog-err-inline.sev-info { color: var(--muted); }
+.warn-mark { color: var(--warn); flex: none; }

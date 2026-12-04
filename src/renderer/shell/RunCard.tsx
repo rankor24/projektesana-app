@@ -2,8 +2,8 @@
 // what came back), each proposed fact with its quote and a link to the page, and what the run changed in the project.
 // Steps and the run box follow konkurss-app src/renderer/screens/ActivityPanel.tsx (Run, Step).
 import { useEffect, useRef, useState } from "react";
-import { changesText, isRunning, KIND_LABEL, lanesOf, type ActKind, type ActStatus, type Activity, type LaneView, type RunSummary } from "../../shared/activity";
-import type { RunRecord } from "../../shared/api";
+import { baseName, changesText, isRunning, KIND_LABEL, lanesOf, TOOLS, type ActKind, type ActStatus, type Activity, type LaneView, type RunSummary } from "../../shared/activity";
+import type { RunRecord, StepRecord } from "../../shared/api";
 import { spanText } from "../../shared/agent-log";
 import { heartbeatState } from "../../shared/log-view";
 import { fmtTokens, usageText } from "../../shared/tokens";
@@ -16,6 +16,8 @@ import { viewerChips } from "../../shared/ui-instruction";
 import { useLoad } from "../ui";
 import { locale, tr } from "../i18n";
 import { openCite } from "../cite";
+import { stepsFromLog } from "./chat-lines";
+import { keptGet, useKept } from "./kept";
 
 const ICON: Record<ActKind | "thinking" | "note" | "confirm" | "error", string> = {
 	read: "▤",
@@ -160,25 +162,27 @@ function Changes({ project, run }: { project: string; run: string }) {
 	);
 }
 
-/** Lines of one run. Stays open while running, then collapses to a compact 1-line summary on completion unless manually toggled. */
-export function RunCard({ lines }: { lines: Activity[]; latest?: boolean }) {
+/**
+ * Lines of one run. Stays open while running, then collapses to a compact 1-line summary on completion unless manually toggled.
+ * `ended`: the window knows the run is over (main's run table dropped it) although the feed has no end line for it (the line was lost or the feed moved on): it is not "running".
+ */
+export function RunCard({ lines, ended = false }: { lines: Activity[]; latest?: boolean; ended?: boolean }) {
 	const start = lines.find((l) => l.kind === "start");
 	const end = lines.find((l) => l.kind === "done" || l.kind === "error");
-	const running = isRunning(lines);
+	const running = isRunning(lines) && !ended;
 	const summary = summaryOf(lines);
-	// a helper's or specialist's lines are its own nested card (LaneCard), not steps of the run
-	const steps = lines.filter((l) => !l.lane && (l.kind === "tool" || l.kind === "thinking" || l.kind === "note" || l.kind === "confirm" || (l.kind === "error" && !!l.text)));
+	// a helper's or specialist's lines are its own nested card (LaneCard), not steps of the run; a step still "running" in a run that is over was cut off with it
+	const steps = lines
+		.filter((l) => !l.lane && (l.kind === "tool" || l.kind === "thinking" || l.kind === "note" || l.kind === "confirm" || (l.kind === "error" && !!l.text)))
+		.map((l) => (!running && l.status === "running" ? { ...l, status: "stopped" as const } : l));
 	const lastStep = steps[steps.length - 1];
 	// a lane still "running" in a run that ended lost its end line (the activity buffer moved on, or the run was stopped): it is not working any more
 	const lanes = lanesOf(lines).map((l) => (!running && l.status === "running" ? { ...l, status: "stopped" as const } : l));
 	const lanesCount = lanes.length;
 
-	// open while it runs, auto-collapse once finished; the person's own open/close wins from then on
-	const [open, setOpen] = useState(running);
-	const touched = useRef(false);
-	useEffect(() => {
-		if (!touched.current) setOpen(running);
-	}, [running]);
+	// open while it runs, auto-collapse once finished; the person's own open/close wins from then on, and is kept when the card is drawn again (a thread switch, a move of the dock)
+	const [pick, setPick] = useKept<boolean | null>(`run:${lines[0].run}:fold`, null);
+	const open = pick ?? running;
 
 	// the clock moves while the run is going, even when no line arrives (a long tool call, a long thought)
 	const [, setTick] = useState(0);
@@ -189,8 +193,8 @@ export function RunCard({ lines }: { lines: Activity[]; latest?: boolean }) {
 	}, [running]);
 	const now = Date.now();
 	const began = start ? Date.parse(start.at) : Date.parse(lines[0].at);
-	const took = (end ? Date.parse(end.at) : now) - began;
 	const lastAt = lines.length ? Date.parse(lines[lines.length - 1].at) : began;
+	const took = (end ? Date.parse(end.at) : running ? now : lastAt) - began;
 	const hb = running ? heartbeatState(lastAt, now) : null;
 
 	// the step list follows its newest line unless the person scrolled up
@@ -208,10 +212,7 @@ export function RunCard({ lines }: { lines: Activity[]; latest?: boolean }) {
 			open={open}
 			onToggle={(e) => {
 				const isOpen = e.currentTarget.open;
-				if (isOpen !== open) {
-					touched.current = true;
-					setOpen(isOpen);
-				}
+				if (isOpen !== open) setPick(isOpen);
 			}}
 		>
 			<summary className="run-head">
@@ -301,7 +302,7 @@ function ViewerChips({ lines }: { lines: Activity[] }) {
  *  Open while it works; folded once done unless the person opened it. */
 export function LaneCard({ lane, runId }: { lane: LaneView; runId: string }) {
 	const running = lane.status === "running";
-	const [open, setOpen] = useState<boolean | null>(null);
+	const [open, setOpen] = useKept<boolean | null>(`lane:${runId}:${lane.id}:fold`, null);
 	const isOpen = open ?? running;
 	const who = lane.agent ? `${lane.agent} · ${lane.label}` : lane.label;
 	return (
@@ -354,8 +355,77 @@ export function LaneCard({ lane, runId }: { lane: LaneView; runId: string }) {
 	);
 }
 
-/** A finished run as the transcript kept it: the card of a run from before the app was restarted (its activity lines are gone). Folded to one line; its helpers inside. */
+/** The steps of finished runs whose record has no step list (older records), read from the run's agent log on the first open and kept for the window's life, by run id. `null`: the log is gone. */
+const pastSteps = new Map<string, StepRecord[] | null>();
+const pastReading = new Set<string>();
+const PAST_KEEP = 80;
+
+function rememberSteps(id: string, steps: StepRecord[] | null) {
+	pastSteps.delete(id);
+	pastSteps.set(id, steps);
+	while (pastSteps.size > PAST_KEEP) {
+		const oldest = pastSteps.keys().next().value;
+		if (oldest === undefined) break;
+		pastSteps.delete(oldest);
+	}
+}
+
+/** One step of a finished run, from the transcript: the same line the live card drew (no clock: the record keeps how long it took, not when). */
+function PastStep({ s }: { s: StepRecord }) {
+	const kind: ActKind = s.tool ? (TOOLS[baseName(s.tool)]?.kind ?? "revit") : "other";
+	const head = (
+		<>
+			<span className="act-ic" aria-hidden>{ICON[kind]}</span>
+			<span className="act-kind">{KIND_LABEL[kind]}</span>
+			<span className="act-msg">{s.label}</span>
+			<Mark status={s.status} />
+			{s.ms !== undefined && <span className="act-t">{duration(s.ms)}</span>}
+		</>
+	);
+	const cls = `act-step k-tool t-${kind} ${s.status}`;
+	if (!s.detail)
+		return (
+			<div className={cls}>
+				<div className="act-sum">{head}</div>
+			</div>
+		);
+	return (
+		<div className={cls}>
+			<details>
+				<summary className="act-sum">{head}</summary>
+				<pre className="act-pre">{s.detail}</pre>
+			</details>
+		</div>
+	);
+}
+
+/**
+ * A finished run as the transcript kept it: the card of a run from before the app was restarted or the thread was opened again (its activity lines are gone).
+ * Same look as the live card: its steps (from the record; an older record's from the run's agent log, read when the card is opened), its helpers, how it ended.
+ * Folded to one line; the fold the person chose is kept.
+ */
 export function PastRunCard({ run }: { run: RunRecord }) {
+	// a card the person opened while the feed still had the run (RunCard's key) stays open when the feed's lines are gone and this card takes over
+	const [open, setOpen] = useKept<boolean>(`past:${run.runId}:fold`, () => keptGet<boolean | null>(`run:${run.runId}:fold`, null) === true);
+	const [, bump] = useState(0);
+	const own = run.stepList?.length ? run.stepList : null;
+	const needLog = !own && run.steps > 0;
+	useEffect(() => {
+		if (!open || !needLog || pastSteps.has(run.runId) || pastReading.has(run.runId)) return;
+		pastReading.add(run.runId);
+		call("agentlog.read", run.runId)
+			.then((log) => {
+				const steps = stepsFromLog(log);
+				rememberSteps(run.runId, steps.length ? steps : null);
+			})
+			.catch(() => rememberSteps(run.runId, null))
+			.finally(() => {
+				pastReading.delete(run.runId);
+				bump((n) => n + 1);
+			});
+	}, [open, needLog, run.runId]);
+	const steps = own ?? (needLog ? pastSteps.get(run.runId) : null) ?? null;
+	const reading = needLog && open && !pastSteps.has(run.runId);
 	const lanes: LaneView[] = run.lanes.map((l) => {
 		const status: ActStatus = l.ok ? "ok" : "failed";
 		return {
@@ -370,7 +440,7 @@ export function PastRunCard({ run }: { run: RunRecord }) {
 		};
 	});
 	return (
-		<details className={`run-card past ${run.ok ? "done" : "failed"}`}>
+		<details className={`run-card past ${run.ok ? "done" : "failed"}`} open={open} onToggle={(e) => e.currentTarget.open !== open && setOpen(e.currentTarget.open)}>
 			<summary className="run-head">
 				{run.ok ? <span className="ok-mark">✓</span> : <span className="bad-mark">✗</span>}
 				<span className="run-title">{tr("Uzdevums")}</span>
@@ -388,15 +458,24 @@ export function PastRunCard({ run }: { run: RunRecord }) {
 					{tr("Žurnāls")} ↗
 				</button>
 			</summary>
-			{lanes.length > 0 ? (
+			{lanes.length > 0 && (
 				<div className="run-lane-cards">
 					{lanes.map((l) => (
 						<LaneCard key={l.id} lane={l} runId={run.runId} />
 					))}
 				</div>
-			) : (
-				<div className="dim small run-foot">{tr("Soļu detaļas ir žurnālā.")}</div>
 			)}
+			{steps && steps.length > 0 ? (
+				<div className="run-steps">
+					{steps.map((st, i) => (
+						<PastStep key={i} s={st} />
+					))}
+				</div>
+			) : reading ? (
+				<div className="dim small run-foot">{tr("ielādē…")}</div>
+			) : lanes.length === 0 ? (
+				<div className="dim small run-foot">{tr("Soļu detaļas ir žurnālā.")}</div>
+			) : null}
 		</details>
 	);
 }

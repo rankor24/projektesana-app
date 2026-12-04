@@ -6,6 +6,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { ProjectRow } from "../shared/api";
 import { call, on } from "./bridge";
 import { AgentDock } from "./shell/AgentDock";
+import { ChatPortal, ChatSlot } from "./shell/ChatHost";
+import { PaneBoundary } from "./shell/PaneBoundary";
 import { startChatStreams } from "./shell/chat-lines";
 import { Rail } from "./shell/Rail";
 import { CommentTools } from "./shell/CommentTools";
@@ -65,9 +67,23 @@ function KeepAlive({ show, children }: { show: boolean; children: ReactNode }) {
 	return <div className={`keep ${show ? "" : "keep-hidden"}`}>{children}</div>;
 }
 
-/** The body of any window: the chat, a panel, or one of the viewer's side panels (9.3). */
-function Body({ id, filter }: { id: string; filter?: string }) {
-	if (id === CHAT) return <AgentDock />;
+/**
+ * The body of any window: the chat, a panel, or one of the viewer's side panels (9.3). Each body has its own error boundary: a panel
+ * that fails to draw shows its error in its own place, with a button to try again, instead of taking the whole window down (the
+ * App-level boundary in main.tsx reloads the window, and a reload loses the chat's live run).
+ */
+function Body({ id, filter, popout }: { id: string; filter?: string; popout?: boolean }) {
+	return (
+		<PaneBoundary label={WINDOW_TITLE[id] ?? id} resetKey={id}>
+			<BodyContent id={id} filter={filter} popout={popout} />
+		</PaneBoundary>
+	);
+}
+
+function BodyContent({ id, filter, popout }: { id: string; filter?: string; popout?: boolean }) {
+	// The chat is drawn once for the whole window (ChatPortal) and only moved into the pane that shows it: a layout action must not
+	// mount a new dock. A pop-out window has no portal (a window of its own, one renderer): it draws the dock itself.
+	if (id === CHAT) return popout ? <AgentDock /> : <ChatSlot />;
 	if (id === TOOLS) return <CommentTools />;
 	if (id === THREADS) return <ThreadsWindow />;
 	if (id in PANEL_TITLE) return <Panel id={id as PanelId} filter={filter} />;
@@ -157,7 +173,7 @@ export function PopOut({ id }: { id: string }) {
 			}
 		});
 	}, [tick]);
-	const body = <Body id={id} filter={windows.get().layout.filters[id]} />;
+	const body = <Body id={id} filter={windows.get().layout.filters[id]} popout />;
 	return (
 		<div className="app popout">
 			<div className="popout-head">
@@ -278,6 +294,8 @@ export function App() {
 			<OpenModelChip />
 			<StatusStrip />
 			<WindowLayer render={body} />
+			{/* the one chat of this window: drawn here for good, shown wherever the layout puts the chat's tab (shell/ChatHost.tsx) */}
+			<ChatPortal />
 			<CommandPalette />
 			<ComparePicker />
 			<ScreenGrab />

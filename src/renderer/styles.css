@@ -219,11 +219,33 @@ tr.click:hover td { background: var(--elev); }
 /* "Citēt": quotes at the head of a user's message, the quotes waiting in the composer, the button over selected chat text, the quoted words lit up */
 .msg-quote { margin: 0 0 6px; padding: 3px 8px; border-left: 2px solid var(--accent); color: var(--muted); font-size: 12.5px; max-height: 6.2em; overflow: hidden; cursor: pointer; }
 .msg-quote:hover { color: var(--text); }
-.quote-strip { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 0; }
-.quote-chip { display: flex; align-items: flex-start; gap: 6px; padding: 3px 4px 3px 8px; border-left: 2px solid var(--accent); font-size: 12px; color: var(--muted); }
-.quote-chip .q { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 3em; overflow: hidden; }
-.quote-pop { position: fixed; z-index: 50; transform: translateX(-50%); }
-.quote-pop button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
+/* Citēt (2.37.1, OpenMausBot): the button under selected text, the card for the quote and the answer, the pills in the composer and under a sent message */
+.cite-source { min-width: 0; }
+.cite-btn { position: fixed; z-index: 1000; display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px 3px 9px; font-size: 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border-strong); box-shadow: 0 4px 14px rgb(0 0 0 / 0.3); }
+.cite-btn kbd { font: inherit; font-size: 10.5px; color: var(--muted); padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; }
+.cite-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cite-pop { position: fixed; z-index: 1000; width: 340px; max-width: calc(100vw - 16px); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 10px 32px rgb(0 0 0 / 0.38); font-size: 12.5px; }
+.cite-pop.wide { width: 400px; }
+.cite-pop-label { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.cite-pop-quote { margin: 0; padding: 4px 8px; border-left: 2px solid var(--accent); color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow: auto; }
+.cite-pop-quote.tall { max-height: 14em; }
+.cite-pop textarea { width: 100%; box-sizing: border-box; min-height: 64px; max-height: 200px; resize: vertical; font: inherit; }
+.cite-pop-answer { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10em; overflow: auto; }
+.cite-pop-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.cite-pop-actions button { font-size: 12px; padding: 3px 10px; }
+.cite-warn { color: var(--warn); font-size: 11.5px; }
+.cite-badge { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; }
+.cite-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 2px 9px; border: 1px solid var(--border); border-left: 2px solid var(--accent); border-radius: 6px; background: var(--elev); font-size: 12px; text-align: left; cursor: pointer; }
+.cite-pill:hover { border-color: var(--border-strong); border-left-color: var(--accent); }
+.cite-pill .q { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-style: italic; }
+.cite-pill .a { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.cite-pill .a.none { color: var(--warn); font-style: italic; }
+.cite-x { flex: none; margin-left: 2px; padding: 0 5px; font-size: 13px; line-height: 1; background: none; border: none; color: var(--muted); cursor: pointer; }
+.cite-x:hover { color: var(--text); }
+.cite-strip { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 12px 0; }
+.sent-cites { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.sent-cite { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding-left: 2px; }
+.sent-cite-answer { padding-left: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 ::highlight(quote-source) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 /* 2.37.0 message tools: a small bar over the message's top right corner on hover (time, Kopēt, Labot, Atkārtot, Atzarot); it takes no room in the chat */
 .msg { position: relative; }
@@ -1457,3 +1479,102 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .ps-topic-body { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 6px 18px; }
 .ps-topic-msg { display: flex; align-items: center; gap: 6px; text-align: left; background: transparent; border-color: transparent; padding: 2px 4px; min-width: 0; }
 .ps-topic-msg:hover { background: var(--elev2); }
+
+/* Flat Work stream inside .chat: flex: none prevents flex-column compression; no overflow:hidden clipping */
+.ws-stream { flex: none; display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; }
+.ws-item { flex: none; min-width: 0; }
+.ws-item.is-change > .ws-row { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.ws-row { display: flex; align-items: baseline; gap: 6px; padding: 2px 5px; border-radius: 5px; font-size: 12px; line-height: 1.4; min-width: 0; }
+.ws-row.can { cursor: pointer; }
+.ws-row.can:hover { background: var(--elev2); }
+.ws-mark { width: 14px; flex: none; text-align: center; font-size: 11.5px; }
+.ws-mark.ok { color: var(--ok); }
+.ws-mark.warn { color: var(--warn); }
+.ws-mark.bad { color: var(--bad); }
+.ws-mark.rule, .ws-mark.muted { color: var(--muted); }
+.ws-tag { font-size: 10.5px; line-height: 15px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); background: var(--elev); color: var(--dim); flex: none; white-space: nowrap; }
+.ws-tag.t-change, .ws-tag.t-revit { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+.ws-tag.t-error, .ws-tag.t-bug { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+.ws-tag.t-warn, .ws-tag.t-thinking { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
+.ws-tag.t-check { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--border)); }
+.ws-tag.t-rule, .ws-tag.t-info { color: var(--muted); }
+.ws-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ws-label { font-weight: 500; color: var(--text); }
+.ws-label.sev-error, .ws-label.sev-bug { color: var(--bad); }
+.ws-label.sev-warn { color: var(--warn); }
+.ws-label.sev-rule, .ws-label.sev-info { color: var(--muted); }
+.ws-sub { color: var(--dim); font-size: 11.5px; }
+.ws-sub.sev-error, .ws-sub.sev-bug { color: var(--bad); }
+.ws-sub.sev-warn { color: var(--warn); }
+.ws-sub.sev-rule, .ws-sub.sev-info { color: var(--muted); }
+.ws-retry { font-size: 11px; color: var(--ok); }
+.ws-dur { font-size: 11px; color: var(--muted); flex: none; white-space: nowrap; margin-left: auto; font-family: var(--mono); }
+.ws-caret { font-size: 11px; color: var(--muted); flex: none; }
+
+.ws-detail { margin: 2px 0 4px 20px; padding: 6px 8px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ws-detail-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; min-width: 0; }
+.ws-detail-sec { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ws-detail-fails { display: flex; flex-direction: column; gap: 4px; padding-bottom: 4px; border-bottom: 1px dashed var(--border); }
+.ws-pre { margin: 0; padding: 5px 7px; border-radius: 4px; background: var(--elev); font-family: var(--mono); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+
+.ws-think { border-left: 2px solid var(--warn); padding: 2px 0 2px 8px; margin: 2px 0; display: flex; flex-direction: column; gap: 2px; }
+.ws-think.can { cursor: pointer; }
+.ws-think-head { display: flex; align-items: center; gap: 6px; }
+.ws-think-preview { font-size: 12px; color: var(--dim); font-style: italic; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ws-think-full { font-size: 12px; color: var(--dim); font-style: italic; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ws-plan-steps { padding: 3px 0 4px 22px; display: flex; flex-direction: column; gap: 2px; }
+.ws-plan-step { display: flex; gap: 6px; font-size: 11.5px; color: var(--dim); }
+.ws-plan-step.st-done { color: var(--muted); text-decoration: line-through; }
+.ws-plan-step.st-doing { color: var(--text); font-weight: 500; }
+.ws-plan-step.st-blocked { color: var(--bad); }
+.ws-plan-st { width: 12px; text-align: center; flex: none; }
+
+.ws-div { flex: none; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); margin: 3px 0; }
+.ws-div::before, .ws-div::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+
+.ws-text { padding: 2px 2px; font-size: 13px; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.ws-lane { margin: 2px 0 2px 10px; border-left: 2px solid var(--accent); padding-left: 6px; min-width: 0; }
+.ws-lane.failed { border-left-color: var(--bad); }
+.ws-lane-body { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 2px 4px; }
+.ws-lane-report { padding: 2px 4px; }
+.ws-lane-report > summary { cursor: pointer; }
+
+.ws-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 11px; color: var(--muted); padding-top: 2px; flex-wrap: wrap; }
+
+/* Humanized batch confirm card */
+.confirm-actions { list-style: none; margin: 4px 0 2px; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.confirm-actions li { padding: 2px 6px; border-radius: 4px; background: var(--bg); border: 1px solid var(--border); }
+.confirm-raw > summary { cursor: pointer; margin-top: 4px; }
+
+/* chat-fix W1-layout */
+/* The one chat dock lives in a host element that is moved into whichever pane shows the chat; while no pane shows it, the host waits in the hidden holder (ChatHost.tsx). */
+.chat-holder { display: none; }
+.chat-host, .chat-slot { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+/* A window body that failed to draw (PaneBoundary.tsx): the error in its own place, the rest of the app goes on. */
+.pane-error { flex: 1; min-width: 0; padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; overflow: auto; }
+.pane-error pre { margin: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bad); font-size: 12px; }
+
+/* chat-fix W4-work-mode */
+/* Work stream: failed attempts kept under the call that went through, cut marks, approvals with every call, notes and the helper's brief. */
+.ws-fails { display: flex; flex-direction: column; gap: 1px; margin: 0 0 1px 20px; border-left: 2px solid color-mix(in srgb, var(--bad) 40%, var(--border)); padding-left: 6px; }
+.ws-failed-row { padding-top: 0; padding-bottom: 0; font-size: 11.5px; color: var(--dim); }
+.ws-cut { font-size: 11px; color: var(--warn); padding: 1px 4px; }
+.ws-lane-brief { padding: 2px 4px; font-size: 11.5px; color: var(--dim); overflow-wrap: anywhere; }
+.ws-confirm-list { margin: 0 0 2px 40px; padding: 0; list-style: disc; font-size: 11.5px; color: var(--dim); }
+.ws-confirm-list li { overflow-wrap: anywhere; }
+.ws-note .ws-sub { overflow-wrap: anywhere; }
+.ws-tag.t-note { color: var(--muted); }
+.ws-text.after { border-top: 1px dashed var(--border); margin-top: 2px; padding-top: 3px; color: var(--dim); }
+.ws-foot button.ghost { padding: 0 4px; }
+
+/* chat-fix W3-renderer-chat */
+/* The app's own small lines in the chat (what it reported after an answer; the brief it wrote to a checked agent, folded): not the agent's words, not the user's. */
+.notice-line { margin: 2px 8px; padding: 2px 8px; border-left: 2px solid var(--border); color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+.notice-line.bad { border-left-color: var(--bad); color: var(--bad); }
+.notice-line.app { border-left-style: dashed; }
+.notice-line.app > summary { cursor: pointer; }
+/* What the agent wrote between its tool calls, in front of the answer in the same bubble: display only, a little quieter than the answer. */
+.msg-notes { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; padding-left: 8px; border-left: 2px solid var(--border); color: var(--dim); }
+/* The saved card of a finished run lists its steps like the live one. */
+.run-card.past .run-steps { max-height: 260px; overflow: auto; }

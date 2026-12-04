@@ -362,11 +362,45 @@ export function taskTitle(prompt: string, templates: readonly { label: string; t
 	return oneLine(line, 90) || "Uzdevums";
 }
 
-/** Lines in the order they happened. A line with a step replaces the earlier line of that run and step. Keeps the last `max`. */
-export function addActivity(list: Activity[], a: Activity, max = 600): Activity[] {
+/** How many lines the feed keeps for all runs together. A budget, not a cut: whole finished runs go first (see `addActivity`). */
+export const ACTIVITY_KEEP = 2400;
+
+/**
+ * Lines in the order they happened. A line with a step replaces the earlier line of that run and step. Past `max` lines the oldest FINISHED
+ * runs leave as a whole, never single lines (a card with its top cut off shows a wrong title, no counters and then "strādā…"), and a run that
+ * is still going is never trimmed. The run the new line belongs to stays too. A run that never ends (its end line lost, a scan that died) would
+ * grow for ever, so past four times `max` the oldest of those go as well.
+ */
+export function addActivity(list: Activity[], a: Activity, max = ACTIVITY_KEEP): Activity[] {
 	const at = a.step ? list.findIndex((x) => x.run === a.run && x.step === a.step) : -1;
 	const next = at >= 0 ? list.map((x, i) => (i === at ? a : x)) : [...list, a];
-	return next.length > max ? next.slice(-max) : next;
+	return next.length > max ? evictRuns(next, max, a.run) : next;
+}
+
+/** Whole runs out of `lines`, oldest first, until it fits `max`: finished runs first, then (only past 4 x max) runs that never ended. `keep` is never dropped. */
+export function evictRuns(lines: Activity[], max: number, keep?: string): Activity[] {
+	const runs = new Map<string, { count: number; ended: boolean }>();
+	for (const l of lines) {
+		const g = runs.get(l.run) ?? { count: 0, ended: false };
+		g.count++;
+		if (l.kind === "done" || l.kind === "error") g.ended = true;
+		runs.set(l.run, g);
+	}
+	const drop = new Set<string>();
+	let total = lines.length;
+	for (const [id, g] of runs) {
+		if (total <= max) break;
+		if (id === keep || !g.ended) continue;
+		drop.add(id);
+		total -= g.count;
+	}
+	for (const [id, g] of runs) {
+		if (total <= max * 4) break;
+		if (id === keep || drop.has(id)) continue;
+		drop.add(id);
+		total -= g.count;
+	}
+	return drop.size ? lines.filter((l) => !drop.has(l.run)) : lines;
 }
 
 /** The lines of each run, runs in the order they started. */
@@ -382,6 +416,44 @@ export function groupRuns(list: Activity[]): { run: string; lines: Activity[] }[
 
 /** A run is going until a line says it is done or failed. */
 export const isRunning = (lines: Activity[]) => lines.length > 0 && !lines.some((l) => l.kind === "done" || l.kind === "error");
+
+/** The conversation a run belongs to: the first of its lines that carries one. The run's own first line may not (a run the user started opens before its first event), so never read `lines[0]` alone. */
+export const runThread = (lines: readonly Activity[]): string | undefined => lines.find((l) => l.who === "agent" && l.thread)?.thread;
+
+/** The agent of a run: the first line that names one (see `runThread`). */
+export const runAgent = (lines: readonly Activity[]): string | undefined => lines.find((l) => l.agent)?.agent;
+
+/** How the run ended, from its newest end line (the app's own text after the end comes as notes and a late error; the run is over from its first end line). */
+export const runEnd = (lines: readonly Activity[]): Activity | null => lines.find((l) => l.kind === "done" || l.kind === "error") ?? null;
+
+/**
+ * What an approval card is, from everything that is known about it. `verdict`: the run's `confirm-<id>` line (main marks it ok / failed when the user answers
+ * through `agent.confirm`); an answer by Auto mode, or a card closed by the run's end, leaves that line "running", so "the run is over" and "main's waiting list
+ * has been read and no longer holds the card" also close it. `listed`: the card is in Gaida tevi right now (shown there, hidden in the chat).
+ * A card that was never in a list and is only seconds old is not "answered": the event reaches the window before the list does.
+ */
+export function confirmState(i: {
+	/** status of the run's `confirm-<id>` activity line, when the feed still has it */
+	verdict?: ActStatus;
+	/** the card itself says it was answered (answered here) and how */
+	answered?: boolean;
+	allow?: boolean;
+	runEnded: boolean;
+	waitingLoaded: boolean;
+	listed: boolean;
+	/** the id has been in main's waiting list at some time in this window */
+	seen: boolean;
+	/** age of the card in ms */
+	age: number;
+}): { answered: boolean; allow?: boolean; pending: boolean } {
+	if (i.verdict === "ok") return { answered: true, allow: true, pending: false };
+	if (i.verdict === "failed") return { answered: true, allow: false, pending: false };
+	if (i.answered) return { answered: true, ...(i.allow !== undefined ? { allow: i.allow } : {}), pending: false };
+	if (i.listed) return { answered: false, pending: true };
+	if (i.runEnded) return { answered: true, pending: false };
+	if (i.waitingLoaded && (i.seen || i.age > 4000)) return { answered: true, pending: false };
+	return { answered: false, pending: false };
+}
 
 export const CHANGE_LABEL: Record<keyof Changes, [string, string]> = {
 	facts: ["fakts ieteikts", "fakti ieteikti"],

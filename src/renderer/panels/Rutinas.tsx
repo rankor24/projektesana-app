@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import type { RoutineInput, RoutinePreview, RoutineRow, RoutineRunRow, RoutineTaskMode } from "../../shared/routine-types";
 import { call, errText } from "../bridge";
-import { ui } from "../state";
+import { openThread } from "../shell/useThreads";
 import { Badge, Empty, Err, useLoad } from "../ui";
 import { locale, tr } from "../i18n";
 
@@ -59,6 +59,7 @@ export function Routines({ projectId }: { projectId: string | null }) {
 				<RoutineCard
 					key={r.id}
 					r={r}
+					scope={scope}
 					agentName={names.get(r.agent) ?? r.agent}
 					onEdit={() => setForm({ id: r.id, name: r.name, agent: r.agent, instruction: r.instruction, when: r.words ?? r.cron, tz: r.tz, taskMode: r.taskMode })}
 					onPause={() => act(call("routines.setPaused", scope, r.id, !(r.paused || r.proposed)))}
@@ -70,7 +71,7 @@ export function Routines({ projectId }: { projectId: string | null }) {
 	);
 }
 
-function RoutineCard({ r, agentName, onEdit, onPause, onRun, onDelete }: { r: RoutineRow; agentName: string; onEdit: () => void; onPause: () => void; onRun: () => void; onDelete: () => void }) {
+function RoutineCard({ r, scope, agentName, onEdit, onPause, onRun, onDelete }: { r: RoutineRow; /** the project of the list (null: the whole app) */ scope: string | null; agentName: string; onEdit: () => void; onPause: () => void; onRun: () => void; onDelete: () => void }) {
 	const idle = r.paused || r.proposed;
 	return (
 		<div className={`text-page routine ${idle ? "idle" : ""}`}>
@@ -111,7 +112,7 @@ function RoutineCard({ r, agentName, onEdit, onPause, onRun, onDelete }: { r: Ro
 							{x.late && <Badge tone="warn">{tr("novēlots")}</Badge>}
 							{x.count ? <span className="dim">×{x.count}</span> : null}
 							<span className="dim grow">{x.note ?? ""}</span>
-							{x.thread && <button className="small ghost" onClick={() => ui.selectThread(x.thread!)}>{tr("sarunā")}</button>}
+							{x.thread && <button className="small ghost" onClick={() => openThread(scope, x.thread!)}>{tr("sarunā")}</button>}
 						</div>
 					))}
 				</details>

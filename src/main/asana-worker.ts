@@ -45,7 +45,7 @@ import {
 } from "../asana/ledger.js";
 import type { AsanaBotTest, AsanaPersonalTask, AsanaQueueRow, AsanaSettings, AsanaState, AsanaStatus } from "../shared/asana-types.js";
 import type { AsanaProjectRow, ChatEntry } from "../shared/api.js";
-import { stripMailTags } from "../shared/a2a.js";
+import { isAnswerPlaceholder, stripMailTags } from "../shared/a2a.js";
 import type { QueueView, RunMeta, Thread } from "../shared/thread-types.js";
 import type { RunEvent } from "../shared/types.js";
 
@@ -87,9 +87,10 @@ const WRITE_RETRY_MS = 5 * 60_000;
 const STATES: AsanaState[] = ["queued", "needs_approval", "running", "waiting_app_confirm", "waiting_human", "done", "failed", "skipped_unmatched", "ignored"];
 
 /** The answer the run gave: the newest assistant line of the thread since the run started. */
-function lastAnswer(history: readonly ChatEntry[], sinceMs: number): string {
+export function lastAnswer(history: readonly ChatEntry[], sinceMs: number): string {
 	// the handoff tags are for the app's chat (shared/a2a.ts): an Asana comment gets the line without the message id
-	return stripMailTags([...history].reverse().find((e) => e.role === "assistant" && !e.kind && Date.parse(e.at) >= sinceMs)?.text ?? "");
+	// a stopped or failed run writes a placeholder line ("(Apturēts pirms atbildes.)") whose record has `end`: that is no answer (a run that wrote its answer and then failed keeps its real answer)
+	return stripMailTags([...history].reverse().find((e) => e.role === "assistant" && !e.kind && !(e.run?.end && isAnswerPlaceholder(e.text)) && Date.parse(e.at) >= sinceMs)?.text ?? "");
 }
 
 export class AsanaWorkerService {

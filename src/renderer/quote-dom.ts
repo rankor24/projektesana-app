@@ -1,14 +1,13 @@
-// The chat's "Citēt": which text of a message is selected (and where to show the button), and the way back from a quote to the words it quotes.
-// Adapted from OpenMausBot src/lib/citations-dom.ts (Apache-2.0; its selection matching comes from T3 Code, MIT): the same text reading of a message
+// The chat's find bar (Ctrl+F) and the way back from a 2.37.0 plain quote ("> …" at the start of a message) to the words it quotes.
+// Citēt itself (2.37.1) lives in citations-dom.ts. Adapted from OpenMausBot src/lib/citations-dom.ts (Apache-2.0): the same text reading of a message
 // (block elements break lines, buttons and fields are skipped), the same whitespace-blind matching, the same CSS highlight with a selection fallback.
-// Messages that may be quoted carry `data-quote-source`; a quote card inside a message (`.msg-quote`) is never read as the message's own text.
-import { cleanQuote } from "../shared/quote";
+// Message text carries `data-citation-source`; a quote card inside a message (`.msg-quote`) is never read as the message's own text.
 
 type TextChunk = { node: Text; start: number; end: number };
 const UNREAD = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript, svg";
 const EXCLUDED = `${UNREAD}, .msg-quote`;
 const BLOCK = "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
-const SOURCE = "[data-quote-source]";
+const SOURCE = "[data-citation-source]";
 
 function readText(root: HTMLElement, excluded = EXCLUDED): { text: string; chunks: TextChunk[] } {
 	const parts: string[] = [];
@@ -42,40 +41,6 @@ function readText(root: HTMLElement, excluded = EXCLUDED): { text: string; chunk
 }
 
 const elementOf = (n: Node): Element | null => (n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement);
-
-/** The first (or last) text node the range really selects: a triple click ends the range at the start of the next block, which is not part of it. */
-function boundary(range: Range, node: Node, last: boolean): Text | null {
-	if (!range.intersectsNode(node)) return null;
-	if (node.nodeType === Node.TEXT_NODE) {
-		const t = node as Text;
-		const start = node === range.startContainer ? range.startOffset : 0;
-		const end = node === range.endContainer ? range.endOffset : t.length;
-		return start < end ? t : null;
-	}
-	for (let c = last ? node.lastChild : node.firstChild; c; c = last ? c.previousSibling : c.nextSibling) {
-		const b = boundary(range, c, last);
-		if (b) return b;
-	}
-	return null;
-}
-
-/** The selected text when it lies inside one quotable message of `root`, with the box of its last line (where the button goes). Null otherwise. */
-export function selectedQuote(root: HTMLElement): { text: string; rect: DOMRect } | null {
-	const sel = window.getSelection();
-	if (!sel || sel.isCollapsed || sel.rangeCount !== 1) return null;
-	const range = sel.getRangeAt(0);
-	const first = boundary(range, range.commonAncestorContainer, false);
-	const last = boundary(range, range.commonAncestorContainer, true);
-	if (!first || !last) return null;
-	const source = elementOf(first)?.closest<HTMLElement>(SOURCE);
-	if (!source || !root.contains(source) || !source.contains(last)) return null;
-	if (elementOf(first)?.closest(EXCLUDED) || elementOf(last)?.closest(EXCLUDED)) return null;
-	const text = cleanQuote(sel.toString());
-	if (!text) return null;
-	const rects = range.getClientRects();
-	const rect = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
-	return { text, rect };
-}
 
 const collapse = (s: string) => s.replace(/\s+/g, " ");
 
@@ -129,12 +94,6 @@ export function highlightQuote(root: HTMLElement | null, quote: string, from?: E
 		return true;
 	}
 	return false;
-}
-
-/** Ctrl+L (Cmd+L on a Mac): the selected chat text becomes a quote, as OpenMausBot does. */
-export function isQuoteShortcut(e: KeyboardEvent): boolean {
-	if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey) return false;
-	return (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l";
 }
 
 /** Find in this conversation (Ctrl+F, 2.37.0): every place the words stand in the messages of `root`, in reading order. Case and runs of spaces do not matter;

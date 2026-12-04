@@ -4,15 +4,27 @@
 // - paired tool call+result rows, grouped subagent lane blocks, directional mail badges, and collapsed Answer previews
 // - live heartbeat footer showing time since last event while a run is active
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Source } from "../../core/model";
 import { clockMs, groupOf, LOG_GROUPS, logMarkdown, matches, spanText, type LogEntry, type LogGroup, type LogKind, type LogRun } from "../../shared/agent-log";
 import { buildLogItems, defaultEntryOpen, firstLine, heartbeatState, mailIdOf, type LaneMode, type LogViewItem } from "../../shared/log-view";
+import { classifyError, describeAction } from "../../shared/work-view";
 import { fmtTokens } from "../../shared/tokens";
 import { call, errText, on } from "../bridge";
 import { tr } from "../i18n";
 import { SplitHandle, useSplit } from "../shell/SplitHandle";
 import { useUi } from "../state";
-import { Empty, Err } from "../ui";
+import { Empty, Err, useLoad } from "../ui";
+import { askedFilter, isNewAsk, markAsked, readView, viewKey, writeScroll, writeView } from "./agent-log-view";
 import "../agent-log.css";
+
+const LOG_MODE_KEY = "projektesana:alog-mode";
+function readLogMode(): "readable" | "raw" {
+	try {
+		return localStorage.getItem(LOG_MODE_KEY) === "raw" ? "raw" : "readable";
+	} catch {
+		return "readable";
+	}
+}
 
 const KIND_LABEL: Record<LogKind, () => string> = {
 	run: () => tr("gājiens"),
@@ -164,6 +176,8 @@ const PairedToolRow = memo(function PairedToolRow({
 	open,
 	onToggle,
 	onJump,
+	readable,
+	resolveSource,
 }: {
 	item: Extract<LogViewItem, { kind: "paired-tool" }>;
 	t0: number;
@@ -172,11 +186,16 @@ const PairedToolRow = memo(function PairedToolRow({
 	onToggle: (key: string, open: boolean) => void;
 	/** a mail call: open the run its message set off (the recipient's work) */
 	onJump?: (messageId: string) => void;
+	readable: boolean;
+	resolveSource?: (id: string) => string | null;
 }) {
 	const [copied, setCopied] = useState(false);
 	const { call: c, result: r } = item;
 	const hasBody = !!(c.text || r?.text);
 	const toolName = c.name ?? c.title;
+	const desc = useMemo(() => (readable ? describeAction(toolName, c.text, r?.text, resolveSource) : null), [readable, toolName, c.text, r?.text, resolveSource]);
+	const classified = useMemo(() => (readable && (r || item.failed) ? classifyError(toolName, r?.text, r?.ok) : null), [readable, r, item.failed, toolName]);
+	const isErr = item.failed || (!!classified && classified.severity !== "info");
 	const doCopy = async (ev: React.MouseEvent) => {
 		ev.stopPropagation();
 		const text = [`[${clockMs(c.at)}] ${toolName}`, c.text ? `Input:\n${c.text}` : "", r?.text ? `Result:\n${r.text}` : ""].filter(Boolean).join("\n\n");
@@ -185,7 +204,7 @@ const PairedToolRow = memo(function PairedToolRow({
 		setTimeout(() => setCopied(false), 1200);
 	};
 	return (
-		<div className={`alog-e k-tool ${item.failed ? "failed" : ""} ${item.running ? "running" : ""}`}>
+		<div className={`alog-e k-tool ${isErr ? "failed" : ""} ${item.running ? "running" : ""}`}>
 			<div className={`alog-h ${hasBody ? "can" : ""}`} onClick={hasBody ? () => onToggle(item.key, open) : undefined}>
 				<span className="alog-caret" aria-hidden>{hasBody ? (open ? "▾" : "▸") : ""}</span>
 				<span className="alog-t" title={clockMs(c.at)}>+{spanText(c.at - t0)}</span>
@@ -196,15 +215,31 @@ const PairedToolRow = memo(function PairedToolRow({
 				) : (
 					<span className="alog-gear" aria-hidden>⚙</span>
 				)}
-				<code className="alog-tool-name">{toolName}</code>
-				{item.summary && <span className="alog-title dim">{item.summary}</span>}
-				{!item.summary && <span className="alog-title" />}
+				{readable && desc ? (
+					<span className="alog-title" title={toolName}>
+						<span className="alog-readable-label">{desc.label}</span>
+						{desc.where && <span className="dim"> · {desc.where}</span>}
+						{classified ? (
+							<span className={`alog-err-inline sev-${classified.severity}`}> · {classified.title}</span>
+						) : desc.resultSummary ? (
+							<span className="dim"> · {desc.resultSummary}</span>
+						) : null}
+					</span>
+				) : (
+					<>
+						<code className="alog-tool-name">{toolName}</code>
+						{item.summary && <span className="alog-title dim">{item.summary}</span>}
+						{!item.summary && <span className="alog-title" />}
+					</>
+				)}
 				{item.running ? (
 					<>
 						<span className="spin" aria-label={tr("darbojas")} />
 						<span className="badge dim">{spanText(Math.max(0, now - c.at))}</span>
 					</>
-				) : item.failed ? (
+				) : classified?.severity === "warn" ? (
+					<span className="warn-mark" aria-label={tr("brīdinājums")}>⚠</span>
+				) : isErr ? (
 					<span className="bad-mark" aria-label={tr("neizdevās")}>✗</span>
 				) : (
 					<span className="ok-mark" aria-label={tr("izdevās")}>✓</span>
@@ -257,6 +292,8 @@ const LaneGroupRow = memo(function LaneGroupRow({
 	isOpenKey,
 	onToggle,
 	onJump,
+	readable,
+	resolveSource,
 }: {
 	group: Extract<LogViewItem, { kind: "lane-group" }>;
 	t0: number;
@@ -264,6 +301,8 @@ const LaneGroupRow = memo(function LaneGroupRow({
 	isOpenKey: (key: string, fallback: boolean) => boolean;
 	onToggle: (key: string, open: boolean) => void;
 	onJump?: (messageId: string) => void;
+	readable: boolean;
+	resolveSource?: (id: string) => string | null;
 }) {
 	const open = isOpenKey(group.key, group.running);
 	const who = group.lane.agent ? `${group.lane.agent} · ${group.lane.label}` : group.lane.label;
@@ -286,7 +325,7 @@ const LaneGroupRow = memo(function LaneGroupRow({
 				<div className="alog-lane-items">
 					{group.items.map((sub) =>
 						sub.kind === "paired-tool" ? (
-							<PairedToolRow key={sub.key} item={sub} t0={t0} now={now} open={isOpenKey(sub.key, sub.failed)} onToggle={onToggle} onJump={onJump} />
+							<PairedToolRow key={sub.key} item={sub} t0={t0} now={now} open={isOpenKey(sub.key, sub.failed)} onToggle={onToggle} onJump={onJump} readable={readable} resolveSource={resolveSource} />
 						) : sub.kind === "entry" ? (
 							<Entry key={sub.key} e={sub.entry} t0={t0} open={isOpenKey(sub.key, defaultEntryOpen(sub.entry))} onToggle={onToggle} />
 						) : null,
@@ -311,20 +350,33 @@ function merge(list: LogEntry[], e: LogEntry): LogEntry[] {
 /** `filter`: a run id to show, or `thread:<id>` for the newest run of a thread (the chat's link); an `@<time>` suffix makes the same ask count again. */
 export function AgentLog({ filter }: { filter?: string }) {
 	const { projectId } = useUi();
+	const vkey = viewKey(projectId);
+	// what this panel showed the last time it was drawn (the run picked, the search, the open rows, the scroll): the panel is drawn
+	// only while its tab is in front, so it starts again from this each time (agent-log-view.ts)
+	const [restored] = useState(() => readView(vkey));
 	const [runs, setRuns] = useState<LogRun[]>([]);
 	const [loaded, setLoaded] = useState(false);
 	const [error, setError] = useState<unknown>(null);
-	const [scope, setScope] = useState<"project" | "all">("project");
-	const [runId, setRunId] = useState<string | null>(null);
+	const [scope, setScope] = useState<"project" | "all">(restored?.scope ?? "project");
+	const [runId, setRunId] = useState<string | null>(restored?.runId ?? null);
 	const [entries, setEntries] = useState<LogEntry[]>([]);
-	const [groups, setGroups] = useState<Set<LogGroup>>(() => new Set(LOG_GROUPS));
-	const [lanesOnly, setLanesOnly] = useState(false);
+	const [groups, setGroups] = useState<Set<LogGroup>>(() => new Set(restored?.groups ?? LOG_GROUPS));
+	const [lanesOnly, setLanesOnly] = useState(restored?.lanesOnly ?? false);
 	// a helper's whole story in one block (default), or in time order with the run's own steps between
-	const [laneMode, setLaneMode] = useState<LaneMode>("grouped");
-	const [query, setQuery] = useState("");
-	const [follow, setFollow] = useState(true);
-	const [mode, setMode] = useState<"default" | "all" | "none">("default");
-	const [flipped, setFlipped] = useState<Record<string, boolean>>({});
+	const [laneMode, setLaneMode] = useState<LaneMode>(restored?.laneMode ?? "grouped");
+	const [query, setQuery] = useState(restored?.query ?? "");
+	const [logMode, setLogMode] = useState<"readable" | "raw">(readLogMode);
+	const setAndSaveLogMode = (m: "readable" | "raw") => {
+		setLogMode(m);
+		try {
+			localStorage.setItem(LOG_MODE_KEY, m);
+		} catch {
+			// storage unavailable
+		}
+	};
+	const [follow, setFollow] = useState(restored?.follow ?? true);
+	const [mode, setMode] = useState<"default" | "all" | "none">(restored?.mode ?? "default");
+	const [flipped, setFlipped] = useState<Record<string, boolean>>(restored?.flipped ?? {});
 	const [runsOpen, setRunsOpen] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [note, setNoteRaw] = useState<string | null>(null);
@@ -387,14 +439,15 @@ export function AgentLog({ filter }: { filter?: string }) {
 
 	const shown = useMemo(() => (scope === "all" ? runs : runs.filter((r) => r.projectId === projectId)), [runs, scope, projectId]);
 
-	const asked = useRef<string | undefined>(undefined);
+	// the ask is remembered outside the panel: the layout keeps the chat's last "open this run" for as long as the panel is open, and a
+	// panel that is drawn again (moved, floated, its tab in front again) must not let that old ask replace the run the user picked since
 	useEffect(() => {
 		if (!loaded) return;
-		if (filter && asked.current !== filter) {
+		if (filter && isNewAsk(filter, askedFilter())) {
 			const want = filter.replace(/@\d+$/, "");
 			const wanted = want.startsWith("thread:") ? runs.find((r) => r.threadId === want.slice(7))?.runId : runs.some((r) => r.runId === want) ? want : undefined;
 			if (wanted) {
-				asked.current = filter;
+				markAsked(filter);
 				if (wanted !== runId) setRunId(wanted);
 				return;
 			}
@@ -404,9 +457,18 @@ export function AgentLog({ filter }: { filter?: string }) {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [loaded, filter, runs.length, scope, projectId]);
 
+	// the rows the user opened stay while the panel comes back to the run it had; any other run starts with its own defaults
+	const rowsOf = useRef(restored?.runId ?? null);
+	// where the entries were scrolled to, given back once they are drawn (only when the user was reading, not following the end)
+	const scrollBack = useRef<number | null>(restored && !restored.follow ? restored.scrollTop : null);
 	useEffect(() => {
 		setEntries([]);
-		setFlipped({});
+		if (rowsOf.current === null || rowsOf.current !== runId) {
+			setFlipped({});
+			scrollBack.current = null;
+			writeScroll(vkey, 0);
+		}
+		rowsOf.current = null;
 		if (!runId) return;
 		let live = true;
 		call("agentlog.read", runId)
@@ -418,6 +480,10 @@ export function AgentLog({ filter }: { filter?: string }) {
 	}, [runId]);
 
 	const run = runs.find((r) => r.runId === runId) ?? null;
+	const srcProj = run?.projectId ?? projectId;
+	const sourcesLoad = useLoad(() => (srcProj ? call("sources.list", srcProj) : Promise.resolve([] as Source[])), [srcProj]);
+	const sourceMap = useMemo(() => new Map((sourcesLoad.data ?? []).map((s) => [s.id, s.title] as const)), [sourcesLoad.data]);
+	const resolveSource = useCallback((id: string) => sourceMap.get(id) ?? null, [sourceMap]);
 	const isRunActive = run?.status === "running";
 
 	useEffect(() => {
@@ -482,6 +548,27 @@ export function AgentLog({ filter }: { filter?: string }) {
 		const el = scrollRef.current;
 		if (follow && el) el.scrollTop = el.scrollHeight;
 	}, [entries, follow, items.length]);
+
+	// the old position is waited for a few seconds at most: later growth of the list must not pull a reader back to it
+	useEffect(() => {
+		const t = setTimeout(() => (scrollBack.current = null), 5000);
+		return () => clearTimeout(t);
+	}, []);
+	useEffect(() => {
+		const el = scrollRef.current;
+		const want = scrollBack.current;
+		if (want === null || !el || items.length === 0) return;
+		// the entries may still be arriving: wait until the box is tall enough to scroll there
+		if (el.scrollHeight - el.clientHeight < want) return;
+		scrollBack.current = null;
+		el.scrollTop = want;
+	}, [items.length]);
+
+	// every change of what the panel shows is written out, for the next time it is drawn
+	useEffect(() => {
+		const prev = readView(vkey);
+		writeView(vkey, { runId, scope, groups: [...groups], lanesOnly, laneMode, query, follow, mode, flipped, scrollTop: prev?.runId === runId ? prev.scrollTop : 0 });
+	}, [vkey, runId, scope, groups, lanesOnly, laneMode, query, follow, mode, flipped]);
 
 	const toggle = useCallback((key: string, cur: boolean) => setFlipped((f) => ({ ...f, [key]: !cur })), []);
 	const toggleGroup = (g: LogGroup) =>
@@ -576,6 +663,10 @@ export function AgentLog({ filter }: { filter?: string }) {
 			<Err error={error ? errText(error) : null} />
 			{!wide && narrowPicker}
 			<div className="alog-toolbar">
+				<div className="view-toggle mini" title={tr("Lasāms: darbības parastā valodā. Izejdati: neapstrādātie rīku nosaukumi un argumenti.")}>
+					<button className={logMode === "readable" ? "on" : ""} onClick={() => setAndSaveLogMode("readable")}>{tr("Lasāms")}</button>
+					<button className={logMode === "raw" ? "on" : ""} onClick={() => setAndSaveLogMode("raw")}>{tr("Izejdati")}</button>
+				</div>
 				<input className="alog-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("Meklēt žurnālā…")} aria-label={tr("Meklēt žurnālā…")} />
 				<div className="alog-groups" role="group" aria-label={tr("Ierakstu veidi")}>
 					{LOG_GROUPS.map((g) => (
@@ -631,14 +722,22 @@ export function AgentLog({ filter }: { filter?: string }) {
 				</div>
 				{note && <span className="dim small">{note}</span>}
 			</div>
-			<div className="alog-scroll" ref={scrollRef} onWheel={(e) => e.deltaY < 0 && follow && setFollow(false)}>
+			<div
+				className="alog-scroll"
+				ref={scrollRef}
+				onWheel={(e) => {
+					scrollBack.current = null;
+					if (e.deltaY < 0 && follow) setFollow(false);
+				}}
+				onScroll={(e) => writeScroll(vkey, e.currentTarget.scrollTop)}
+			>
 				{!run && loaded && <Empty title={tr("Izvēlies gājienu")} />}
 				{run && entries.length === 0 && <div className="dim small alog-pad">{tr("ielādē…")}</div>}
 				{items.map((it) =>
 					it.kind === "paired-tool" ? (
-						<PairedToolRow key={it.key} item={it} t0={t0} now={now} open={isOpenKey(it.key, it.failed)} onToggle={toggle} onJump={jumpToMail} />
+						<PairedToolRow key={it.key} item={it} t0={t0} now={now} open={isOpenKey(it.key, it.failed)} onToggle={toggle} onJump={jumpToMail} readable={logMode === "readable"} resolveSource={resolveSource} />
 					) : it.kind === "lane-group" ? (
-						<LaneGroupRow key={it.key} group={it} t0={t0} now={now} isOpenKey={isOpenKey} onToggle={toggle} onJump={jumpToMail} />
+						<LaneGroupRow key={it.key} group={it} t0={t0} now={now} isOpenKey={isOpenKey} onToggle={toggle} onJump={jumpToMail} readable={logMode === "readable"} resolveSource={resolveSource} />
 					) : (
 						<Entry key={it.key} e={it.entry} t0={t0} open={isOpenKey(it.key, defaultEntryOpen(it.entry))} onToggle={toggle} />
 					),

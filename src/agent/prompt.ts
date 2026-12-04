@@ -1,5 +1,6 @@
 import type { Pin } from "../core/model.js";
 import type { FocusItem } from "../shared/api.js";
+import { withoutCitationMarkers } from "../shared/citations.js";
 import { focusText } from "./focus.js";
 import { pinsText } from "./tools/pins.js";
 import { OUTPUT_RULE, WORK_RULE } from "./work-rule.js";
@@ -41,5 +42,6 @@ export function userLine(name: string | undefined): string {
  *  topics (written by code, so a thread that was compacted still knows their ids), then the Fokuss, then the message. */
 export function buildPrompt(pins: Pin[], focus: FocusItem[], text: string, plan = "", topics = ""): string {
 	const p = pinsText(pins);
-	return [p, plan, topics, focusText(focus), text].filter(Boolean).join("\n\n");
+	// the user's words with their citations: the model reads each citation's fallback, never its hidden marker (shared/citations.ts)
+	return [p, plan, topics, focusText(focus), withoutCitationMarkers(text)].filter(Boolean).join("\n\n");
 }

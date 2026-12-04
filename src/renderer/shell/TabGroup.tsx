@@ -3,7 +3,7 @@
 // strip drags the whole group. BIM Crew's windows have a title bar per window; here the title bar is the tab strip.
 import { useEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../icons";
-import { CHAT, canClose, tabIndexAt, TOOLS, type Group, type Side } from "../../shared/layout";
+import { canClose, tabIndexAt, TOOLS, type Group, type Side } from "../../shared/layout";
 import { WINDOW_TITLE, useWindows, windows } from "../windows";
 import { tabRects, track } from "./drag";
 import { tr } from "../i18n";
@@ -67,7 +67,6 @@ export function TabGroup({
 		});
 	};
 
-	const keepChat = group.tabs.includes(CHAT);
 	// many tabs scroll inside their own region (the wheel scrolls them sideways) and the active one is kept in view; the window
 	// buttons are outside that region, so a crowded strip can never push them off the screen
 	const tabsRef = useRef<HTMLDivElement>(null);
@@ -148,9 +147,11 @@ export function TabGroup({
 				</div>
 			</div>
 			<div className="tg-body">
+				{/* Only the tab in front is drawn. The chat tab behind another is not kept here any more: the chat is one dock that lives
+				    outside the panes (ChatHost.tsx) and waits out of sight, with its scroll kept, until its tab is in front again. */}
 				{group.tabs.map((id) =>
-					id === own || (id === CHAT && keepChat) ? (
-						<div key={id} className="tg-pane" style={id === own ? undefined : { display: "none" }}>
+					id === own ? (
+						<div key={id} className="tg-pane">
 							{render(id, layout.filters[id])}
 						</div>
 					) : null,

@@ -8,13 +8,15 @@ import { BPV_ID } from "../../shared/departments";
 import { call, errText } from "../bridge";
 import { tr, trDyn } from "../i18n";
 import { useLoad } from "../ui";
+import { useKept } from "./kept";
 
 export function TeamOffer({ specs, onDone }: { specs: AgentSpec[]; onDone: () => void }) {
 	const settings = useLoad(() => call("settings.get"), []);
 	const [busy, setBusy] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
-	const [later, setLater] = useState(false);
-	const [made, setMade] = useState<string | null>(null);
+	// "Vēlāk" and the line of what the import made stay hidden / shown when the card is drawn again
+	const [later, setLater] = useKept<boolean>("team-offer:later", false);
+	const [made, setMade] = useKept<string | null>("team-offer:made", null);
 	// nothing before the list has loaded (an empty list is not "no team"), and nothing once BPV is there, except the line that says what the import made
 	if (later || specs.length === 0) return null;
 	const hasTeam = specs.some((s) => s.id === BPV_ID);

@@ -31,7 +31,7 @@ const stamp = (iso: string) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso) ? `${
 function markdown(t: Thread, entries: ChatEntry[]): string {
 	const out = [`# ${t.title}`, "", `- Aģents: ${t.agent}`, `- Sākta: ${stamp(t.createdAt)}`, `- Pēdējā darbība: ${stamp(t.lastAt)}`, `- Ziņojumu: ${entries.length}`, ""];
 	for (const e of entries) {
-		const who = e.kind === "compaction" ? "Saspiestās sarunas kopsavilkums" : e.role === "user" ? "Lietotājs" : t.agent;
+		const who = e.kind === "compaction" ? "Saspiestās sarunas kopsavilkums" : e.role === "user" ? (e.from === "app" ? "Lietotne" : "Lietotājs") : t.agent;
 		out.push(`## ${who} · ${stamp(e.at)}`, "");
 		if (e.attachments?.length) out.push(`Pielikumi: ${e.attachments.map((a) => a.name).join(", ")}`, "");
 		out.push(e.text.trimEnd(), "");

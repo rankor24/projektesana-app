@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import type { AgentSpec } from "../../shared/agent-types";
 import { confirmNotes } from "../../shared/confirm-text";
+import { describeBatch } from "../../shared/work-view";
 import type { ExpertRemark } from "../../shared/expert-types";
 import { gateStage } from "../../shared/process-view";
 import { parseEscalation } from "../../shared/escalation";
@@ -12,6 +13,7 @@ import type { WaitingItem } from "../../shared/waiting";
 import { call, errText } from "../bridge";
 import { agentName } from "./useThreads";
 import { tr } from "../i18n";
+import { useKept } from "./kept";
 
 interface Props {
 	items: WaitingItem[];
@@ -39,7 +41,8 @@ export function Waiting({ items, specs, projectId, onConfirm, onOpen }: Props) {
 			</div>
 			{items.map((w, i) => {
 				switch (w.kind) {
-					case "confirm":
+					case "confirm": {
+						const batchDesc = describeBatch(w.tool, w.batch);
 						return (
 							<div key={w.id} className="confirm">
 								<div className="row small">
@@ -47,7 +50,7 @@ export function Waiting({ items, specs, projectId, onConfirm, onOpen }: Props) {
 									<span className={`badge ${w.projectId === projectId ? "dim" : "warn"}`} title={w.projectId === projectId ? tr("Atvērtais projekts") : tr("Cits projekts")}>
 										{w.projectId ?? tr("bez projekta")}
 									</span>
-									<span className="dim">{tr("apstiprini partiju: {tool}", { tool: w.tool })}</span>
+									<span className="dim" title={w.tool}>{tr("apstiprini partiju: {tool}", { tool: batchDesc.summary })}</span>
 									<span className="grow" />
 									{w.projectId === projectId && (
 										<button className="ghost small" onClick={() => onOpen(w.threadId)}>
@@ -55,13 +58,28 @@ export function Waiting({ items, specs, projectId, onConfirm, onOpen }: Props) {
 									)}
 								</div>
 								{confirmNotes(w.batch).map((n, j) => <div key={j} className="confirm-note">{tr(n.text, n.vars)}</div>)}
-								<pre>{w.batch}</pre>
+								{batchDesc.items.length > 0 && (
+									<ul className="confirm-actions">
+										{batchDesc.items.map((it, j) => (
+											<li key={j} title={it.tool}>
+												<span>{it.desc.label}</span>
+												{it.desc.where && <span className="dim small"> · {it.desc.where}</span>}
+											</li>
+										))}
+									</ul>
+								)}
+								{/* the raw batch is the only thing to judge by when the list above could not be made from it */}
+								<details className="confirm-raw" open={batchDesc.items.length === 0}>
+									<summary className="dim small">{tr("Tehniskās detaļas")}</summary>
+									<pre>{w.batch}</pre>
+								</details>
 								<div className="row">
 									<button className="primary" onClick={() => run(onConfirm(w.id, true))}>{tr("Atļaut")}</button>
 									<button onClick={() => run(onConfirm(w.id, false))}>{tr("Noraidīt")}</button>
 								</div>
 							</div>
 						);
+					}
 					case "ask":
 						return <AskCard key={w.id} w={w} specs={specs} current={w.projectId === projectId} onOpen={onOpen} />;
 					case "interrupted":
@@ -108,8 +126,9 @@ export function Waiting({ items, specs, projectId, onConfirm, onOpen }: Props) {
 /** An agent's question (`ask_user`): its options are buttons (one picked, or several for a multi-select question), and a field takes the user's own words.
  *  Atbildēt sends what was picked and written; Aizvērt closes it unanswered (the agent then goes on by its own judgement). The run waits until one of them. */
 function AskCard({ w, specs, current, onOpen }: { w: Extract<WaitingItem, { kind: "ask" }>; specs: AgentSpec[]; current: boolean; onOpen: (threadId: string) => void }) {
-	const [picked, setPicked] = useState<string[][]>(() => w.questions.map(() => []));
-	const [own, setOwn] = useState<string[]>(() => w.questions.map(() => ""));
+	// what was picked and typed stays when the card is drawn again (a thread switch, the dock moved): it is the user's work until main takes the answer
+	const [picked, setPicked] = useKept<string[][]>(`ask:${w.id}:picked`, () => w.questions.map(() => []));
+	const [own, setOwn] = useKept<string[]>(`ask:${w.id}:own`, () => w.questions.map(() => ""));
 	const [busy, setBusy] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
 	const answers = w.questions.map((_, i) => [...picked[i], ...(own[i].trim() ? [own[i].trim()] : [])]);
@@ -234,7 +253,7 @@ const rank = (r: ExpertRemark) => (r.class ? CLASS_ORDER.indexOf(r.class) : CLAS
  *  `state` keeps "still reading" and "could not read" apart from "none open": an empty list approved while loading would send the process past S6. */
 function useRemarkPick(projectId: string, on: boolean, fail: (e: unknown) => void) {
 	const [remarks, setRemarks] = useState<ExpertRemark[]>([]);
-	const [ticked, setTicked] = useState<Set<string>>(new Set());
+	const [ticked, setTicked] = useKept<Set<string>>(`remarks:${projectId}:ticked`, () => new Set<string>());
 	const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
 	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
@@ -303,7 +322,7 @@ function RemarkPick({ pick }: { pick: ReturnType<typeof useRemarkPick> }) {
 function QuestionCard({ w, specs, current, onOpen }: { w: Extract<WaitingItem, { kind: "question" }>; specs: AgentSpec[]; current: boolean; onOpen: (threadId: string) => void }) {
 	const [body, setBody] = useState<string | null>(null);
 	const [threadId, setThreadId] = useState<string | null>(null);
-	const [answer, setAnswer] = useState("");
+	const [answer, setAnswer] = useKept<string>(`question:${w.noteId}:answer`, "");
 	const [err, setErr] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	// BPV's escalation (process §8) carries its options in the body: they become buttons that fill the answer
@@ -408,7 +427,7 @@ function GateCard({ w, current }: { w: Extract<WaitingItem, { kind: "gate" }>; c
 	const stage = gateStage(w.gate);
 	const [body, setBody] = useState<string | null>(null);
 	const [bodyFailed, setBodyFailed] = useState(false);
-	const [comment, setComment] = useState("");
+	const [comment, setComment] = useKept<string>(`gate:${w.projectId}:${w.gate}:${w.noteId}:comment`, "");
 	const [err, setErr] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const pick = useRemarkPick(w.projectId, w.gate === "H5", (e) => setErr(errText(e)));
@@ -465,7 +484,7 @@ function GateCard({ w, current }: { w: Extract<WaitingItem, { kind: "gate" }>; c
 
 /** A stage the process escalated after too many returns: no gate waits, so the user's word is the decision. "Turpināt" is `process.gate` approve, which main accepts on an escalated stage. */
 function EscalatedCard({ w, current }: { w: Extract<WaitingItem, { kind: "escalated" }>; current: boolean }) {
-	const [comment, setComment] = useState("");
+	const [comment, setComment] = useKept<string>(`escalated:${w.projectId}:${w.stage}:comment`, "");
 	const [err, setErr] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	// an escalated S5 is approved like H5: the user also says which remarks S6 has to fix
