@@ -14,7 +14,6 @@ import { tr } from "../i18n";
 import { SplitHandle, useSplit } from "../shell/SplitHandle";
 import { useUi } from "../state";
 import { Empty, Err, useLoad } from "../ui";
-import { askedFilter, isNewAsk, markAsked, readView, viewKey, writeScroll, writeView } from "./agent-log-view";
 import "../agent-log.css";
 
 const LOG_MODE_KEY = "projektesana:alog-mode";
@@ -350,21 +349,17 @@ function merge(list: LogEntry[], e: LogEntry): LogEntry[] {
 /** `filter`: a run id to show, or `thread:<id>` for the newest run of a thread (the chat's link); an `@<time>` suffix makes the same ask count again. */
 export function AgentLog({ filter }: { filter?: string }) {
 	const { projectId } = useUi();
-	const vkey = viewKey(projectId);
-	// what this panel showed the last time it was drawn (the run picked, the search, the open rows, the scroll): the panel is drawn
-	// only while its tab is in front, so it starts again from this each time (agent-log-view.ts)
-	const [restored] = useState(() => readView(vkey));
 	const [runs, setRuns] = useState<LogRun[]>([]);
 	const [loaded, setLoaded] = useState(false);
 	const [error, setError] = useState<unknown>(null);
-	const [scope, setScope] = useState<"project" | "all">(restored?.scope ?? "project");
-	const [runId, setRunId] = useState<string | null>(restored?.runId ?? null);
+	const [scope, setScope] = useState<"project" | "all">("project");
+	const [runId, setRunId] = useState<string | null>(null);
 	const [entries, setEntries] = useState<LogEntry[]>([]);
-	const [groups, setGroups] = useState<Set<LogGroup>>(() => new Set(restored?.groups ?? LOG_GROUPS));
-	const [lanesOnly, setLanesOnly] = useState(restored?.lanesOnly ?? false);
+	const [groups, setGroups] = useState<Set<LogGroup>>(() => new Set(LOG_GROUPS));
+	const [lanesOnly, setLanesOnly] = useState(false);
 	// a helper's whole story in one block (default), or in time order with the run's own steps between
-	const [laneMode, setLaneMode] = useState<LaneMode>(restored?.laneMode ?? "grouped");
-	const [query, setQuery] = useState(restored?.query ?? "");
+	const [laneMode, setLaneMode] = useState<LaneMode>("grouped");
+	const [query, setQuery] = useState("");
 	const [logMode, setLogMode] = useState<"readable" | "raw">(readLogMode);
 	const setAndSaveLogMode = (m: "readable" | "raw") => {
 		setLogMode(m);
@@ -374,9 +369,9 @@ export function AgentLog({ filter }: { filter?: string }) {
 			// storage unavailable
 		}
 	};
-	const [follow, setFollow] = useState(restored?.follow ?? true);
-	const [mode, setMode] = useState<"default" | "all" | "none">(restored?.mode ?? "default");
-	const [flipped, setFlipped] = useState<Record<string, boolean>>(restored?.flipped ?? {});
+	const [follow, setFollow] = useState(true);
+	const [mode, setMode] = useState<"default" | "all" | "none">("default");
+	const [flipped, setFlipped] = useState<Record<string, boolean>>({});
 	const [runsOpen, setRunsOpen] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [note, setNoteRaw] = useState<string | null>(null);
@@ -439,15 +434,14 @@ export function AgentLog({ filter }: { filter?: string }) {
 
 	const shown = useMemo(() => (scope === "all" ? runs : runs.filter((r) => r.projectId === projectId)), [runs, scope, projectId]);
 
-	// the ask is remembered outside the panel: the layout keeps the chat's last "open this run" for as long as the panel is open, and a
-	// panel that is drawn again (moved, floated, its tab in front again) must not let that old ask replace the run the user picked since
+	const asked = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		if (!loaded) return;
-		if (filter && isNewAsk(filter, askedFilter())) {
+		if (filter && asked.current !== filter) {
 			const want = filter.replace(/@\d+$/, "");
 			const wanted = want.startsWith("thread:") ? runs.find((r) => r.threadId === want.slice(7))?.runId : runs.some((r) => r.runId === want) ? want : undefined;
 			if (wanted) {
-				markAsked(filter);
+				asked.current = filter;
 				if (wanted !== runId) setRunId(wanted);
 				return;
 			}
@@ -457,18 +451,9 @@ export function AgentLog({ filter }: { filter?: string }) {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [loaded, filter, runs.length, scope, projectId]);
 
-	// the rows the user opened stay while the panel comes back to the run it had; any other run starts with its own defaults
-	const rowsOf = useRef(restored?.runId ?? null);
-	// where the entries were scrolled to, given back once they are drawn (only when the user was reading, not following the end)
-	const scrollBack = useRef<number | null>(restored && !restored.follow ? restored.scrollTop : null);
 	useEffect(() => {
 		setEntries([]);
-		if (rowsOf.current === null || rowsOf.current !== runId) {
-			setFlipped({});
-			scrollBack.current = null;
-			writeScroll(vkey, 0);
-		}
-		rowsOf.current = null;
+		setFlipped({});
 		if (!runId) return;
 		let live = true;
 		call("agentlog.read", runId)
@@ -548,27 +533,6 @@ export function AgentLog({ filter }: { filter?: string }) {
 		const el = scrollRef.current;
 		if (follow && el) el.scrollTop = el.scrollHeight;
 	}, [entries, follow, items.length]);
-
-	// the old position is waited for a few seconds at most: later growth of the list must not pull a reader back to it
-	useEffect(() => {
-		const t = setTimeout(() => (scrollBack.current = null), 5000);
-		return () => clearTimeout(t);
-	}, []);
-	useEffect(() => {
-		const el = scrollRef.current;
-		const want = scrollBack.current;
-		if (want === null || !el || items.length === 0) return;
-		// the entries may still be arriving: wait until the box is tall enough to scroll there
-		if (el.scrollHeight - el.clientHeight < want) return;
-		scrollBack.current = null;
-		el.scrollTop = want;
-	}, [items.length]);
-
-	// every change of what the panel shows is written out, for the next time it is drawn
-	useEffect(() => {
-		const prev = readView(vkey);
-		writeView(vkey, { runId, scope, groups: [...groups], lanesOnly, laneMode, query, follow, mode, flipped, scrollTop: prev?.runId === runId ? prev.scrollTop : 0 });
-	}, [vkey, runId, scope, groups, lanesOnly, laneMode, query, follow, mode, flipped]);
 
 	const toggle = useCallback((key: string, cur: boolean) => setFlipped((f) => ({ ...f, [key]: !cur })), []);
 	const toggleGroup = (g: LogGroup) =>
@@ -722,15 +686,7 @@ export function AgentLog({ filter }: { filter?: string }) {
 				</div>
 				{note && <span className="dim small">{note}</span>}
 			</div>
-			<div
-				className="alog-scroll"
-				ref={scrollRef}
-				onWheel={(e) => {
-					scrollBack.current = null;
-					if (e.deltaY < 0 && follow) setFollow(false);
-				}}
-				onScroll={(e) => writeScroll(vkey, e.currentTarget.scrollTop)}
-			>
+			<div className="alog-scroll" ref={scrollRef} onWheel={(e) => e.deltaY < 0 && follow && setFollow(false)}>
 				{!run && loaded && <Empty title={tr("Izvēlies gājienu")} />}
 				{run && entries.length === 0 && <div className="dim small alog-pad">{tr("ielādē…")}</div>}
 				{items.map((it) =>

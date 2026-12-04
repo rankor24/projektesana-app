@@ -122,22 +122,6 @@ const clampOffset = (v: number): number => (Number.isFinite(v) ? Math.max(0, Mat
 /** The edge column's width: one column of tool icons (their names are in the tooltips). */
 export const EDGE_SIZE = 52;
 export const floatGroups = (l: Layout): Group[] => l.groups.filter((g) => g.place.kind === "float").sort((a, b) => (a.place as FloatPlace).z - (b.place as FloatPlace).z);
-/**
- * The floating groups in the order the layout keeps them, not by height. The window layer draws them in this order and leaves the
- * stacking to each window's z-index: bringing a window to the front must not move its element in the page (a browser resets the
- * scroll of an element that is taken out and put back).
- */
-export const floatGroupsStable = (l: Layout): Group[] => l.groups.filter((g) => g.place.kind === "float");
-/**
- * What a floating group is kept alive by (its React key). The chat's group is always the chat's. Any other is its first tab as the
- * whole layout holds it, not as the open page shows it: a page hides tabs, and a key made from the shown first tab would change
- * with the page and draw the window (and what is in it) anew.
- */
-export function floatKey(full: Layout, shown: Group): string {
-	const first = shown.tabs[0] ?? "";
-	if (shown.tabs.includes(CHAT)) return CHAT;
-	return groupOf(full, first)?.tabs[0] ?? first;
-}
 const topZ = (l: Layout) => l.groups.reduce((m, g) => (g.place.kind === "float" ? Math.max(m, g.place.z) : m), 0);
 
 // ---- geometry ----

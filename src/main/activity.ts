@@ -5,7 +5,6 @@
 // wraps the session's event sink instead of an engine (projektesana has one engine), and it adds what a projektesana run
 // does to the project: the sources it touched and the facts, requirements, pins, notes and Revit batches it wrote.
 // No Electron imports: the sink, the project's sources and the tool levels are injected.
-import { citationPreviewText } from "../shared/citations.js";
 import { randomUUID } from "node:crypto";
 import type { ScanProgress } from "../shared/api.js";
 import { totalLine } from "../core/check-work.js";
@@ -96,19 +95,7 @@ interface Scan {
 const SCAN_PHASE: Record<"walk" | "hash" | "text", string> = { walk: "Apskata mapes", hash: "Pārbauda, kas mainījies", text: "Nolasa tekstu" };
 /** a scan reports every file; the strip needs a few lines a second, not hundreds */
 const SCAN_EVERY_MS = 300;
-/** Runs whose bookkeeping is kept (what a late line of a finished run needs: its steps, its sources). Only finished ones are forgotten; a run that is going never is. */
-const KEEP_RUNS = 200;
-/** Lines kept for a window that subscribes late. Whole finished runs leave first, oldest first (shared/activity.ts addActivity): the runs on the screen are never cut in the middle. */
-const DEFAULT_MAX = 4000;
-/** Forgotten run ids remembered, so a late event of a run whose lines are gone does not open it again as a new, running one. */
-const GONE_KEEP = 5000;
-
-/** What a run that is about to start is for: the text it is titled with and, when the caller knows them, the thread and agent it belongs to. */
-interface Pending {
-	projectId: string | null;
-	prompt: string;
-	meta?: Pick<RunMeta, "agent" | "threadId">;
-}
+const KEEP_RUNS = 40;
 
 const noChanges = (): Changes => ({ facts: 0, requirements: 0, pins: 0, notes: 0, revit: 0 });
 
@@ -135,11 +122,9 @@ export class ActivityLog {
 	private runs = new Map<string, Run>();
 	private scans = new Map<string, Scan>();
 	/** what the next run is about: set by agent.send before the session starts it, taken by its first line */
-	private pending: Pending | null = null;
+	private pending: { projectId: string | null; prompt: string } | null = null;
 	/** the same, keyed by the run it is for: a start that waits in the queue opens its run later, after other runs have opened */
-	private pendingBy = new Map<string, Pending>();
-	/** runs forgotten (finished, and past KEEP_RUNS): nothing of theirs is shown again */
-	private gone = new Set<string>();
+	private pendingBy = new Map<string, { projectId: string | null; prompt: string }>();
 	private now: () => number;
 
 	constructor(private d: ActivityDeps) {
@@ -151,14 +136,10 @@ export class ActivityLog {
 		return [...this.lines];
 	}
 
-	/** agent.send is about to start a run for this project with this text. `meta`: the thread and agent it is for; the run's first line (written when the window's request binds it, before any
-	 *  event could say) carries them, so the run is found under its thread while it works. */
-	begin(projectId: string | null, raw: string, runId?: string, meta?: Pick<RunMeta, "agent" | "threadId">) {
-		// a message with citations is titled by its words and its quotes, never by the hidden markers
-		const prompt = citationPreviewText(raw);
-		const p: Pending = { projectId, prompt, ...(meta ? { meta: { agent: meta.agent, threadId: meta.threadId } } : {}) };
-		if (runId) this.pendingBy.set(runId, p);
-		else this.pending = p;
+	/** agent.send is about to start a run for this project with this text. */
+	begin(projectId: string | null, prompt: string, runId?: string) {
+		if (runId) this.pendingBy.set(runId, { projectId, prompt });
+		else this.pending = { projectId, prompt };
 	}
 
 	/** agent.send refused: no run started. */
@@ -169,7 +150,7 @@ export class ActivityLog {
 
 	/** agent.send returned this run id. Opens the run unless one of its events already did. */
 	bind(runId: string) {
-		if (!this.runs.has(runId) && !this.gone.has(runId)) this.open(runId);
+		if (!this.runs.has(runId)) this.open(runId);
 	}
 
 	/** The user answered a batch confirmation. */
@@ -184,8 +165,6 @@ export class ActivityLog {
 	}
 
 	event(runId: string, e: RunEvent, meta?: RunMeta) {
-		// a run that was forgotten stays forgotten: a late line would open it again as a new run that never ends
-		if (this.gone.has(runId)) return;
 		const r = this.runs.get(runId) ?? this.open(runId, meta);
 		if (meta) r.meta = { agent: meta.agent, threadId: meta.threadId };
 		if (e.type === "text") {
@@ -319,27 +298,19 @@ export class ActivityLog {
 		this.pendingBy.delete(runId);
 		const p = own ?? this.pending;
 		if (!own) this.pending = null;
-		// the event's own meta wins; the one begin() was given is what a run opened by its request (before any event) has
-		const who = meta ?? p?.meta;
-		const r: Run = { id: runId, project: p?.projectId ?? meta?.projectId ?? null, calls: new Map(), anonymous: 0, block: null, summary: { steps: 0, listed: null, sources: [], changes: noChanges() }, titles: null, readOk: new Set(), ended: false, ...(who ? { meta: { agent: who.agent, threadId: who.threadId } } : {}) };
+		const r: Run = { id: runId, project: p?.projectId ?? meta?.projectId ?? null, calls: new Map(), anonymous: 0, block: null, summary: { steps: 0, listed: null, sources: [], changes: noChanges() }, titles: null, readOk: new Set(), ended: false, ...(meta ? { meta: { agent: meta.agent, threadId: meta.threadId } } : {}) };
 		this.runs.set(runId, r);
 		this.prune();
 		this.line(r, "start", p ? taskTitle(p.prompt, this.d.templates) : "Uzdevums", { detail: p?.prompt, ...(p && templateOf(p.prompt, this.d.templates) ? { template: true } : {}) });
 		return r;
 	}
 
-	/** Forget the oldest finished runs; their lines stay in the buffer until newer lines push them out. A run that is going is never forgotten. */
+	/** Forget the oldest finished runs; their lines stay in the buffer until newer lines push them out. */
 	private prune() {
 		if (this.runs.size <= KEEP_RUNS) return;
 		for (const [id, r] of this.runs) {
 			if (this.runs.size <= KEEP_RUNS) break;
-			if (!r.ended) continue;
-			this.runs.delete(id);
-			this.gone.add(id);
-		}
-		for (const id of this.gone) {
-			if (this.gone.size <= GONE_KEEP) break;
-			this.gone.delete(id);
+			if (r.ended) this.runs.delete(id);
 		}
 	}
 
@@ -465,13 +436,11 @@ export class ActivityLog {
 	}
 
 	private line(r: Run, kind: Activity["kind"], text: string, more: Partial<Activity> = {}) {
-		// a finished run whose lines were pushed out of the buffer: a late line (a usage count, the app's note) would be its only line, and the run would look as if it were going
-		if (r.ended && !this.lines.some((l) => l.run === r.id)) return;
 		this.push(this.mk(r.id, r.project, "agent", kind, text, { ...(r.meta ? { agent: r.meta.agent, thread: r.meta.threadId } : {}), ...more }));
 	}
 
 	private push(a: Activity) {
-		this.lines = addActivity(this.lines, a, this.d.max ?? DEFAULT_MAX);
+		this.lines = addActivity(this.lines, a, this.d.max ?? 600);
 		this.d.send(a);
 	}
 }

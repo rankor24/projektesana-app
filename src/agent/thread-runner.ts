@@ -7,10 +7,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { isContextOverflow, normalizeContext, uuidv7, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { STEP_DETAIL_KEEP, STEP_RECORD_KEEP, type ChatAttachmentRef, type ChatEntry, type ChatMail, type ConfirmRecord, type ContextInfo, type FocusItem, type LaneRecord, type RunRecord, type StepRecord } from "../shared/api.js";
-import { toolLine } from "../shared/activity.js";
-import { redact } from "../shared/agent-log.js";
-import { fmtTokens } from "../shared/tokens.js";
+import type { ChatAttachmentRef, ChatEntry, ChatMail, ContextInfo, FocusItem, LaneRecord, RunRecord } from "../shared/api.js";
 import { autoPowers } from "../shared/auto-mode.js";
 import { findSpec, type AgentSpec } from "../shared/agent-types.js";
 import { LEAD_ID, type IncidentView, type RunMeta, type Thread } from "../shared/thread-types.js";
@@ -141,9 +138,6 @@ export interface RunInput {
 	emit: (e: RunEvent) => void;
 	/** the coordinator routes a batch confirmation to the user */
 	ask: (req: ConfirmRequest) => Promise<boolean>;
-	/** the approval cards this run showed, with their answers: the coordinator adds each card when it shows it and sets `allow` when the user (or Auto mode) answers; a card the run's end closes keeps no
-	 *  `allow`. The runner copies it onto the run's record (RunRecord.confirms) when the answer line is written. */
-	confirms?: ConfirmRecord[];
 	/** the agent's question to the user (`ask_user`, agent/ask-user.ts); absent for a run no one is in (agent mail, Asana): then the tool is not offered */
 	question?: (questions: AskQuestion[]) => Promise<string[][] | null>;
 	/** how many hops of messages brought this run about: 0 for a run the user started */
@@ -196,21 +190,9 @@ export class ThreadRunner {
 
 	/** `more`: the mail that started the run (a request line), the run's record (an answer line). A line with no text and no files is not kept, whatever it carries:
 	 *  an empty assistant line would reach the model as an empty message when the conversation is seeded from the transcript. */
-	private remember(thread: Thread, role: "user" | "assistant", text: string, attachments?: ChatAttachmentRef[], more: { mail?: ChatMail[]; run?: RunRecord; from?: "app" } = {}): boolean {
-		const entry: ChatEntry = { role, text, at: new Date().toISOString(), ...(attachments?.length ? { attachments } : {}), ...(more.mail?.length ? { mail: more.mail } : {}), ...(more.run ? { run: more.run } : {}), ...(more.from ? { from: more.from } : {}) };
-		if (!text.trim() && !attachments?.length) return false;
-		this.store(thread).append(thread.id, entry);
-		return true;
-	}
-
-	/** The window is told the thread changed right after a run's answer line was written (its unread count, and `threads.changed` is where a chat that waits for the line looks again). Never breaks a run. */
-	private announce(thread: Thread): void {
-		try {
-			const t = this.store(thread).get(thread.id);
-			if (t) this.d.onThread?.(t);
-		} catch {
-			// a window already gone, or a store that cannot be read: the line is written, the window finds it at its next read
-		}
+	private remember(thread: Thread, role: "user" | "assistant", text: string, attachments?: ChatAttachmentRef[], more: { mail?: ChatMail[]; run?: RunRecord } = {}) {
+		const entry: ChatEntry = { role, text, at: new Date().toISOString(), ...(attachments?.length ? { attachments } : {}), ...(more.mail?.length ? { mail: more.mail } : {}), ...(more.run ? { run: more.run } : {}) };
+		if (text.trim() || attachments?.length) this.store(thread).append(thread.id, entry);
 	}
 
 	/** The specialist a thread belongs to; null for the lead (and for one removed from the settings). */
@@ -377,28 +359,8 @@ export class ThreadRunner {
 	async run(i: RunInput): Promise<{ ok: boolean; answer: string; confirmedBatches: number }> {
 		const { runId, thread, spec, text, focus, files, signal } = i;
 		const projectId = thread.projectId;
-		// what the run did beside its answer, kept on the answer line (RunRecord): its own steps, and each helper or specialist with its brief, steps and report; and what the chat showed
-		// of it (the text between tool calls, retry and compaction lines, what was said on Stop or an error, what the app said after the answer), so the chat rebuilt from the transcript looks the same
-		let sources: Map<string, string> | null = null;
-		let reloadedSources = false;
-		const sourceTitle = (id: string): string | null => {
-			if (!projectId) return null;
-			const load = () => {
-				try {
-					return new Map(ProjectStore.load(this.d.ctx.projectsDir, projectId).read("sources").map((s) => [s.id, s.title] as const));
-				} catch {
-					return new Map<string, string>();
-				}
-			};
-			// the list is read from disk once, and once more at most when an id is not in it (a source added during the run); an agent that keeps passing paths or deleted ids does not read the file per call
-			sources ??= load();
-			if (!sources.has(id) && !reloadedSources) {
-				reloadedSources = true;
-				sources = load();
-			}
-			return sources.get(id) ?? null;
-		};
-		const record = newTrace(sourceTitle);
+		// what the run did beside its answer, kept on the answer line (RunRecord): its own tool calls, and each helper or specialist with its brief, steps and report
+		const record = { began: Date.now(), steps: 0, lanes: new Map<string, LaneRecord & { began: number }>() };
 		const emit = (e: RunEvent) => {
 			try {
 				noteRun(record, e);
@@ -446,36 +408,6 @@ export class ThreadRunner {
 		};
 		let failed = false;
 		let heldDone = false;
-		// whether Stop had been pressed when the run's work was over (the revision capture after it may be stopped without the run being "stopped"); null while the work goes on
-		let sealedAborted: boolean | null = null;
-		// The run's answer line with its record: written ONCE. When the work is over (and the revision capture after it, when there is one: what the app reports then goes on the same
-		// line), when Stop is pressed (at once, before the window is told, so a history read after the Stop finds it), or at the very end whatever happened. The thread's state is settled
-		// only after this (coordinator.wrapUp runs after run() returns), and `announce` tells the window the line is there.
-		let saved = false;
-		let asked = false;
-		const save = () => {
-			// a run that fell over before the user's line was written (its folder could not be made) leaves no answer line without a request above it
-			if (saved || !asked) return;
-			saved = true;
-			const aborted = sealedAborted ?? signal.aborted;
-			const end = aborted ? ("stopped" as const) : failed ? ("failed" as const) : undefined;
-			try {
-				const run = runRecordOf(runId, record, !failed && !aborted, { ...(end ? { end } : {}), confirms: i.confirms, answer });
-				if (this.remember(thread, "assistant", answerWords(answer, { did: record.steps > 0 || record.lanes.size > 0, aborted, failed }), undefined, { run })) this.announce(thread);
-			} catch (e) {
-				// not written (a store that could not be written): the run's very end tries once more
-				saved = false;
-				throw e;
-			}
-		};
-		// Stop: the line is written inside the abort itself (the coordinator sends its "aborted" event and settles only after that), so a window that rereads the thread then finds it
-		const onStop = () => {
-			try {
-				save();
-			} catch {
-				// a Stop never fails on the line
-			}
-		};
 		// the lane dependencies of the latest attempt (its model, its tools, its locks): what a check turn runs with
 		let lastLaneDeps: LaneDeps | null = null;
 		let batchOpen = false;
@@ -506,8 +438,6 @@ export class ThreadRunner {
 				mkdirSync(runDir, { recursive: true });
 				writeFileSync(join(runDir, "focus.json"), JSON.stringify(focus), "utf8");
 				this.remember(thread, "user", text, files.refs, { mail: i.mail });
-				asked = true;
-				signal.addEventListener("abort", onStop, { once: true });
 				// agent mail is not the user's words: the chat shows it as a mail card above the run's card (also when the thread is on screen as the run starts)
 				if (i.mail?.length) emit({ type: "mail", text, mail: i.mail });
 
@@ -1209,10 +1139,7 @@ ${autoFullText(claudeEngine)}` : "");
 						const before = answer;
 						const fixText = fixBrief(label, r.report, round, max);
 						this.remember(thread, "assistant", before);
-						// the app's own brief to the agent, not the user's words: marked, so a redo or a fork does not count it as a message the user wrote
-						this.remember(thread, "user", fixText, undefined, { from: "app" });
-						// the first answer is a line of its own now; the fix turn's text starts again (what the run's card shows between tool calls belongs to the turn that wrote it)
-						record.said = "";
+						this.remember(thread, "user", fixText);
 						conv = this.conversations.get(thread.id);
 						prompt = fixText;
 						promptTokens = estimateTextTokens(prompt);
@@ -1255,17 +1182,10 @@ ${autoFullText(claudeEngine)}` : "");
 				failed = true;
 				emit({ type: "error", engine: "pi", message: (e as Error).message });
 			} finally {
-				// the run's work is over. Whether Stop had been pressed by now is fixed here (a Stop during the revision capture below does not make the run "stopped"), and the answer
-				// line is written now unless the revision capture is still to come: what the app reports then goes on the same line
-				sealedAborted = signal.aborted;
-				record.sealedAt = Date.now();
-				if (!(!signal.aborted && confirmedBatches > 0 && projectId && this.d.afterBatch)) {
-					try {
-						save();
-					} catch {
-						// retried at the run's very end; a failed write must not hide how the run ended
-					}
-				}
+				// a run that worked (tool calls, helpers) but wrote no answer still keeps its card: its line says so in words, so no empty line ever reaches the model
+				const run = runRecordOf(runId, record, !failed && !signal.aborted);
+				const words = answer.trim() || !run ? answer : signal.aborted ? "(Apturēts pirms atbildes.)" : failed ? "(Gājiens beidzās ar kļūdu pirms atbildes.)" : "(Darbs pabeigts bez teksta atbildes.)";
+				this.remember(thread, "assistant", words, undefined, { run });
 			}
 			// the agent's model edits are done: end the batch hold before afterBatch (revision capture only reads Revit and can wait on a popup)
 			if (batchOpen) {
@@ -1292,13 +1212,6 @@ ${autoFullText(claudeEngine)}` : "");
 				}
 			}
 		} finally {
-			// whatever happened above (a throw in the revision capture, a lock release), the run's line is written; the abort listener goes with the run
-			signal.removeEventListener("abort", onStop);
-			try {
-				save();
-			} catch {
-				// the line is a convenience for the chat after a restart; the run's end goes on without it
-			}
 			stopDialogWatch?.();
 			// the seat first (after afterBatch, which ran above): a throw in endBatch or releaseOwner must not keep the next run off Revit for good
 			this.d.locks.releaseSeat(owner);
@@ -1406,159 +1319,11 @@ ${autoFullText(claudeEngine)}` : "");
 const LANE_BRIEF_KEEP = 600;
 const LANE_REPORT_KEEP = 1500;
 const LANE_TOOLS_KEEP = 40;
-// what the run card and the chat showed beyond the answer is kept with limits: the transcript is one file per conversation and is read whole
-const NOTES_KEEP = 40;
-const NOTE_CHARS = 20_000;
-const NOTICES_KEEP = 40;
-const NOTICE_CHARS = 1000;
-const AFTER_KEEP = 10;
-const CONFIRMS_KEEP = 40;
-const CONFIRM_BATCH_KEEP = 4000;
-const ERROR_KEEP = 4000;
-/** the app's own notes in the text stream start with this marker (the chat draws them as small notices, not as the agent's words) */
-const APP_NOTE = /^\s*\[lietotne\]\s*/i;
 
-/** What one run did, as its events told it: the record the answer line keeps is made from this (`runRecordOf`). Display only, apart from the helpers' reports. */
-export interface RunTrace {
-	began: number;
-	/** the run's own tool calls */
-	steps: number;
-	lanes: Map<string, LaneRecord & { began: number }>;
-	/** the run's own steps in order (the first STEP_RECORD_KEEP); a step with no result yet is in `open` too */
-	stepList: StepRecord[];
-	open: Map<string, { step: StepRecord; began: number }>;
-	/** the text of the model message being written now (a message ends at a `turn` or a `tool`) */
-	said: string;
-	/** the messages that ended before the last one: the text the agent wrote between its tool calls */
-	notes: string[];
-	/** retry lines, compaction lines and the app's notes while the run worked */
-	notices: string[];
-	/** the app's notes after the run's work was over (the revision capture, the room check) */
-	after: string[];
-	error?: string;
-	/** when the run's work was over: what comes after goes to `after` */
-	sealedAt?: number;
-	/** the notice a retry or a compaction start wrote (its place in `notices`): the next one of its kind replaces it while it is still the last notice */
-	live: { at: number; kind: "retry" | "compact" } | null;
-	/** a compaction started and is not over yet (kept apart from `live`, which every other notice resets): a "done" with none open is the Claude SDK's own, which has no start and no transcript line */
-	compacting: boolean;
-	/** the title of a source for a step's words (reading «Title», not an id) */
-	title: (id: string) => string | null;
-}
-
-export function newTrace(title: (id: string) => string | null = () => null): RunTrace {
-	return { began: Date.now(), steps: 0, lanes: new Map(), stepList: [], open: new Map(), said: "", notes: [], notices: [], after: [], live: null, compacting: false, title };
-}
-
-const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
-const safe = (s: string, n: number) => cut(redact(s), n);
-
-/** The message being written is over: what it said becomes a note (unless it is empty). */
-function endMessage(r: RunTrace): void {
-	const t = r.said.trim();
-	r.said = "";
-	if (t && r.notes.length < NOTES_KEEP) r.notes.push(safe(t, NOTE_CHARS));
-}
-
-/**
- * A line the chat shows as a small notice, in the chat's own way: one line per run of retries (the next attempt replaces the last), one per compaction (its end replaces its
- * start), every other note a line of its own. After the run's work the app's notes go to `after`.
- */
-function notice(r: RunTrace, text: string, kind: "retry" | "compact-start" | "compact-end" | "compact-done" | "note"): void {
-	if (r.sealedAt !== undefined) {
-		if (kind === "compact-done") return;
-		if (r.after.length < AFTER_KEEP) r.after.push(safe(text, NOTICE_CHARS));
-		return;
-	}
-	const line = safe(text, NOTICE_CHARS);
-	const open = r.live && r.live.at === r.notices.length - 1 ? r.live : null;
-	if (kind === "compact-done") {
-		if (open?.kind === "compact") r.notices.pop();
-		r.live = null;
-		return;
-	}
-	if (open && ((kind === "retry" && open.kind === "retry") || (kind === "compact-end" && open.kind === "compact"))) {
-		r.notices[open.at] = line;
-		r.live = kind === "retry" ? open : null;
-		return;
-	}
-	if (r.notices.length >= NOTICES_KEEP) return;
-	r.notices.push(line);
-	r.live = kind === "retry" ? { at: r.notices.length - 1, kind: "retry" } : kind === "compact-start" ? { at: r.notices.length - 1, kind: "compact" } : null;
-}
-
-/** Adds one event of the run to its record: its steps, the text it wrote, the notes of the app, and a lane's start, step and end. */
-export function noteRun(r: RunTrace, e: RunEvent): void {
-	switch (e.type) {
-		case "text": {
-			// the app's own notes ride in the text stream: they are notices, not the agent's words
-			for (const part of e.text.split(/(?=\[lietotne\])/i)) {
-				if (APP_NOTE.test(part)) {
-					const note = part.replace(APP_NOTE, "").trim();
-					if (note) notice(r, note, "note");
-				} else if (r.sealedAt === undefined) {
-					r.said += part;
-					// text on the screen between two retries ends the first stretch: the chat starts a new retry line after it (a tool call or a turn draws no line, so they do not)
-					if (part) r.live = null;
-				}
-			}
-			return;
-		}
-		case "turn":
-			endMessage(r);
-			return;
-		case "tool": {
-			endMessage(r);
-			r.steps++;
-			if (r.stepList.length >= STEP_RECORD_KEEP) return;
-			const step: StepRecord = { label: toolLine(e.name, e.detail, r.title).text, tool: e.name, status: "stopped" };
-			r.stepList.push(step);
-			r.open.set(e.id ?? `${e.name}#${r.steps}`, { step, began: Date.now() });
-			return;
-		}
-		case "tool_result": {
-			// the result completes the call it answers; without an id, the newest unfinished call of that tool
-			const key = e.id && r.open.has(e.id) ? e.id : [...r.open.keys()].reverse().find((k) => r.open.get(k)!.step.tool === e.name);
-			const o = key === undefined ? undefined : r.open.get(key);
-			if (!o || key === undefined) return;
-			r.open.delete(key);
-			o.step.status = e.ok ? "ok" : "failed";
-			o.step.ms = Date.now() - o.began;
-			const failure = e.ok ? "" : (e.detail ?? e.output ?? "");
-			if (failure) o.step.detail = safe(failure, STEP_DETAIL_KEEP);
-			return;
-		}
-		case "retry":
-			// what had streamed stays in the chat above the retry line; the next attempt replaces the line
-			endMessage(r);
-			notice(r, `Savienojums pārtrūka (${e.message}). Atkārto ${e.attempt}/${e.of} pēc ${Math.round(e.delayMs / 1000)} s…`, "retry");
-			return;
-		case "compact":
-			// The app's own finished compaction is a line of the transcript itself (its summary), written before this event: only its start (while it is not over) and a failure are
-			// notices. The Claude SDK compacts by itself and sends a "done" with no start and no transcript line: the chat showed "Saruna saspiesta: …", so that one is a notice.
-			if (e.phase === "start") {
-				r.compacting = true;
-				notice(r, `Saruna ir ${fmtTokens(e.before)} tokenu — saspiež vecāko daļu…`, "compact-start");
-			} else if (e.phase === "done") {
-				const own = r.compacting;
-				r.compacting = false;
-				if (own) notice(r, "", "compact-done");
-				else notice(r, `Saruna saspiesta: ${fmtTokens(e.before)} → ≈${fmtTokens(e.after ?? 0)} tokeni`, "note");
-			} else {
-				r.compacting = false;
-				notice(r, `Saspiešana neizdevās, darbs turpinās bez tās: ${e.message ?? ""}`, "compact-end");
-			}
-			return;
-		case "error":
-			// after the run's work an error is the app's report (the revision that was not captured), not the run's own
-			if (r.sealedAt !== undefined) notice(r, e.message, "note");
-			else r.error = safe(e.message, ERROR_KEEP);
-			return;
-		case "lane":
-			break;
-		default:
-			return;
-	}
+/** Adds one event of the run to its record: a tool call of the run itself, or a lane's start, step and end. */
+export function noteRun(r: { steps: number; lanes: Map<string, LaneRecord & { began: number }> }, e: RunEvent): void {
+	if (e.type === "tool") r.steps++;
+	if (e.type !== "lane") return;
 	if (e.phase === "start") {
 		r.lanes.set(e.id, { id: e.id, label: e.label, ...(e.agent ? { agent: e.agent } : {}), ok: false, ...(e.brief ? { brief: e.brief.slice(0, LANE_BRIEF_KEEP) } : {}), tools: [], began: Date.now() });
 		return;
@@ -1574,44 +1339,8 @@ export function noteRun(r: RunTrace, e: RunEvent): void {
 	}
 }
 
-/**
- * The record an answer line keeps: written for every run that started, also one that only talked, was stopped or failed (the chat rebuilt from the transcript then shows
- * what the live chat showed). `answer`: the run's final answer; when there is none, what had streamed of the last message is kept as a note (the line's own text is then
- * a few words, see `answerWords`).
- */
-export function runRecordOf(runId: string, r: RunTrace, ok: boolean, more: { end?: "stopped" | "failed"; confirms?: readonly ConfirmRecord[]; answer?: string } = {}): RunRecord {
-	const notes = [...r.notes];
-	// an answer written, then one more tool call, then an empty end: the message was moved into the notes and the run's answer is the same words: shown once, as the answer
-	const finalWords = (more.answer ?? "").trim() ? safe(more.answer!, NOTE_CHARS).trim() : "";
-	if (notes.length && finalWords && notes[notes.length - 1]!.trim() === finalWords) notes.pop();
-	const partial = r.said.trim();
-	if (!(more.answer ?? "").trim() && partial && notes.length < NOTES_KEEP) notes.push(safe(partial, NOTE_CHARS));
-	const confirms = (more.confirms ?? []).slice(0, CONFIRMS_KEEP).map((c) => ({ id: c.id, tool: c.tool, batch: safe(c.batch, CONFIRM_BATCH_KEEP), ...(c.allow !== undefined ? { allow: c.allow } : {}) }));
-	return {
-		runId,
-		ms: Date.now() - r.began,
-		steps: r.steps,
-		ok,
-		lanes: [...r.lanes.values()].map(({ began: _b, ...l }) => l),
-		...(r.stepList.length ? { stepList: r.stepList.map((s) => ({ ...s })) } : {}),
-		...(more.end ? { end: more.end } : {}),
-		// a stopped run's "error" is only the engine saying it was aborted: the end word says it
-		...(r.error && more.end !== "stopped" ? { error: r.error } : {}),
-		...(notes.length ? { notes } : {}),
-		...(confirms.length ? { confirms } : {}),
-		...(r.notices.length ? { notices: [...r.notices] } : {}),
-		...(r.after.length ? { after: [...r.after] } : {}),
-	};
-}
-
-/**
- * The words of an answer line. No line is ever empty (an empty line would reach the model): a run that did work, was stopped or failed and wrote nothing says how it ended.
- * A plain successful run that did nothing and said nothing gets "" (no line at all, as before): the readers of the last answer (the Asana worker, the routines) must never
- * take an invented sentence for the agent's words.
- */
-export function answerWords(answer: string, o: { did: boolean; aborted: boolean; failed: boolean }): string {
-	if (answer.trim()) return answer;
-	if (o.aborted) return "(Apturēts pirms atbildes.)";
-	if (o.failed) return "(Gājiens beidzās ar kļūdu pirms atbildes.)";
-	return o.did ? "(Darbs pabeigts bez teksta atbildes.)" : "";
+/** The record an answer line keeps, or none when the run did nothing beside its words (no tool call, no helper). */
+export function runRecordOf(runId: string, r: { began: number; steps: number; lanes: Map<string, LaneRecord & { began: number }> }, ok: boolean): RunRecord | undefined {
+	if (r.steps === 0 && r.lanes.size === 0) return undefined;
+	return { runId, ms: Date.now() - r.began, steps: r.steps, ok, lanes: [...r.lanes.values()].map(({ began: _b, ...l }) => l) };
 }

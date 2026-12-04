@@ -134,6 +134,3 @@ export function topicRows(topics: readonly Topic[], ms: readonly Message[]): Top
 
 /** An answer without its handoff tags, for text that leaves the app (an Asana comment): the line stays, the message id goes. */
 export const stripMailTags = (text: string): string => text.replace(/ ⟨m:[A-Za-z0-9_-]+⟩/g, "");
-
-/** The words a stopped or failed run that wrote nothing gets as its answer (agent/thread-runner.ts answerWords): a line that holds no answer. */
-export const isAnswerPlaceholder = (text: string): boolean => /^\((Apturēts|Gājiens beidzās ar kļūdu) pirms atbildes\.\)$/.test(text.trim());

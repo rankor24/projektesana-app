@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AsanaWorkerService, ASANA_KEYS, lastAnswer, type AsanaWorkerDeps } from "../src/main/asana-worker.ts";
+import { AsanaWorkerService, ASANA_KEYS, type AsanaWorkerDeps } from "../src/main/asana-worker.ts";
 import { cleanAsanaSettings, readLedger } from "../src/asana/ledger.ts";
 import { AppSettings } from "../src/main/settings.ts";
 import { buildRegistry } from "../src/main/app-settings/registry.ts";
@@ -322,17 +322,4 @@ test("settings and agents: settings.set never writes asana; the registry keeps k
 	const levelOf = makeLevelOf({}, levels, {});
 	const own = ownTools(Object.keys(levels), levelOf, new Set(), spec, "confirm");
 	for (const t of ["asana_ask_human", "asana_post_comment", "asana_attach_file", "asana_get_task"]) assert.ok(own.includes(t), t);
-});
-
-test("lastAnswer: the placeholder line of a stopped or failed run that wrote nothing is no answer", () => {
-	const at = new Date(Date.UTC(2026, 11, 4, 10, 5, 0)).toISOString();
-	const since = Date.UTC(2026, 11, 4, 10, 0, 0);
-	const real: ChatEntry = { role: "assistant", text: "Pārskats gatavs.", at };
-	const placeholder: ChatEntry = { role: "assistant", text: "(Apturēts pirms atbildes.)", at, run: { runId: "r", ms: 1, steps: 0, ok: false, lanes: [], end: "stopped" } };
-	assert.equal(lastAnswer([real], since), "Pārskats gatavs.");
-	assert.equal(lastAnswer([placeholder], since), "");
-	assert.equal(lastAnswer([real, placeholder], since), "Pārskats gatavs.");
-	// a run that wrote its answer and then failed keeps that answer
-	const failedAfter: ChatEntry = { role: "assistant", text: "Pārskats gatavs.", at, run: { runId: "r2", ms: 1, steps: 1, ok: false, lanes: [], end: "failed" } };
-	assert.equal(lastAnswer([failedAfter], since), "Pārskats gatavs.");
 });

@@ -1,12 +1,10 @@
 // One side of the work area: its dock group (a tab group) with a resize handle on the edge toward the canvas. A collapsed
-// group is a strip of tab names; its bodies stay mounted (display:none) so a panel's own state is not lost. The chat is not one of
-// them: it is one dock for the whole window (ChatHost.tsx) and waits out of sight while its side is collapsed.
+// group is a strip of tab names; its body stays mounted when it holds the chat, so a run in progress is not lost.
 // BIM Crew's App ResizeHandle for the single right-hand dock, here for four sides and a group each.
 import { useRef, type ReactNode } from "react";
 import { followMouse } from "./drag";
 import { clampDock, dockGroup, EDGE_SIZE, edgeGroup, toolsAlone, type DockPlace, type Side } from "../../shared/layout";
 import { WINDOW_TITLE, windows } from "../windows";
-import { PaneHidden } from "./ChatHost";
 import { TabGroup } from "./TabGroup";
 import { useShownLayout } from "./visible";
 import { tr } from "../i18n";
@@ -67,7 +65,7 @@ export function DockArea({ side, render }: { side: Side; render: (id: string, fi
 		}, { cursor: vertical ? "col-resize" : "row-resize" });
 	};
 
-	// one structure for both states, so the group stays mounted when the side is collapsed; PaneHidden tells the chat's slot to let go
+	// one structure for both states, so the group (and the chat in it) stays mounted when the side is collapsed
 	return (
 		<div
 			ref={box}
@@ -85,9 +83,7 @@ export function DockArea({ side, render }: { side: Side; render: (id: string, fi
 				</div>
 			)}
 			<div className="dock-main" style={p.collapsed ? { display: "none" } : undefined}>
-				<PaneHidden.Provider value={!!p.collapsed}>
-					<TabGroup group={g} render={render} mode="dock" />
-				</PaneHidden.Provider>
+				<TabGroup group={g} render={render} mode="dock" />
 			</div>
 			{!p.collapsed && !fit && <div className={`dock-resize dock-resize-${side}`} onMouseDown={startResize} />}
 		</div>

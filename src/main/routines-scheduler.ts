@@ -18,7 +18,7 @@ import { addTask, updateTask } from "../core/tasks.js";
 import type { ProjectStore } from "../core/store.js";
 import type { AgentSpec } from "../shared/agent-types.js";
 import type { ChatEntry } from "../shared/api.js";
-import { isAnswerPlaceholder, stripMailTags } from "../shared/a2a.js";
+import { stripMailTags } from "../shared/a2a.js";
 import type { RoutineInput, RoutineOccurrence, RoutinePreview, RoutineRow, RoutineRunRow } from "../shared/routine-types.js";
 import { LEAD_ID, type QueueView, type Thread } from "../shared/thread-types.js";
 
@@ -290,7 +290,7 @@ export class RoutineService {
 			try {
 				const sinceMs = Date.parse(row.startedAt ?? row.scheduledFor) - 1000;
 				// the handoff tags are for the app's chat (shared/a2a.ts): a task result gets the line without the message id
-				answer = stripMailTags([...this.d.session.threadHistory(row.thread!, projectId)].reverse().find((e) => e.role === "assistant" && !e.kind && !(e.run?.end && isAnswerPlaceholder(e.text)) && Date.parse(e.at) >= sinceMs)?.text ?? "");
+				answer = stripMailTags([...this.d.session.threadHistory(row.thread!, projectId)].reverse().find((e) => e.role === "assistant" && !e.kind && Date.parse(e.at) >= sinceMs)?.text ?? "");
 			} catch {
 				// a thread that cannot be read: the run is closed without an answer
 			}

@@ -4,13 +4,12 @@
 // drawn from the activity feed (main/activity.ts), not from the raw events.
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { Source } from "../../core/model";
-import { confirmState, groupRuns, isRunning } from "../../shared/activity";
+import { groupRuns, isRunning } from "../../shared/activity";
 import { useActivity } from "../activity";
 import { PastRunCard, RunCard } from "./RunCard";
 import { WorkStream } from "./WorkStream";
 import { AnswerText, MailCard, type A2ACtx } from "./A2A";
-import { runSpans, type Line } from "./chat-lines";
-import { addLocal, addSend, addSendToNewLead, answeredOf, convKey, dropSend, extrasOf, loadHistory, noteAnswered, onRunEvent, patchExtras, refsOf, setCitations as setSharedCitations, startChatStreams, useChat } from "./chat-store";
+import { apply, historyLines, placeSteered, runLines, stamp, startChatStreams, startsRun, streamedLines, type Line } from "./chat-lines";
 import { fmtAt, splitNext } from "../../shared/chat-extras";
 import { loadDraft, saveDraft } from "../drafts";
 import { HeldMessage } from "./HeldMessage";
@@ -20,7 +19,7 @@ import { attachBus } from "../attach-bus";
 import { Icon } from "../icons";
 import { Markdown } from "./Markdown";
 import { effectiveMode, focusForSend } from "../../shared/view-context";
-import type { AgentStatus, ContextInfo } from "../../shared/api";
+import type { AgentStatus, ChatAttachmentRef, ContextInfo } from "../../shared/api";
 import { fmtTokens } from "../../shared/tokens";
 import { ACCEPT, pastedFiles, readAttachment, sizeText, type Pending } from "../attach";
 import { call, errText, on } from "../bridge";
@@ -33,14 +32,12 @@ import { bimcraft } from "../preview/IfcView";
 import { parseMention } from "../../shared/mention";
 import { parseEveryone } from "../../shared/everyone";
 import { BPV_ID } from "../../shared/departments";
-import { LEAD_ID } from "../../shared/thread-types";
 import { LaneHead, LaneRows, whyText } from "./Lane";
 import { ProcessStrip } from "./ProcessStrip";
 import { followMouse } from "./drag";
 import { MentionPop, SentNotice, ThreadPanel } from "./ThreadList";
 import { currentWave } from "../../shared/wave";
 import { agentName, mentionOptions, useThreads } from "./useThreads";
-import { useKept } from "./kept";
 import { Waiting } from "./Waiting";
 import { TeamOffer } from "./TeamOffer";
 import { tr } from "../i18n";
@@ -97,16 +94,13 @@ export function AgentDock() {
 			// storage unavailable
 		}
 	};
+	const [lines, setLines] = useState<Line[]>([]);
+	const [runId, setRunId] = useState<string | null>(null);
 	const [text, setText] = useState("");
 	const [err, setErr] = useState<string | null>(null);
-	// the conversation on screen, from the window's store (chat-store.ts): its saved transcript, the runs that are not saved yet, the message waiting in the queue, the composer's files and edit.
-	// Drawn again after a thread switch, a move or a reload of the dock, it shows the same thing.
-	const chat = useChat(viewKey, { projectId, selId: leadPath ? null : selId, threadId: viewId });
-	const { lines } = chat;
-	const viewKeyRef = useRef(viewKey);
-	viewKeyRef.current = viewKey;
-	const viewIdRef = useRef(viewId);
-	viewIdRef.current = viewId;
+	const runRef = useRef<string | null>(null);
+	/** the current run is still waiting in the queue (no event has come yet) */
+	const queuedRef = useRef(false);
 	const [chatEl, setChatEl] = useState<HTMLDivElement | null>(null);
 	/** the chat follows the newest text while the user is at the bottom; scrolled up to read, it stays where they are */
 	const stick = useRef(true);
@@ -114,20 +108,17 @@ export function AgentDock() {
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	/** the message box's own height, set by dragging its top edge up (empty: the two-line default); kept per computer */
 	const [inputH, setInputH] = useState<number | null>(readInputH);
-	// files waiting to go with the next message: pasted screenshots, dropped or picked files (kept per conversation in the store, so a thread switch does not lose them)
-	const pending = chat.extras.pending;
-	const setPending = (fn: (p: Pending[]) => Pending[], key = viewKeyRef.current) => patchExtras(key, (e) => ({ ...e, pending: fn(e.pending) }));
+	// files waiting to go with the next message: pasted screenshots, dropped or picked files
+	const [pending, setPending] = useState<Pending[]>([]);
 	/** citations of chat text ("Citēt"), each with the user's own answer to it, going with the next message; kept when another thread is opened, so a citation can be carried to another agent */
-	const citations = chat.citations;
-	const setCitations = setSharedCitations;
+	const [citations, setCitations] = useState<CitationAttachment[]>([]);
 	/** the cite card was closed with Ctrl+Enter: send once the citation is in */
 	const sendAfterCite = useRef(false);
 	/** scrolled up away from the newest line: the "Uz jaunāko" button shows */
 	const [away, setAway] = useState(false);
-	/** the message box holds an edit of the user's last message: Sūtīt resends it in a branch (threads.redo); `edit.prev` is what the box held before (kept per conversation in the store) */
-	const edit = chat.extras.edit;
-	const editing = edit !== null;
-	const setEdit = (e: { prev: string; text: string | null } | null, key = viewKeyRef.current) => patchExtras(key, (x) => ({ ...x, edit: e }));
+	/** the message box holds an edit of the user's last message: Sūtīt resends it in a branch (threads.redo); `editPrev` is what the box held before */
+	const [editing, setEditing] = useState(false);
+	const editPrev = useRef("");
 	/** the find bar (Ctrl+F): the words, and which find is current (any integer; shown modulo the count) */
 	const [find, setFind] = useState<{ q: string; at: number } | null>(null);
 	const [findCount, setFindCount] = useState(0);
@@ -138,9 +129,15 @@ export function AgentDock() {
 	const [compacting, setCompacting] = useState(false);
 	const acts = useActivity();
 	const runs = useMemo(() => new Map(groupRuns(acts).map((g) => [g.run, g.lines])), [acts]);
+	// the project whose history is on screen, and whether a send is under way (a run then belongs to that send)
+	const [loadedFor, setLoadedFor] = useState<string | undefined>(undefined);
+	/** bumps to read the shown thread again (the one on screen was closed) */
+	const [viewN, setViewN] = useState(0);
 	/** a message went to another agent's thread: where it is, one click away */
 	const [notice, setNotice] = useState<{ agent: string } | null>(null);
 	const [pick, setPick] = useState(0);
+	/** Saruna = the thread on screen; Telpa = what the agents say to each other */
+	const sending = useRef(false);
 
 	// the text is measured a moment after typing stops, not on every key
 	const [typed, setTyped] = useState("");
@@ -162,24 +159,13 @@ export function AgentDock() {
 	const draftKey = useRef(viewKey);
 	/** the text just read from the drafts: putting it in the box is not a change to save */
 	const draftLoaded = useRef<string | null>(null);
-	/** what the box holds is put away for its conversation: an edit in progress keeps its words in the store (the draft stays what the box held before the edit) */
-	const putAway = (key: string) => {
-		const e = extrasOf(key).edit;
-		if (e) {
-			patchExtras(key, (x) => ({ ...x, edit: { prev: e.prev, text: textRef.current } }));
-			saveDraft(key, e.prev);
-		} else {
-			saveDraft(key, textRef.current);
-		}
-	};
 	useEffect(() => {
 		if (draftKey.current !== viewKey) {
-			putAway(draftKey.current);
+			saveDraft(draftKey.current, editing ? editPrev.current : textRef.current);
 			draftKey.current = viewKey;
 		}
-		// back in a conversation with an edit in progress: the edit is in the box again; else the draft
-		const e = extrasOf(viewKey).edit;
-		const d = e ? (e.text ?? e.prev) : loadDraft(viewKey);
+		setEditing(false);
+		const d = loadDraft(viewKey);
 		draftLoaded.current = d;
 		setText(d);
 	}, [viewKey]);
@@ -191,8 +177,6 @@ export function AgentDock() {
 		const t = setTimeout(() => saveDraft(key, text), 300);
 		return () => clearTimeout(t);
 	}, [text, editing]);
-	// the dock goes away (the layout changed, the panel moved): the words typed in the last 300 ms are put away now, not lost with the timer
-	useEffect(() => () => putAway(draftKey.current), []);
 	// the context meter of the conversation on screen: the lead's current one, or any other agent's thread (each has its own text, tools and model)
 	// the answer carries the conversation it is for: after a switch the ring shows nothing until the new thread's numbers come (not the old thread's)
 	const ctxKey = `${projectId}|${leadPath ? "lead" : viewId}`;
@@ -210,12 +194,10 @@ export function AgentDock() {
 		if (!files.length) return;
 		setErr(null);
 		setReading((r) => r + files.length);
-		// the files belong to the conversation they were put into, also when another one is opened while they are read
-		const key = viewKeyRef.current;
 		for (const f of files) {
 			try {
 				const a = await readAttachment(f, limitsRef.current);
-				setPending((p) => [...p, a], key);
+				setPending((p) => [...p, a]);
 			} catch (e) {
 				setErr(errText(e));
 			} finally {
@@ -228,8 +210,6 @@ export function AgentDock() {
 	// Ctrl+V of a screenshot anywhere in the window goes to the chat, unless the paste lands in another text field
 	useEffect(() => {
 		const onPaste = (e: ClipboardEvent) => {
-			// the dock stays mounted while the chat is minimized or behind another tab: a screenshot pasted then is not meant for a chat nobody sees
-			if (inputRef.current && inputRef.current.getClientRects().length === 0) return;
 			const t = e.target as HTMLElement | null;
 			if (t && t !== inputRef.current && (t.closest("input, textarea, select, [contenteditable='true']") || t.isContentEditable)) return;
 			const files = e.clipboardData ? pastedFiles(e.clipboardData) : [];
@@ -241,26 +221,62 @@ export function AgentDock() {
 		return () => document.removeEventListener("paste", onPaste);
 	}, []);
 
-	// the lead's thread is made by its first history read: the list learns of it
+	// conversation of the thread on screen: the lead's current one by `agent.history` as before, any other by `threads.history`
 	useEffect(() => {
-		if (leadPath && chat.loaded && !T.lead) T.reload();
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [leadPath, chat.loaded, T.lead]);
-	// a thing a tool asked of the window (open a panel, show a source) is done once, in the window that shows that conversation; a finished run tells the lists
+		let live = true;
+		// what belongs to the thread that was on screen goes: its lines and its run (a run goes on in main; its lane stays)
+		setLines([]);
+		setLoadedFor(undefined);
+		setErr(null);
+		setNotice(null);
+		runRef.current = null;
+		queuedRef.current = false;
+		setRunId(null);
+		(selId ? call("threads.history", selId, projectId) : call("agent.history", projectId)).then((h) => {
+			if (!live) return;
+			// reading the lead's chat can make its thread in main (first use, or after Jauna saruna): the list learns of it now
+			if (!selId) T.reload();
+			// agent mail stays agent mail (a mail card), and an answer brings back the card of its run (its steps and helpers) from the transcript
+			setLines(h.flatMap(historyLines));
+			setLoadedFor(viewKey);
+		});
+		return () => {
+			live = false;
+		};
+	}, [projectId, selId, viewN]);
+
+	// a run of this thread that is still going (the window reloaded, the thread was opened again mid-run, or a lane was clicked):
+	// show its card and follow its events, so the answer arrives and Apturēt works
+	useEffect(() => {
+		if (loadedFor !== viewKey || runRef.current || sending.current) return;
+		const going = [...runs].find(([, ls]) => ls[0].who === "agent" && ls[0].thread === viewId && isRunning(ls));
+		if (!going) return;
+		const [id] = going;
+		runRef.current = id;
+		setRunId(id);
+		// what the run streamed while this conversation was not on screen comes back with its card. It is read here, in the same step that sets
+		// `runRef`: an event after this point reaches the line list through `apply`, one before it is in the buffer, so no text is doubled or lost.
+		const streamed = streamedLines(id);
+		setLines((ls) => (ls.some((l) => l.kind === "run" && l.runId === id) ? ls : [...ls, ...runLines(id, streamed)]));
+	}, [runs, loadedFor, viewKey, viewId]);
+
 	useEffect(
 		() =>
-			onRunEvent((_run, threadId, event) => {
-				if (threadId !== viewIdRef.current) return;
+			on("agent.event", ({ runId: id, event }) => {
+				if (id !== runRef.current) return;
+				queuedRef.current = false;
+				// a run started to deliver a held message: its card is here already, the message goes above it
+				// a message that streamed in gets the time it first showed (the hover); saved ones carry their own
+				setLines((ls) => stamp(startsRun(event) ? placeSteered(ls, id, event) : apply(ls, event)));
 				if (event.type === "tool_result" && event.ok) runUi(readUi(event.output));
-				if (event.type === "done" || event.type === "error") ui.bump();
+				if (event.type === "done" || event.type === "error") {
+					runRef.current = null;
+					setRunId(null);
+					ui.bump();
+				}
 			}),
 		[],
 	);
-	// what belongs to the conversation that was on screen goes: the note of a message sent to another agent and the composer's error
-	useEffect(() => {
-		setErr(null);
-		setNotice(null);
-	}, [viewKey]);
 
 	// Stick to the bottom: any growth (a new line, a run card filling with steps, streamed text) and any resize of the panel (the text
 	// reflows) scrolls to the end while the user is there. One scroll up past ~60 px lets go; scrolling back down holds again.
@@ -358,8 +374,7 @@ export function AgentDock() {
 
 	const closedView = viewThread?.state === "closed";
 	// the agent is answering in this chat (or its run waits in the queue): a message is held for it, not refused
-	const following = chat.following;
-	const workingHere = !!following || chat.queued || (!!viewId && (T.queue.running.some((r) => r.threadId === viewId) || T.queue.queued.some((q) => q.threadId === viewId && q.state === "queued")));
+	const workingHere = !!runId || (!!viewId && (T.queue.running.some((r) => r.threadId === viewId) || T.queue.queued.some((q) => q.threadId === viewId && q.state === "queued")));
 	const held = viewId ? T.queue.steering.find((m) => m.threadId === viewId) : undefined;
 	const canSend = (text.trim().length > 0 || pending.length > 0 || citations.length > 0) && reading === 0 && !closedView;
 	// dictated words go where the caret was in the message box (the end if it was never clicked), with a space either side as needed;
@@ -423,11 +438,7 @@ export function AgentDock() {
 		// each citation (quote + the user's own answer to it) goes after the user's words, so a routing "@agent" stays first and holding and the transcript carry them
 		const t = composeWithCitations(text, citations);
 		const files = pending;
-		const key = viewKey;
-		// when the message was sent: before any wait, so the transcript's own line (written when the run starts) is never older than it
-		const sentAt = new Date().toISOString();
-		/** the words leave the box that held them: this one, or (when another conversation was opened meanwhile) that conversation's draft */
-		const clearBox = () => (viewKeyRef.current === key ? setText("") : saveDraft(key, ""));
+		sending.current = true;
 		// what the user just sent, and the answer to it, are followed again
 		stick.current = true;
 		try {
@@ -443,16 +454,11 @@ export function AgentDock() {
 				if (!viewId) throw new Error(tr("Nav sarunas, ko labot."));
 				if (files.length) throw new Error(tr("Labotai ziņai pielikumus nevar pievienot: noņem tos vai sūti tos nākamajā ziņā."));
 				const r = await call("threads.redo", viewId, projectId, t, focus);
+				setEditing(false);
 				// what the box held before the edit stays this thread's draft
-				if (viewKeyRef.current === key) setText(edit?.prev ?? "");
-				else saveDraft(key, edit?.prev ?? "");
-				setEdit(null, key);
-				setCitations(() => []);
-				if (r.runId && r.queued) {
-					const queuedSend = { runId: r.runId, text: t, at: sentAt, queued: true };
-					addSend(convKey(projectId, r.threadId, T.lead?.id), queuedSend);
-					if (leadPath || viewThread?.agent === LEAD_ID) addSendToNewLead(projectId, r.threadId, queuedSend);
-				}
+				setText(editPrev.current);
+				editPrev.current = "";
+				setCitations([]);
 				T.select(r.threadId);
 				return;
 			}
@@ -463,9 +469,9 @@ export function AgentDock() {
 			const here = !everyone && m && viewThread && m.agent === viewThread.agent ? m : null;
 			if (m && !here) {
 				await call("agent.send", projectId, t, focus, atts);
-				clearBox();
-				setPending(() => [], key);
-				setCitations(() => []);
+				setText("");
+				setPending([]);
+				setCitations([]);
 				setNotice({ agent: m.agent });
 				T.reload();
 				return;
@@ -475,24 +481,31 @@ export function AgentDock() {
 			if (workingHere && viewId) {
 				const h = await call("threads.hold", viewId, projectId, body, focus, atts);
 				if (h) {
-					clearBox();
-					setPending(() => [], key);
-					setCitations(() => []);
+					setText("");
+					setPending([]);
+					setCitations([]);
 					return;
 				}
 				// the run ended while the message was being prepared: it is sent the normal way below
 			}
-			if (following || chat.queued) throw new Error(tr("Aģents vēl strādā: pagaidi mirkli vai aptur."));
+			if (runId) throw new Error(tr("Aģents vēl strādā: pagaidi mirkli vai aptur."));
 			const r = leadPath ? await call("agent.send", projectId, t, focus, atts) : await call("threads.send", viewId!, projectId, body, focus, atts);
-			// a queued start has the id its run will have; the chat shows the message and "Gaida rindā" from here on, and the same after a thread switch or a reload of the dock
-			const refs = refsOf(files);
-			addSend(key, { runId: r.runId!, text: body, ...(refs.length ? { attachments: refs } : {}), at: sentAt, queued: r.queued });
-			clearBox();
-			setPending(() => [], key);
-			setCitations(() => []);
+			const refs: ChatAttachmentRef[] = files.map((f) => ({ name: f.name, kind: f.kind, thumb: f.thumb }));
+			const user = { kind: "user" as const, text: body, attachments: refs.length ? refs : undefined, at: new Date().toISOString() };
+			// a queued start has the id its run will have; its card says "Gaida rindā" until the first event
+			const id = r.runId!;
+			runRef.current = id;
+			queuedRef.current = r.queued;
+			setRunId(id);
+			setLines((ls) => [...ls, user, { kind: "run", runId: id, queued: r.queued }]);
+			setText("");
+			setPending([]);
+			setCitations([]);
 		} catch (e) {
 			// refused (a file the model cannot take, the agent busy): text and files stay so nothing is lost
 			setErr(errText(e));
+		} finally {
+			sending.current = false;
 		}
 	};
 	// Ctrl+Enter in a cite card: the citation is in the list now, so the message goes with it (OpenMausBot sends on the next render too)
@@ -508,15 +521,7 @@ export function AgentDock() {
 		if (!viewId) return;
 		setErr(null);
 		try {
-			const sentAt = new Date().toISOString();
 			const r = await call("threads.redo", viewId, projectId, null, focusForSend(ui.get().focus, mode, ui.get().view));
-			// a redo that waits in the queue has no start line yet: the branch shows the message and "Gaida rindā" from here
-			const own = lines[lastUser];
-			if (r.runId && r.queued && own?.kind === "user") {
-				const queuedSend = { runId: r.runId, text: own.text, at: sentAt, queued: true };
-				addSend(convKey(projectId, r.threadId, T.lead?.id), queuedSend);
-				if (leadPath || viewThread?.agent === LEAD_ID) addSendToNewLead(projectId, r.threadId, queuedSend);
-			}
 			T.select(r.threadId);
 		} catch (e) {
 			setErr(errText(e));
@@ -534,7 +539,8 @@ export function AgentDock() {
 		}
 	};
 	const startEdit = (t: string) => {
-		if (!editing) setEdit({ prev: text, text: null });
+		if (!editing) editPrev.current = text;
+		setEditing(true);
 		setText(t);
 		setErr(null);
 		requestAnimationFrame(() => {
@@ -544,17 +550,23 @@ export function AgentDock() {
 		});
 	};
 	const cancelEdit = () => {
-		setText(edit?.prev ?? "");
-		setEdit(null);
+		setEditing(false);
+		setText(editPrev.current);
+		editPrev.current = "";
 	};
 	const fillComposer = (t: string) => {
 		setText(t);
 		inputRef.current?.focus();
 	};
 
-	/** a queued start has no events that would end it: the user stopped it, so its message and card leave the chat (only the user's own stop does this; the store keeps it until then) */
+	/** a queued start has no events that would end it: clear it here */
 	const dropQueued = () => {
-		for (const sd of chat.sends) if (sd.queued) dropSend(viewKey, sd.runId);
+		if (!queuedRef.current) return;
+		queuedRef.current = false;
+		setRunId(null);
+		const id = runRef.current;
+		runRef.current = null;
+		setLines((ls) => ls.filter((l) => !(l.kind === "run" && l.runId === id)));
 	};
 	// this thread only; the lanes' Apturēt visu stops everything
 	const stop = () => {
@@ -571,15 +583,12 @@ export function AgentDock() {
 	};
 
 	const compactNow = async () => {
-		if (following || compacting) return;
-		const key = viewKey;
+		if (runId || compacting) return;
 		setErr(null);
 		setCompacting(true);
 		try {
 			const r = viewId && !leadPath ? await call("threads.compact", viewId, projectId) : await call("agent.compact", projectId);
-			// the line is the window's own until the transcript's compaction line is read (then that one replaces it)
-			addLocal(key, { kind: "compact", phase: "done", text: `Saruna saspiesta: ${fmtTokens(r.before)} → ${fmtTokens(r.after)} tokeni` });
-			void loadHistory(key);
+			setLines((ls) => [...ls, { kind: "compact", phase: "done", text: `Saruna saspiesta: ${fmtTokens(r.before)} → ${fmtTokens(r.after)} tokeni` }]);
 		} catch (e) {
 			setErr(errText(e));
 		} finally {
@@ -591,8 +600,7 @@ export function AgentDock() {
 	const answer = async (id: string, allow: boolean) => {
 		try {
 			await T.confirm(id, allow);
-			// answered here: the card shows it at once and keeps showing it (main marks the run's own line a moment later)
-			noteAnswered(id, allow);
+			setLines((ls) => ls.map((l) => (l.kind === "confirm" && l.id === id ? { ...l, answered: true, allow } : l)));
 		} catch (e) {
 			setErr(errText(e));
 		}
@@ -604,7 +612,7 @@ export function AgentDock() {
 			// the thread on screen is gone: back to the lead's current one
 			if (id === viewId) {
 				ui.selectThread(null);
-				void loadHistory(viewKey);
+				setViewN((n) => n + 1);
 			}
 		} catch (e) {
 			setErr(errText(e));
@@ -683,52 +691,6 @@ export function AgentDock() {
 		if (l.kind === "error" && idle && i === retryAt) return { retry: () => void retry() };
 		return undefined;
 	};
-	/** the approval a chat card stands for, from everything the window knows (shared/activity.ts confirmState): the run's own line, the answer given here, the run's end, Gaida tevi */
-	const confirmOf = (l: Extract<Line, { kind: "confirm" }>) => {
-		if (l.answered) return { answered: true, allow: l.allow, pending: false };
-		const feed = l.runId ? runs.get(l.runId) : undefined;
-		const given = answeredOf(l.id);
-		return confirmState({
-			verdict: feed?.find((x) => x.step === `confirm-${l.id}`)?.status,
-			answered: given !== undefined,
-			allow: given,
-			runEnded: !!l.runId && (chat.uncovered.includes(l.runId) || (!!feed && !isRunning(feed))),
-			waitingLoaded: T.waitingLoaded,
-			listed: T.pending(l.id),
-			seen: T.wasListed(l.id),
-			age: l.at ? Date.now() - Date.parse(l.at) : 0,
-		});
-	};
-	// the Darbs view: each run's answer (past the approval and notice lines the history puts between the card and the answer), and the lines WorkStream already draws
-	const spans = useMemo(() => runSpans(lines), [lines]);
-	const renderLine = (l: Line, i: number) => {
-		// the line that carries Retry stays, even when WorkStream already draws its text: a failed run's error is the only line with the button
-		if (dockMode === "work" && spans.hidden.has(i) && i !== retryAt) return null;
-		const answerLine = spans.answerAt.has(i) ? lines[spans.answerAt.get(i)!] : undefined;
-		const answerOf = answerLine?.kind === "assistant" ? answerLine.text : undefined;
-		if (l.kind === "run" || l.kind === "pastRun") {
-			const id = l.kind === "run" ? l.runId : l.run.runId;
-			const feed = runs.get(id);
-			const ended = l.kind === "run" && chat.uncovered.includes(id);
-			if (dockMode === "work" && !(l.kind === "run" && l.queued && !feed))
-				return <WorkStream key={`run-${id}`} runId={id} resolveSource={resolveSource} activityLines={feed} {...(l.kind === "pastRun" ? { pastRun: l.run } : {})} suppressTrailingText={answerOf !== undefined} answerText={answerOf} projectId={projectId} a2a={a2a} />;
-			// the card the feed still has is richer than the saved record (changes to undo, chips): it stays while the feed has the run, under the same key before and after the transcript has the answer
-			if (feed) return <RunCard key={`run-${id}`} lines={feed} ended={ended || l.kind === "pastRun"} latest={id === lastRun} />;
-			if (l.kind === "pastRun") return <PastRunCard key={`run-${id}`} run={l.run} />;
-			return (
-				<div key={`run-${id}`} className="dim small">
-					{l.queued ? whyText(queuedWhy) : ended ? tr("Gājiens beidzies.") : tr("strādā…")}
-				</div>
-			);
-		}
-		if (l.kind === "confirm") {
-			const st = confirmOf(l);
-			// a card that waits for an answer shows once, in Gaida tevi above the chat; it joins the chat when answered
-			if (st.pending) return null;
-			return <ChatLine key={i} line={{ ...l, answered: st.answered, ...(st.allow !== undefined ? { allow: st.allow } : {}) }} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} resolveSource={resolveSource} index={i} />;
-		}
-		return <ChatLine key={i} line={l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} tools={toolsFor(l, i)} assistantParts={assistantParts[i] ?? undefined} showNotes={dockMode === "chat"} resolveSource={resolveSource} index={i} onCite={goToCitation} />;
-	};
 	return (
 		<aside
 			ref={setDockEl}
@@ -769,7 +731,7 @@ export function AgentDock() {
 						<Icon name="terminal" />
 					</button>
 					{/* the ring and compaction of the conversation on screen: the lead's, or any specialist's thread */}
-					{ctx.data && <ContextRing c={ctx.data} busy={!!following || compacting} compacting={compacting} onCompact={compactNow} draft={draftCost} />}
+					{ctx.data && <ContextRing c={ctx.data} busy={!!runId || compacting} compacting={compacting} onCompact={compactNow} draft={draftCost} />}
 					{leadPath && (
 						<button
 							className="icon-btn"
@@ -777,10 +739,8 @@ export function AgentDock() {
 							aria-label={tr("jauna saruna")}
 							onClick={() =>
 								call("agent.reset", projectId).then(() => {
-									// the lead has a new thread: the list learns of it, the chat shows it (the store drops what the old thread had once the new id is known)
 									ui.selectThread(null);
-									T.reload();
-									void loadHistory(viewKey);
+									setViewN((n) => n + 1);
 								})
 							}
 						>
@@ -838,7 +798,7 @@ export function AgentDock() {
 				</div>
 			)}
 			<div className="chat" ref={setChatEl} tabIndex={-1}>
-				{lines.length === 0 && chat.loaded && (
+				{lines.length === 0 && loadedFor === viewKey && (
 					<div className="chat-empty-wrap">
 						<div className="dim small chat-empty">{viewThread && viewThread.agent !== "lead" ? tr("Saruna vēl nav sākta.") : projectId ? tr("Saruna par šo projektu vēl nav sākta.") : tr("nav projekta — saruna bez projekta datiem.")}</div>
 						{(tasks.data ?? []).length > 0 && (
@@ -864,15 +824,36 @@ export function AgentDock() {
 						)}
 					</div>
 				)}
-				{chat.error && (
-					<div className="err err-retry">
-						<span className="grow">{tr("Sarunas vēsturi nevarēja nolasīt: {message}", { message: chat.error })}</span>
-						<button className="ghost small" onClick={() => void loadHistory(viewKey)}>
-							<Icon name="retry" size={12} /> {tr("Mēģināt vēlreiz")}
-						</button>
-					</div>
+				{lines.map((l, i) =>
+					l.kind === "run" ? (
+						dockMode === "work" && !(l.queued && !runs.get(l.runId)) ? (
+							<WorkStream
+								key={l.runId}
+								runId={l.runId}
+								resolveSource={resolveSource}
+								activityLines={runs.get(l.runId)}
+								suppressTrailingText={lines[i + 1]?.kind === "assistant"}
+								a2a={a2a}
+							/>
+						) : runs.get(l.runId) ? (
+							<RunCard key={l.runId} lines={runs.get(l.runId)!} latest={l.runId === lastRun} />
+						) : (
+							<div key={l.runId} className="dim small">{l.queued ? whyText(queuedWhy) : tr("strādā…")}</div>
+						)
+					) : l.kind === "pastRun" && dockMode === "work" ? (
+						<WorkStream
+							key={`past-${l.run.runId}-${i}`}
+							runId={l.run.runId}
+							resolveSource={resolveSource}
+							pastRun={l.run}
+							suppressTrailingText={lines[i + 1]?.kind === "assistant"}
+							a2a={a2a}
+						/>
+					) : l.kind === "confirm" && !l.answered && T.pending(l.id) ? null : (
+						// a card that waits for an answer shows once, in Gaida tevi above the chat; it joins the chat when answered
+						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} tools={toolsFor(l, i)} assistantParts={assistantParts[i] ?? undefined} resolveSource={resolveSource} index={i} onCite={goToCitation} />
+					),
 				)}
-				{lines.map((l, i) => renderLine(l, i))}
 				{held && viewId && (
 					<HeldMessage
 						key={held.at}
@@ -1013,7 +994,7 @@ export function AgentDock() {
 								<span className="lbl">{T.queue.paused ? tr("Turpināt") : tr("Pauzēt")}</span>
 							</button>
 						)}
-						{(following || chat.queued) && (
+						{runId && (
 							<button className="run-btn" onClick={stop} title={tr("Apturēt šo sarunu")}>
 								<Icon name="square" size={13} />
 								<span className="lbl">{tr("Apturēt")}</span>
@@ -1102,7 +1083,6 @@ function ChatLine({
 	a2a,
 	tools,
 	assistantParts,
-	showNotes = true,
 	resolveSource,
 	index = 0,
 	onCite,
@@ -1114,8 +1094,6 @@ function ChatLine({
 	a2a: A2ACtx;
 	tools?: LineTools;
 	assistantParts?: TextOrModelPart[];
-	/** the text the agent wrote between its tool calls, shown in front of the answer (the Darbs view has it in the run's stream) */
-	showNotes?: boolean;
 	resolveSource?: (id: string) => string | null;
 	/** the line's place in the chat: its citation id when it has no time stamp */
 	index?: number;
@@ -1148,27 +1126,21 @@ function ChatLine({
 			</div>
 		);
 	if (l.kind === "assistant") {
-		const body = splitNext(l.text).text.trim();
-		const split = assistantParts ?? splitOpenModelNotices(splitNext(l.text).text);
-		// words the notice splitter left nothing of are still the agent's: shown as written, never an empty line
-		const parts: TextOrModelPart[] = split.length === 0 && body ? [{ kind: "text", text: body }] : split;
-		const notes = showNotes ? (l.notes ?? []) : [];
+		const parts = assistantParts ?? splitOpenModelNotices(splitNext(l.text).text);
 		const hasProse = parts.some((p) => p.kind === "text");
-		if (!hasProse && !l.thinking && notes.length === 0) {
-			const dividers = parts.map((p, idx) =>
-				p.kind === "model-switch" ? (
-					<div key={idx} className="ws-div" title={p.text}>
-						<span>{tr("Atvērtais modelis: {model}", { model: p.model })}</span>
-					</div>
-				) : null,
-			);
-			const chips = tools?.next && tools.onNext ? <NextChips next={tools.next} onNext={tools.onNext} /> : null;
-			return dividers.some(Boolean) || chips ? (
+		if (parts.length === 0 && !l.thinking) return null;
+		if (!hasProse && !l.thinking) {
+			return (
 				<>
-					{dividers}
-					{chips}
+					{parts.map((p, idx) =>
+						p.kind === "model-switch" ? (
+							<div key={idx} className="ws-div" title={p.text}>
+								<span>{tr("Atvērtais modelis: {model}", { model: p.model })}</span>
+							</div>
+						) : null,
+					)}
 				</>
-			) : null;
+			);
 		}
 		return (
 			<div className="msg assistant">
@@ -1177,14 +1149,6 @@ function ChatLine({
 						<summary>{tr("domāšana")}</summary>
 						{l.thinking}
 					</details>
-				)}
-				{/* what the agent wrote between its tool calls: display only, the copied and branched text is the answer */}
-				{notes.length > 0 && (
-					<div className="msg-notes">
-						{notes.map((n, idx) => (
-							<AnswerText key={idx} text={n} ctx={a2a} />
-						))}
-					</div>
 				)}
 				{/* the answer's words are what Citēt reads and Uz avotu finds again */}
 				<div className="cite-source" data-citation-source={citeId} data-citation-thread={thread ?? ""}>
@@ -1214,16 +1178,6 @@ function ChatLine({
 		);
 	if (l.kind === "confirm") return <ConfirmLine l={l} onAnswer={onAnswer} resolveSource={resolveSource} />;
 	if (l.kind === "retry") return <div className="retry">{l.text}</div>;
-	// the app's own small lines: what it reported after an answer, a retry or compaction note, a brief it wrote to an agent (folded: it is not the user's message)
-	if (l.kind === "notice")
-		return l.app ? (
-			<details className="notice-line app">
-				<summary className="dim small">{tr("Lietotnes ziņa aģentam")}</summary>
-				<pre className="act-pre">{l.text}</pre>
-			</details>
-		) : (
-			<div className={`notice-line small${l.bad ? " bad" : ""}`}>{l.text}</div>
-		);
 	if (tools?.retry)
 		return (
 			<div className="err err-retry">
@@ -1341,8 +1295,7 @@ function ConfirmLine({
 	onAnswer: (id: string, allow: boolean) => void;
 	resolveSource?: (id: string) => string | null;
 }) {
-	// the fold the user chose stays when the card is drawn again (a thread switch, the dock moved)
-	const [pick, setPick] = useKept<boolean | null>(`confirm:${l.id}:fold`, null);
+	const [pick, setPick] = useState<boolean | null>(null);
 	const open = pick ?? !l.answered;
 	const batchDesc = useMemo(() => describeBatch(l.tool, l.batch, resolveSource), [l.tool, l.batch, resolveSource]);
 	const badge = l.answered ? (
@@ -1371,7 +1324,7 @@ function ConfirmLine({
 				</ul>
 			)}
 			{open && (
-				<details className="confirm-raw" open={batchDesc.items.length === 0}>
+				<details className="confirm-raw">
 					<summary className="dim small">{tr("Tehniskās detaļas")}</summary>
 					<pre>{l.batch}</pre>
 				</details>

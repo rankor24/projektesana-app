@@ -1,8 +1,8 @@
 // Everything that floats: the floating tab groups, the comment-tools sticker / ear, the strip of minimised windows, and the
 // drop hint while a window is dragged. Docked groups are drawn by the dock areas, not here. Adapted from BIM Crew WindowLayer.tsx.
 import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
-import { earGroup, floatGroupsStable, floatKey, groupOf, snapZones, TOOLS, WORKSPACE_HOST, type EarPlace, type Group, type Side } from "../../shared/layout";
-import { WINDOW_TITLE, useWindows, windows } from "../windows";
+import { earGroup, floatGroups, groupOf, snapZones, TOOLS, WORKSPACE_HOST, type EarPlace, type Group, type Side } from "../../shared/layout";
+import { WINDOW_TITLE, windows } from "../windows";
 import { track, useDragHint, workZone } from "./drag";
 import { FloatingWindow } from "./FloatingWindow";
 import { TabGroup } from "./TabGroup";
@@ -179,8 +179,6 @@ const CommentEar = memo(function CommentEar({ group, hostKey, focused, render }:
 export function WindowLayer({ render }: { render: (id: string, filter?: string) => ReactNode }) {
 	// the page's own windows and the shared ones (B5); the others wait, where they were, for their page
 	const layout = useShownLayout();
-	// the whole layout too: a window is kept alive by its key, and the key must not change with the page (a page hides tabs)
-	const full = useWindows().layout;
 	const ear = earGroup(layout);
 	const earHostKey = (() => {
 		if (!ear || ear.place.kind !== "ear") return "";
@@ -191,10 +189,8 @@ export function WindowLayer({ render }: { render: (id: string, filter?: string) 
 	const minimized = layout.groups.filter((g) => g.place.kind === "min");
 	return (
 		<div className="window-layer">
-			{/* In the order the layout keeps them, not by height: the stacking is each window's z-index, and bringing a window to the
-			    front must not move its element in the page. The key is the chat's for the chat's window (never the first tab of a page). */}
-			{floatGroupsStable(layout).map((g) => (
-				<FloatingWindow key={floatKey(full, g)} group={g} focused={g.tabs.includes(layout.focused ?? "")} render={render} />
+			{floatGroups(layout).map((g) => (
+				<FloatingWindow key={g.tabs[0]} group={g} focused={g.tabs.includes(layout.focused ?? "")} render={render} />
 			))}
 			{ear && <CommentEar group={ear} hostKey={earHostKey} focused={ear.tabs.includes(layout.focused ?? "")} render={render} />}
 			{minimized.length > 0 && (

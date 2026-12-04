@@ -2,12 +2,9 @@
 // Until then it can be edited (Labot) or cancelled (Atcelt). When the run was stopped or failed, the message is kept for the user:
 // Sūtīt sends it now, Labot and Atcelt as before.
 import { useState } from "react";
-import { useKept } from "./kept";
 import type { SteerView } from "../../shared/thread-types";
 import { errText } from "../bridge";
 import { tr } from "../i18n";
-import { composeWithCitations, splitTranscriptCitations } from "../../shared/citations";
-import { SentCitations } from "./CitationUI";
 
 /** What the card says about the message: waits for the agent, or why it will not go by itself. */
 export function heldLine(s: Pick<SteerView, "kept" | "detail">): string {
@@ -31,12 +28,9 @@ export interface HeldActions {
 }
 
 export function HeldMessage({ held, act }: { held: SteerView; act: HeldActions }) {
-	// an edit in progress stays when the card is drawn again (a thread switch, the dock moved)
-	const [editing, setEditing] = useKept<boolean>(`held:${held.threadId}:${held.at}:editing`, false);
-	const [draft, setDraft] = useKept<string>(`held:${held.threadId}:${held.at}:draft`, "");
+	const [editing, setEditing] = useState(false);
+	const [draft, setDraft] = useState("");
 	const [note, setNote] = useState<string | null>(null);
-	// the citations stay with the message: the edit box holds only the user's words, saving puts the citations back after them
-	const cited = splitTranscriptCitations(held.text);
 	const run = async (f: () => Promise<boolean | void>, tooLate?: string) => {
 		setNote(null);
 		try {
@@ -47,7 +41,7 @@ export function HeldMessage({ held, act }: { held: SteerView; act: HeldActions }
 	};
 	const save = () =>
 		run(async () => {
-			const ok = await act.edit(composeWithCitations(draft, cited.citations));
+			const ok = await act.edit(draft);
 			if (ok) setEditing(false);
 			return ok;
 		});
@@ -80,13 +74,12 @@ export function HeldMessage({ held, act }: { held: SteerView; act: HeldActions }
 					}}
 				/>
 			) : (
-				cited.display
+				held.text
 			)}
-			<SentCitations citations={cited.citations} />
 			<div className="held-bar">
 				{editing ? (
 					<>
-						<button className="small primary" disabled={!draft.trim() && held.attachments.length === 0 && cited.citations.length === 0} onClick={() => void save()}>
+						<button className="small primary" disabled={!draft.trim() && held.attachments.length === 0} onClick={() => void save()}>
 							{tr("Saglabāt")}
 						</button>
 						<button className="small ghost" onClick={() => setEditing(false)}>
@@ -103,7 +96,7 @@ export function HeldMessage({ held, act }: { held: SteerView; act: HeldActions }
 						<button
 							className="small ghost"
 							onClick={() => {
-								setDraft(cited.display);
+								setDraft(held.text);
 								setEditing(true);
 								setNote(null);
 							}}

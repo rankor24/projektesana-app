@@ -14,7 +14,7 @@ import { agoOf, latest, needsByProject, needsTotal, sortCards, type NeedsYou } f
 import { useActivity } from "../activity";
 import { call, on } from "../bridge";
 import { duration } from "../shell/RunCard";
-import { agentName, openThread as openChat } from "../shell/useThreads";
+import { agentName } from "../shell/useThreads";
 import { ui } from "../state";
 import { Badge } from "../ui";
 import { windows } from "../windows";
@@ -101,8 +101,10 @@ export function Dashboard({ projects, summaries, projectId, onOpen, onScan, onFo
 		ui.setProject(pid);
 		windows.open(panel, filter);
 	};
-	// through the one helper: the lead's thread opens as the lead's chat, not as a second conversation
-	const openThread = (pid: string, threadId: string) => openChat(pid, threadId);
+	const openThread = (pid: string, threadId: string) => {
+		if (pid !== projectId) ui.setProject(pid);
+		ui.selectThread(threadId);
+	};
 	return (
 		<>
 			<div className="dash-attention">

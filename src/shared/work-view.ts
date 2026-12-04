@@ -1,9 +1,8 @@
 // Plain-text view model for the combined Chat + Work stream and Readable Agent Log.
 // Node-free so both shared tests and renderer components can import directly.
 // All user-facing phrases go through `tr(...)` / `trDyn(...)` so EN and LV stay 100% clean.
-import { baseName, lanesOf, sourceIdOf, TOOLS, type ActKind, type Activity } from "./activity.js";
-import type { LogEntry, LogLane, LogStatus } from "./agent-log.js";
-import type { RunRecord } from "./api.js";
+import { baseName, TOOLS, type ActKind, type Activity } from "./activity.js";
+import type { LogEntry, LogLane } from "./agent-log.js";
 import { tr, trDyn } from "./i18n.js";
 
 export type ActionCategory =
@@ -61,8 +60,6 @@ export type WorkItem =
 			isChange: boolean;
 			isInternal: boolean;
 			running: boolean;
-			/** the run ended while this call had no answer yet: it was interrupted, not failed */
-			stopped?: boolean;
 			ok: boolean;
 			ms?: number;
 			error?: ClassifiedError;
@@ -70,8 +67,6 @@ export type WorkItem =
 			failedAttempts?: FailedAttempt[];
 			count?: number;
 			calls: { call: LogEntry; result?: LogEntry }[];
-			/** a step kept in the transcript's RunRecord (the log is gone): its short result or error, in place of `calls` */
-			recordDetail?: string;
 	  }
 	| {
 			kind: "thinking";
@@ -92,8 +87,6 @@ export type WorkItem =
 			blocked?: string;
 			steps: PlanStepView[];
 			running: boolean;
-			/** the plan call never got its answer and the run is over: it was cut off */
-			stopped?: boolean;
 	  }
 	| {
 			kind: "model-switch";
@@ -106,11 +99,7 @@ export type WorkItem =
 			kind: "text";
 			key: string;
 			at: number;
-			/** the log entry this text came from (0 = from the RunRecord) */
-			n: number;
 			text: string;
-			/** written after the run's own end (the app's revision note, a room check): never taken for the answer */
-			after?: boolean;
 			handoffs?: { what: "task" | "answer" | "mail"; text: string; from?: string; to?: string }[];
 	  }
 	| {
@@ -121,22 +110,6 @@ export type WorkItem =
 			summary: string;
 			items: { tool: string; desc: ActionDesc }[];
 			raw: string;
-			/** the batch was read whole (JSON): false = cut or unreadable, the raw text is the truth */
-			exact: boolean;
-			/** the answer, when it is known (the RunRecord keeps it); the log only says the card was asked */
-			answer?: "allow" | "deny" | "none";
-	  }
-	| {
-			kind: "note";
-			key: string;
-			at: number;
-			tag: NoteTag;
-			tone: "ok" | "warn" | "bad" | "muted";
-			title: string;
-			/** the whole body (a check's report, a compaction's message, a steering message, a result without its call) */
-			text?: string;
-			/** the body was cut at the log's limit */
-			cut?: boolean;
 	  }
 	| {
 			kind: "error";
@@ -157,40 +130,18 @@ export type WorkItem =
 			changes: number;
 			errors: number;
 			running: boolean;
-			/** the run ended with the helper still working */
-			stopped?: boolean;
-			/** the helper's own end said it failed */
-			failed?: boolean;
-			/** what the helper was asked (cut) */
-			brief?: string;
 			report?: string;
 	  };
-
-/** What a `note` row is about: a check before done, a compaction, the app's remark, a message that steered the run, the model an attempt started on,
- *  a notice of the app inside the answer text, a tool answer whose call is not in the log, what the RunRecord kept. */
-export type NoteTag = "check" | "compact" | "note" | "steer" | "model" | "app" | "confirm" | "result" | "record";
 
 export interface BuildWorkItemsOpts {
 	groupBatches?: boolean;
 	foldRetries?: boolean;
 	showInternal?: boolean;
 	resolveSource?: (id: string) => string | null;
-	/** the run is over (firm evidence only: its own `done` / `error`, the log's status, a transcript record): calls and helpers still open show as stopped, not spinning */
-	runEnded?: boolean;
-	/** the chat shows the run's answer in a bubble right after this stream: leave the answer out of the stream. `text` = the bubble's text; with it only text that really is in
-	 *  the bubble is left out, without it only the last text of the run before its own end. Text the app wrote after the end is never left out. */
-	suppressAnswer?: { text?: string };
-}
-
-/** What the stream is made of and what it left out on purpose. */
-export interface WorkView {
-	items: WorkItem[];
-	/** internal tools (tool search, memory reads, dialog polling) that succeeded and are not in `items`; failed ones are always in */
-	hiddenInternal: number;
 }
 
 export type TextOrModelPart =
-	| { kind: "text"; text: string; /** the rest of an open-model notice's sentence (who saves, how to switch it off) */ notice?: boolean }
+	| { kind: "text"; text: string }
 	| { kind: "model-switch"; model: string; text: string };
 
 export const MAIL_TOOLS: ReadonlySet<string> = new Set([
@@ -1066,37 +1017,26 @@ export function classifyError(toolName: string, resultText?: string, ok?: boolea
 	};
 }
 
-// What thread-runner.ts really writes: "[lietotne] Aģents strādā atvērtajā modelī «TITLE» (ne darba kopijā). Lietotne to nesaglabā un nesinhronizē; …" (the model in « »).
-// Only the head up to the closing quote becomes the divider. The rest of that paragraph (who saves, how to switch the permission off) stays visible as text next to it.
-const OPEN_MODEL_NOTICE_SRC = String.raw`\[lietotne\]\s*Aģents strādā atvērtajā modelī\s*[«<]([^»>\r\n]+)[»>]`;
+const OPEN_MODEL_NOTICE_RE = /\[Lietotne\]\s*Aģents strādā atvērtajā modelī\s*<([^>]+)>[^\r\n]*/gi;
 
 export function splitOpenModelNotices(text: string): TextOrModelPart[] {
 	if (!text) return [];
 	const parts: TextOrModelPart[] = [];
 	let lastIdx = 0;
-	// a fresh regex per call: a shared global one keeps its position when a caller is interrupted
-	const re = new RegExp(OPEN_MODEL_NOTICE_SRC, "gi");
+	OPEN_MODEL_NOTICE_RE.lastIndex = 0;
 	let m: RegExpExecArray | null;
-	while ((m = re.exec(text)) !== null) {
+	while ((m = OPEN_MODEL_NOTICE_RE.exec(text)) !== null) {
 		const before = text.slice(lastIdx, m.index).trim();
 		if (before) parts.push({ kind: "text", text: before });
 		parts.push({ kind: "model-switch", model: m[1]!.trim(), text: m[0] });
-		const from = m.index + m[0].length;
-		const gap = /\r?\n[ \t]*\r?\n/.exec(text.slice(from));
-		const end = gap ? from + gap.index : text.length;
-		const rest = text.slice(from, end).trim();
-		if (rest && !/^[.\s]*$/.test(rest)) parts.push({ kind: "text", text: rest, notice: true });
-		lastIdx = end;
-		re.lastIndex = end;
+		lastIdx = m.index + m[0].length;
 	}
 	const tail = text.slice(lastIdx).trim();
 	if (tail) parts.push({ kind: "text", text: tail });
-	// an assistant text is never turned into nothing
-	if (parts.length === 0 && text.trim()) parts.push({ kind: "text", text: text.trim() });
 	return parts;
 }
 
-function parsePlanFromCall(call: LogEntry, result?: LogEntry, runEnded = false): Extract<WorkItem, { kind: "plan" }> | null {
+function parsePlanFromCall(call: LogEntry, result?: LogEntry): Extract<WorkItem, { kind: "plan" }> | null {
 	const obj = parseJson(call.text);
 	const rawSteps = Array.isArray(obj?.steps) ? obj.steps : [];
 	const steps: PlanStepView[] = rawSteps
@@ -1121,9 +1061,7 @@ function parsePlanFromCall(call: LogEntry, result?: LogEntry, runEnded = false):
 		next,
 		blocked,
 		steps,
-		// a plan call that never got its answer in a run that is over was cut off
-		running: !result && !runEnded,
-		...(!result && runEnded ? { stopped: true } : {}),
+		running: !result,
 	};
 }
 
@@ -1178,73 +1116,11 @@ function sameBatchSource(a: Extract<WorkItem, { kind: "action" }>, b: Extract<Wo
 	return strField(objA, a.calls[0]?.call.text, "sourceId") === strField(objB, b.calls[0]?.call.text, "sourceId");
 }
 
-interface SliceCtx {
-	seenModel: { current: string | null };
-	/** counts the internal tools left out (they succeeded); the caller shows the number and a way to see them */
-	hidden: { n: number };
-	/** the entry number of the run's own end: text written after it comes from the app (revision note, room check), not from the model's answer */
-	afterN: number;
-}
-
-type SliceOpts = Required<Pick<BuildWorkItemsOpts, "groupBatches" | "foldRetries" | "showInternal" | "runEnded">> & Pick<BuildWorkItemsOpts, "resolveSource">;
-
-/** A text cut into what the model wrote and what the app wrote into it ("[lietotne] …" up to the next blank line). */
-function splitAppNotes(text: string): { note: boolean; text: string }[] {
-	const out: { note: boolean; lines: string[] }[] = [];
-	let cur: { note: boolean; lines: string[] } | null = null;
-	for (const line of text.split(/\r?\n/)) {
-		if (/^\s*\[lietotne\]/i.test(line)) {
-			if (cur) out.push(cur);
-			cur = { note: true, lines: [line] };
-		} else if (!line.trim()) {
-			if (cur?.note) {
-				out.push(cur);
-				cur = null;
-			} else if (cur) cur.lines.push(line);
-		} else {
-			if (!cur) cur = { note: false, lines: [] };
-			cur.lines.push(line);
-		}
-	}
-	if (cur) out.push(cur);
-	return out.map((c) => ({ note: c.note, text: c.lines.join("\n").trim() })).filter((c) => c.text);
-}
-
-function checkTone(title: string): "ok" | "warn" | "muted" {
-	if (/\bpass\b/i.test(title)) return "ok";
-	if (/\b(issues|cannot|unclear)\b/i.test(title)) return "warn";
-	return "muted";
-}
-
-/** Did the call or helper step fail? Info-level errors (a limit, a dropped connection) are not failures; a call that never got an answer was interrupted, not failed. */
-function actionFailed(it: Extract<WorkItem, { kind: "action" }>): boolean {
-	return it.error ? it.error.severity !== "info" : !it.ok && !it.running && !it.stopped;
-}
-
-/** The rows of the Work stream and what they add up to: calls, changes, failures (a failed attempt folded under a later success counts too). */
-export function workStats(items: readonly WorkItem[]): { actions: number; changes: number; errors: number } {
-	let actions = 0;
-	let changes = 0;
-	let errors = 0;
-	for (const it of items) {
-		if (it.kind === "action") {
-			const n = it.count ?? 1;
-			actions += n;
-			if (it.isChange) changes += n;
-			if (actionFailed(it)) errors++;
-			errors += (it.failedAttempts ?? []).filter((f) => !f.error || f.error.severity !== "info").length;
-		} else if (it.kind === "error") {
-			if (it.severity !== "info") errors++;
-		} else if (it.kind === "lane-group") {
-			actions += it.tools;
-			changes += it.changes;
-			errors += it.errors;
-		}
-	}
-	return { actions, changes, errors };
-}
-
-function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: SliceCtx): WorkItem[] {
+function buildSliceItems(
+	slice: readonly LogEntry[],
+	opts: Required<Omit<BuildWorkItemsOpts, "resolveSource">> & Pick<BuildWorkItemsOpts, "resolveSource">,
+	seenModel: { current: string | null },
+): WorkItem[] {
 	// Pair tool calls with results first
 	const consumed = new Set<number>();
 	const rawItems: WorkItem[] = [];
@@ -1253,96 +1129,13 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 		const e = slice[i]!;
 		if (consumed.has(e.n)) continue;
 
-		// the structural entries have no row of their own: the system text and the run's own request (the chat shows what was asked), a model turn's
-		// number and its tokens (the footer adds them up), the helper's start/step lines (its calls are rows of their own), the run's end (the status)
-		if (e.kind === "system" || e.kind === "usage" || e.kind === "lane") continue;
-		if (e.kind === "note" && /^turn\s+\d+$/i.test(e.title.trim())) continue;
-
-		if (e.kind === "run") {
-			if (e.title === "done") continue;
-			rawItems.push({
-				kind: "note",
-				key: `run:${e.n}`,
-				at: e.at,
-				tag: "model",
-				tone: "muted",
-				title: tr("Modelis: {model}", { model: e.title }),
-				text: e.text,
-			});
+		if (e.kind === "run" || e.kind === "system" || e.kind === "prompt" || e.kind === "usage" || e.kind === "lane") {
 			continue;
 		}
-
-		if (e.kind === "prompt") {
-			// a message that reached the run while it worked is the user's own words: it stays visible. The run's own request is the chat's bubble.
-			if (!/^message /.test(e.title)) continue;
-			rawItems.push({
-				kind: "note",
-				key: `steer:${e.n}`,
-				at: e.at,
-				tag: "steer",
-				tone: "muted",
-				title: e.title.startsWith("message held") ? tr("Aizturētā ziņa nosūtīta kā šis gājiens") : tr("Ziņa gājiena laikā: aģents to izlasīs pēc soļa"),
-				text: e.text,
-				...(e.cut ? { cut: true } : {}),
-			});
+		if (e.kind === "note" && /^turn\s+\d+$/i.test(e.title.trim())) {
 			continue;
 		}
-
-		if (e.kind === "note") {
-			rawItems.push({
-				kind: "note",
-				key: `note:${e.n}`,
-				at: e.at,
-				tag: "note",
-				tone: /log full/i.test(e.title) ? "warn" : "muted",
-				title: e.title,
-				text: e.text,
-				...(e.cut ? { cut: true } : {}),
-			});
-			continue;
-		}
-
-		if (e.kind === "check") {
-			rawItems.push({
-				kind: "note",
-				key: `chk:${e.n}`,
-				at: e.at,
-				tag: "check",
-				tone: checkTone(e.title),
-				title: tr("Pārbaude pirms pabeigšanas: {what}", { what: e.title }),
-				text: e.text,
-				...(e.cut ? { cut: true } : {}),
-			});
-			continue;
-		}
-
-		if (e.kind === "compact") {
-			rawItems.push({
-				kind: "note",
-				key: `cmp:${e.n}`,
-				at: e.at,
-				tag: "compact",
-				tone: /^failed/i.test(e.title) ? "warn" : "muted",
-				title: tr("Saruna saspiesta: {what}", { what: e.title }),
-				text: e.text,
-				...(e.cut ? { cut: true } : {}),
-			});
-			continue;
-		}
-
 		if (e.kind === "result") {
-			// every answer that has its call was taken with the call; this one has none in the log (the log stopped growing, or the call was written by an older version)
-			const cut = e.cut || (e.chars !== undefined && e.chars > (e.text?.length ?? 0));
-			rawItems.push({
-				kind: "note",
-				key: `res:${e.n}`,
-				at: e.at,
-				tag: "result",
-				tone: e.ok === false ? "bad" : "muted",
-				title: tr("Atbilde bez izsaukuma: {tool}", { tool: e.name ?? e.title }),
-				text: e.text,
-				...(cut ? { cut: true } : {}),
-			});
 			continue;
 		}
 
@@ -1356,8 +1149,7 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 				at: e.at,
 				text: txt,
 				preview: trimAt(first, 110) || "…",
-				// a thought still "open" in a run that ended was cut off: it does not spin
-				open: e.open && !opts.runEnded,
+				open: e.open,
 			});
 			continue;
 		}
@@ -1365,46 +1157,25 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 		if (e.kind === "text") {
 			const txt = (e.text ?? "").trim();
 			if (!txt) continue;
-			let k = 0;
-			let skipNotice = false;
 			for (const part of splitOpenModelNotices(txt)) {
 				if (part.kind === "model-switch") {
-					if (part.model !== ctx.seenModel.current) {
-						ctx.seenModel.current = part.model;
-						skipNotice = false;
-						rawItems.push({ kind: "model-switch", key: `ms:${e.n}:${k++}`, at: e.at, model: part.model, text: part.text });
-					} else {
-						// the same model again: the divider and its repeated sentence stay out
-						skipNotice = true;
-					}
-					continue;
-				}
-				if (part.notice && skipNotice) {
-					skipNotice = false;
-					continue;
-				}
-				skipNotice = false;
-				for (const chunk of splitAppNotes(part.text)) {
-					if (chunk.note) {
+					if (part.model !== seenModel.current) {
+						seenModel.current = part.model;
 						rawItems.push({
-							kind: "note",
-							key: `app:${e.n}:${k++}`,
+							kind: "model-switch",
+							key: `ms:${e.n}:${rawItems.length}`,
 							at: e.at,
-							tag: "app",
-							tone: "muted",
-							title: trimAt(chunk.text.replace(/^\[lietotne\]\s*/i, ""), 140),
-							...(chunk.text.length > 140 || chunk.text.includes("\n") ? { text: chunk.text } : {}),
-						});
-					} else {
-						rawItems.push({
-							kind: "text",
-							key: `txt:${e.n}:${k++}`,
-							at: e.at,
-							n: e.n,
-							text: chunk.text,
-							...(e.n > ctx.afterN ? { after: true } : {}),
+							model: part.model,
+							text: part.text,
 						});
 					}
+				} else if (part.text) {
+					rawItems.push({
+						kind: "text",
+						key: `txt:${e.n}:${rawItems.length}`,
+						at: e.at,
+						text: part.text,
+					});
 				}
 			}
 			continue;
@@ -1420,7 +1191,6 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 				summary: b.summary,
 				items: b.items,
 				raw: e.text ?? "",
-				exact: b.exact,
 			});
 			continue;
 		}
@@ -1455,7 +1225,7 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 			const bName = baseName(toolName);
 
 			if (bName === "update_plan") {
-				const plan = parsePlanFromCall(e, result, opts.runEnded);
+				const plan = parsePlanFromCall(e, result);
 				if (plan) {
 					rawItems.push(plan);
 					continue;
@@ -1463,15 +1233,10 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 			}
 
 			const desc = describeAction(toolName, e.text, result?.text, opts.resolveSource);
+			if (desc.isInternal && !opts.showInternal) continue;
+
 			const err = result ? classifyError(toolName, result.text, result.ok) : null;
-			// internal tools stay out of the way only while they work: one that failed is always shown
-			const failed = !!result && (result.ok === false || (!!err && err.severity !== "info"));
-			if (desc.isInternal && !opts.showInternal && !failed) {
-				ctx.hidden.n++;
-				continue;
-			}
 			const ok = result ? result.ok !== false && !err : false;
-			const interrupted = !result && opts.runEnded;
 
 			rawItems.push({
 				kind: "action",
@@ -1485,8 +1250,7 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 				resultSummary: desc.resultSummary,
 				isChange: !!desc.isChange,
 				isInternal: !!desc.isInternal,
-				running: !result && !opts.runEnded,
-				...(interrupted ? { stopped: true } : {}),
+				running: !result,
 				ok,
 				ms: result?.ms,
 				error: err ?? undefined,
@@ -1495,8 +1259,7 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 		}
 	}
 
-	// Fold fixed retries (a failed action followed within 3 action items by a successful same-tool call). The failed one is kept: it hangs under the success
-	// (failedAttempts, shown as its own dim row and counted in the failures), it is never dropped.
+	// Fold fixed retries (a failed action followed within 3 action items by a successful same-tool call)
 	let folded = rawItems;
 	if (opts.foldRetries) {
 		const skip = new Set<number>();
@@ -1504,7 +1267,7 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 		for (let i = 0; i < rawItems.length; i++) {
 			if (skip.has(i)) continue;
 			const cur = rawItems[i]!;
-			if (cur.kind === "action" && !cur.running && !cur.stopped && !cur.ok) {
+			if (cur.kind === "action" && !cur.running && !cur.ok) {
 				const bCur = baseName(cur.toolName);
 				let actionsBetween = 0;
 				let matchIdx = -1;
@@ -1562,16 +1325,12 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 			continue;
 		}
 		const anyRunning = run.some((x) => x.running);
-		const anyStopped = run.some((x) => x.stopped);
 		const firstErr = run.find((x) => x.error && x.error.severity !== "info")?.error;
-		const allOk = !anyRunning && !anyStopped && run.every((x) => x.ok);
+		const allOk = !anyRunning && run.every((x) => x.ok);
 		const totalMs = run.reduce((acc, x) => acc + (x.ms ?? 0), 0);
-		// the failed attempts folded under any member go with the group, not away
-		const fails = run.flatMap((x) => x.failedAttempts ?? []);
 		grouped.push({
 			kind: "action",
-			// the key of its first call, so a row the user opened stays open when the single call becomes a group (a key with the count would change with every added call)
-			key: cur.key,
+			key: `grp:${cur.key}:${run.length}`,
 			at: cur.at,
 			toolName: cur.toolName,
 			category: cur.category,
@@ -1580,12 +1339,10 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 			isChange: cur.isChange,
 			isInternal: false,
 			running: anyRunning,
-			...(anyStopped ? { stopped: true } : {}),
 			ok: allOk,
 			ms: totalMs > 0 ? totalMs : undefined,
 			error: firstErr,
 			count: run.length,
-			...(fails.length ? { failedAttempts: fails, retriesFixed: fails.length } : {}),
 			calls: run.flatMap((x) => x.calls),
 		});
 		i = j;
@@ -1593,78 +1350,15 @@ function buildSliceItems(slice: readonly LogEntry[], opts: SliceOpts, ctx: Slice
 	return grouped;
 }
 
-/** How the run ended according to its own log: its own `done` (ok) or its first `error` ("aborted" = the user stopped it). The first end wins, as in the log's own status.
- *  null = the log has no end (it is still going, or the app died). */
-export function logEndOf(entries: readonly LogEntry[]): { status: LogStatus; n: number } | null {
-	let best: { status: LogStatus; n: number } | null = null;
-	for (const e of entries) {
-		if (e.lane) continue;
-		let status: LogStatus | null = null;
-		if (e.kind === "run" && e.title === "done") status = "ok";
-		else if (e.kind === "error") status = e.title.trim() === "aborted" || (e.text ?? "").trim() === "aborted" ? "stopped" : "failed";
-		if (status && (!best || e.n < best.n)) best = { status, n: e.n };
-	}
-	return best;
-}
-
-const norm = (s: string) => s.replace(/\s+/g, " ").trim();
-
-/** Takes the run's answer out of the stream when the chat shows it in its own bubble. See BuildWorkItemsOpts.suppressAnswer. */
-function dropAnswer(
-	items: WorkItem[],
-	mainEntries: readonly LogEntry[],
-	end: { status: LogStatus; n: number } | null,
-	runEnded: boolean,
-	sup: { text?: string } | undefined,
-): WorkItem[] {
-	if (!sup) return items;
-	const isText = (it: WorkItem): it is Extract<WorkItem, { kind: "text" }> => it.kind === "text" && !it.after;
-	if (sup.text !== undefined) {
-		const bubble = norm(sup.text);
-		if (!bubble) return items;
-		// the live bubble is every text of the run in one; after a reload it is the last message only. Whatever of the stream is really in it is the same text.
-		return items.filter((it) => {
-			if (it.kind === "note" && it.tag === "app") {
-				// a "[lietotne]" paragraph written inside the run is part of the live bubble too; one written after the run's own end never is
-				const at = Number(/^app:(\d+):/.exec(it.key)?.[1] ?? 0);
-				if (end && at > end.n) return true;
-				const nt = norm((it.text ?? it.title).replace(/^\s*\[lietotne\]\s*/i, ""));
-				if (!nt) return true;
-				return !(nt.length >= 12 ? bubble.includes(nt) : bubble === nt);
-			}
-			if (!isText(it)) return true;
-			const t = norm(it.text);
-			if (!t) return true;
-			return !(t.length >= 12 ? bubble.includes(t) : bubble === t || bubble.endsWith(t));
-		});
-	}
-	// no bubble text to compare with: only the last text after the run's last tool call can be the answer, and only when the run ended with its answer (or still goes)
-	if (!(end ? end.status === "ok" : !runEnded)) return items;
-	let lastToolN = 0;
-	for (const e of mainEntries) if (e.kind === "tool" || e.kind === "result") lastToolN = Math.max(lastToolN, e.n);
-	let idx = -1;
-	for (let i = items.length - 1; i >= 0; i--) {
-		const it = items[i]!;
-		if (isText(it) && it.n > lastToolN) {
-			idx = i;
-			break;
-		}
-	}
-	return idx < 0 ? items : items.filter((_, i) => i !== idx);
-}
-
-export function buildWorkView(entries: readonly LogEntry[], opts: BuildWorkItemsOpts = {}): WorkView {
-	const end = logEndOf(entries);
-	const cfg: SliceOpts = {
+export function buildWorkItems(entries: readonly LogEntry[], opts: BuildWorkItemsOpts = {}): WorkItem[] {
+	const cfg = {
 		groupBatches: opts.groupBatches ?? true,
 		foldRetries: opts.foldRetries ?? true,
 		showInternal: opts.showInternal ?? false,
-		// the log's own end is firm evidence too
-		runEnded: opts.runEnded ?? end !== null,
 		resolveSource: opts.resolveSource,
 	};
 
-	const hidden = { n: 0 };
+	const seenModel = { current: null as string | null };
 	const mainEntries = entries.filter((e) => !e.lane);
 	const byLane = new Map<string, LogEntry[]>();
 	for (const e of entries) {
@@ -1677,34 +1371,25 @@ export function buildWorkView(entries: readonly LogEntry[], opts: BuildWorkItems
 		arr.push(e);
 	}
 
-	const mainItems = dropAnswer(
-		buildSliceItems(mainEntries, cfg, { seenModel: { current: null }, hidden, afterN: end?.n ?? Number.POSITIVE_INFINITY }),
-		mainEntries,
-		end,
-		cfg.runEnded,
-		opts.suppressAnswer,
-	);
+	const mainItems = buildSliceItems(mainEntries, cfg, seenModel);
 	const placed: { atN: number; item: WorkItem }[] = mainItems.map((item) => {
 		const n =
 			item.kind === "action"
 				? (item.calls[0]?.call.n ?? 0)
-				: item.kind === "text"
-					? item.n
-					: Number(/\d+/.exec(item.key)?.[0] ?? 0);
+				: Number(/\d+/.exec(item.key)?.[0] ?? 0);
 		return { atN: n, item };
 	});
 
 	for (const chunk of byLane.values()) {
 		const lane = chunk[0]!.lane!;
-		const subItems = buildSliceItems(chunk, cfg, { seenModel: { current: null }, hidden, afterN: Number.POSITIVE_INFINITY });
-		const stats = workStats(subItems);
-		const endE = chunk.find((e) => e.kind === "lane" && e.title.startsWith("end:"));
-		// a helper is over when it said so (its end, or its own done); one that did not, in a run that is over, was cut off
-		const finished = !!endE || chunk.some((e) => e.kind === "run" && e.title === "done");
+		const subItems = buildSliceItems(chunk, cfg, { current: null });
+		const tools = subItems.reduce((acc, x) => acc + (x.kind === "action" ? x.count ?? 1 : 0), 0);
+		const changes = subItems.reduce((acc, x) => acc + (x.kind === "action" && x.isChange ? x.count ?? 1 : 0), 0);
+		const errors = subItems.filter(
+			(x) => (x.kind === "action" && x.error && x.error.severity !== "info") || (x.kind === "error" && x.severity !== "info"),
+		).length;
+		const running = subItems.some((x) => (x.kind === "action" && x.running) || (x.kind === "thinking" && !!x.open));
 		const lastText = [...subItems].reverse().find((x): x is Extract<WorkItem, { kind: "text" }> => x.kind === "text")?.text;
-		const report = endE?.text?.trim() || lastText;
-		// what it was asked: the prompt of its first attempt (the log's `start` line carries no text)
-		const brief = chunk.find((e) => e.kind === "prompt" && !/^message /.test(e.title))?.text?.trim();
 		placed.push({
 			atN: chunk[0]!.n,
 			item: {
@@ -1714,76 +1399,37 @@ export function buildWorkView(entries: readonly LogEntry[], opts: BuildWorkItems
 				endedAt: chunk[chunk.length - 1]!.at,
 				lane,
 				items: subItems,
-				tools: stats.actions,
-				changes: stats.changes,
-				errors: stats.errors,
-				running: !finished && !cfg.runEnded,
-				...(!finished && cfg.runEnded ? { stopped: true } : {}),
-				...(endE?.ok === false ? { failed: true } : {}),
-				...(brief ? { brief: brief.length > 600 ? `${brief.slice(0, 600)}…` : brief } : {}),
-				report,
+				tools,
+				changes,
+				errors,
+				running,
+				report: lastText,
 			},
 		});
 	}
 
-	return { items: placed.sort((a, b) => a.atN - b.atN).map((p) => p.item), hiddenInternal: hidden.n };
-}
-
-export function buildWorkItems(entries: readonly LogEntry[], opts: BuildWorkItemsOpts = {}): WorkItem[] {
-	return buildWorkView(entries, opts).items;
-}
-
-/** A confirm card's batch as one text per call. The coordinator sends `JSON.stringify(batch).slice(0, 4000)` (a JSON array of {tool, args}), the log keeps it pretty-printed.
- *  `exact` = the whole array was read; a batch cut at 4000 characters is split at each `{"tool":"…"` so every call still keeps its own arguments. */
-export function splitBatch(batchText: string): { calls: { tool: string; args: string }[]; exact: boolean } {
-	const text = batchText.trim();
-	try {
-		const v = JSON.parse(text) as unknown;
-		if (Array.isArray(v)) {
-			const calls: { tool: string; args: string }[] = [];
-			for (const x of v) {
-				if (!x || typeof x !== "object" || typeof (x as { tool?: unknown }).tool !== "string") return { calls: [], exact: false };
-				const a = (x as { args?: unknown }).args;
-				calls.push({ tool: (x as { tool: string }).tool, args: typeof a === "string" ? a : JSON.stringify(a ?? {}) });
-			}
-			return { calls, exact: true };
-		}
-	} catch {
-		// cut at the limit, or not JSON
-	}
-	const re = /\{\s*"tool"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
-	const found: { tool: string; at: number }[] = [];
-	let m: RegExpExecArray | null;
-	while ((m = re.exec(text)) !== null) found.push({ tool: m[1]!.replace(/\\"/g, '"'), at: m.index });
-	return { calls: found.map((f, i) => ({ tool: f.tool, args: text.slice(f.at, found[i + 1]?.at ?? text.length) })), exact: false };
+	return placed.sort((a, b) => a.atN - b.atN).map((p) => p.item);
 }
 
 export function describeBatch(
 	toolList: string,
 	batchText: string,
 	resolveSource?: (id: string) => string | null,
-): { summary: string; items: { tool: string; desc: ActionDesc }[]; exact: boolean } {
+): { summary: string; items: { tool: string; desc: ActionDesc }[] } {
 	const tools = toolList.split(",").map((s) => s.trim()).filter(Boolean);
-	const split = splitBatch(batchText);
+	const lines = batchText
+		.split(/\r?\n/)
+		.map((l) => l.trim())
+		.filter((l) => l && !/^\[lietotne\]/i.test(l));
 
-	let items: { tool: string; desc: ActionDesc }[] = [];
-	let exact = false;
-	if (split.calls.length > 0) {
-		// every call is described from its own arguments
-		items = split.calls.map((c) => ({ tool: c.tool, desc: describeAction(c.tool, c.args, undefined, resolveSource) }));
-		exact = split.exact;
+	const items: { tool: string; desc: ActionDesc }[] = [];
+	if (lines.length === tools.length && lines.length > 0) {
+		for (let i = 0; i < tools.length; i++) {
+			items.push({ tool: tools[i]!, desc: describeAction(tools[i]!, lines[i], undefined, resolveSource) });
+		}
 	} else {
-		const lines = batchText
-			.split(/\r?\n/)
-			.map((l) => l.trim())
-			.filter((l) => l && !/^\[lietotne\]/i.test(l));
-		if (lines.length === tools.length && lines.length > 0) {
-			items = tools.map((t, i) => ({ tool: t, desc: describeAction(t, lines[i], undefined, resolveSource) }));
-		} else if (tools.length === 1) {
-			items = [{ tool: tools[0]!, desc: describeAction(tools[0]!, batchText, undefined, resolveSource) }];
-		} else {
-			// several calls and no way to tell whose arguments are whose: never give them all the first one's
-			items = tools.map((t) => ({ tool: t, desc: describeAction(t, undefined, undefined, resolveSource) }));
+		for (const t of tools) {
+			items.push({ tool: t, desc: describeAction(t, batchText, undefined, resolveSource) });
 		}
 	}
 
@@ -1791,74 +1437,27 @@ export function describeBatch(
 		items.length > 0
 			? items.map((x) => x.desc.label).slice(0, 3).join(" · ") + (items.length > 3 ? ` (+${items.length - 3})` : "")
 			: toolList;
-	return { summary, items, exact };
+	return { summary, items };
 }
 
 export function activityToWorkItems(
 	lines: readonly Activity[],
 	resolveSource?: (id: string) => string | null,
-	opts: { runEnded?: boolean } = {},
 ): WorkItem[] {
 	const out: WorkItem[] = [];
-	// the feed's own end line is firm evidence; the caller may know better (a transcript record)
-	const ended = opts.runEnded ?? (lines.length > 0 && !isRunningLines(lines));
-	const lanes = lanesOf([...lines]);
-	const laneAt = new Set<string>();
 	for (let i = 0; i < lines.length; i++) {
 		const a = lines[i]!;
 		const at = Date.parse(a.at) || 0;
-		const id = a.step ?? String(i);
-		if (a.lane) {
-			if (laneAt.has(a.lane.id)) continue;
-			laneAt.add(a.lane.id);
-			const v = lanes.find((l) => l.id === a.lane!.id);
-			if (!v) continue;
-			const items: WorkItem[] = v.steps.map((s) => {
-				const cat = mapActKindToCategory(s.tool);
-				const stopped = s.status === "running" && ended;
-				return {
-					kind: "action",
-					key: `act-lane:${v.id}:${s.n}`,
-					at,
-					toolName: "",
-					category: cat,
-					label: trDyn(s.text),
-					isChange: cat === "change",
-					isInternal: false,
-					running: s.status === "running" && !ended,
-					...(stopped ? { stopped: true } : {}),
-					ok: s.status === "ok",
-					calls: [],
-				};
-			});
-			const stats = workStats(items);
-			out.push({
-				kind: "lane-group",
-				key: `act-lane:${v.id}`,
-				at,
-				endedAt: at,
-				lane: { id: v.id, label: v.label, ...(v.agent ? { agent: v.agent } : {}) },
-				items,
-				tools: Math.max(stats.actions, v.steps.length),
-				changes: stats.changes,
-				errors: v.steps.filter((s) => s.status === "failed").length,
-				running: v.status === "running" && !ended,
-				...(v.status === "running" && ended ? { stopped: true } : {}),
-				...(v.status === "failed" ? { failed: true } : {}),
-				...(v.brief ? { brief: v.brief } : {}),
-				...(v.report ? { report: v.report } : {}),
-			});
-			continue;
-		}
+		if (a.lane) continue;
 		if (a.kind === "thinking") {
 			const txt = (a.detail ?? a.text).trim();
 			out.push({
 				kind: "thinking",
-				key: `act-think:${id}`,
+				key: `act-think:${i}`,
 				at,
 				text: txt,
 				preview: trimAt(a.text, 110),
-				open: a.status === "running" && !ended,
+				open: a.status === "running",
 			});
 			continue;
 		}
@@ -1866,45 +1465,19 @@ export function activityToWorkItems(
 			const cat = mapActKindToCategory(a.tool ?? "other");
 			const err = a.status === "failed" ? classifyError("tool", a.detail ?? a.text, false) : null;
 			const label = resolveSource && a.source ? trDyn(a.text) : trDyn(a.text);
-			const stopped = a.status === "running" && ended;
 			out.push({
 				kind: "action",
-				key: `act-step:${id}`,
+				key: `act-step:${a.step ?? i}`,
 				at,
 				toolName: a.tool ?? "tool",
 				category: cat,
 				label,
 				isChange: cat === "change",
 				isInternal: false,
-				running: a.status === "running" && !ended,
-				...(stopped || a.status === "stopped" ? { stopped: true } : {}),
+				running: a.status === "running",
 				ok: a.status === "ok",
 				error: err ?? undefined,
 				calls: [],
-			});
-			continue;
-		}
-		if (a.kind === "note") {
-			out.push({
-				kind: "note",
-				key: `act-note:${id}`,
-				at,
-				tag: "app",
-				tone: "muted",
-				title: trimAt(a.text, 140),
-				...(a.detail || a.text.length > 140 ? { text: a.detail ?? a.text } : {}),
-			});
-			continue;
-		}
-		if (a.kind === "confirm") {
-			out.push({
-				kind: "note",
-				key: `act-cfm:${id}`,
-				at,
-				tag: "confirm",
-				tone: a.status === "ok" ? "ok" : a.status === "failed" ? "bad" : "muted",
-				title: trimAt(a.text, 140),
-				...(a.detail ? { text: a.detail } : {}),
 			});
 			continue;
 		}
@@ -1912,7 +1485,7 @@ export function activityToWorkItems(
 			const cl = classifyError("run", a.detail ?? a.text, false);
 			out.push({
 				kind: "error",
-				key: `act-err:${id}`,
+				key: `act-err:${i}`,
 				at,
 				severity: cl?.severity ?? "error",
 				title: cl?.title ?? trimAt(a.text, 90),
@@ -1921,192 +1494,4 @@ export function activityToWorkItems(
 		}
 	}
 	return out;
-}
-
-const isRunningLines = (lines: readonly Activity[]) => lines.length > 0 && !lines.some((l) => l.kind === "done" || l.kind === "error");
-
-/** The run as the transcript's RunRecord kept it, for when the log is gone (it is deleted after 30 days): its steps, helpers, approvals, notices and what the app said after the answer.
- *  The record has no times or order between its parts: steps, helpers, approvals, notices, the agent's own text, how it ended, then what came after the answer. */
-export function recordToWorkItems(run: RunRecord): WorkItem[] {
-	const out: WorkItem[] = [];
-	(run.stepList ?? []).forEach((s, i) => {
-		const desc = s.tool ? describeAction(s.tool) : null;
-		const failed = s.status === "failed";
-		const err: ClassifiedError | undefined = failed
-			? (classifyError(s.tool ?? "run", s.detail, false) ?? { severity: "error", title: trimAt(s.detail ?? s.label, 90), detail: s.detail })
-			: undefined;
-		out.push({
-			kind: "action",
-			key: `rec:${i}`,
-			at: 0,
-			toolName: s.tool ?? "",
-			category: desc?.category ?? "analyze",
-			label: s.label,
-			isChange: !!desc?.isChange,
-			isInternal: false,
-			running: false,
-			...(s.status === "stopped" ? { stopped: true } : {}),
-			ok: s.status === "ok",
-			ms: s.ms,
-			error: err,
-			calls: [],
-			...(s.detail ? { recordDetail: s.detail } : {}),
-		});
-	});
-	for (const l of run.lanes) {
-		const items: WorkItem[] = l.tools.map((t, i) => ({
-			kind: "action",
-			key: `rec-lane:${l.id}:${i}`,
-			at: 0,
-			toolName: "",
-			category: "analyze",
-			label: t,
-			isChange: false,
-			isInternal: false,
-			running: false,
-			ok: true,
-			calls: [],
-		}));
-		out.push({
-			kind: "lane-group",
-			key: `rec-lane:${l.id}`,
-			at: 0,
-			endedAt: l.ms ?? 0,
-			lane: { id: l.id, label: l.label, ...(l.agent ? { agent: l.agent } : {}) },
-			items,
-			tools: l.tools.length,
-			changes: 0,
-			errors: l.ok ? 0 : 1,
-			running: false,
-			...(l.ok ? {} : { failed: true }),
-			...(l.brief ? { brief: l.brief } : {}),
-			...(l.report ? { report: l.report } : {}),
-		});
-	}
-	for (const c of run.confirms ?? []) {
-		const b = describeBatch(c.tool, c.batch);
-		out.push({
-			kind: "confirm",
-			key: `rec-cfm:${c.id}`,
-			at: 0,
-			tool: c.tool,
-			summary: b.summary,
-			items: b.items,
-			raw: c.batch,
-			exact: b.exact,
-			answer: c.allow === true ? "allow" : c.allow === false ? "deny" : "none",
-		});
-	}
-	(run.notices ?? []).forEach((t, i) => {
-		out.push({ kind: "note", key: `rec-notice:${i}`, at: 0, tag: "app", tone: "muted", title: trimAt(t.replace(/^\s*\[lietotne\]\s*/i, ""), 140), ...(t.length > 140 || t.includes("\n") ? { text: t } : {}) });
-	});
-	(run.notes ?? []).forEach((t, i) => {
-		if (t.trim()) out.push({ kind: "text", key: `rec-text:${i}`, at: 0, n: 0, text: t.trim() });
-	});
-	if (run.error) {
-		const cl = classifyError("run", run.error, false);
-		out.push({ kind: "error", key: "rec-error", at: 0, severity: cl?.severity ?? "error", title: cl?.title ?? trimAt(run.error, 90), detail: run.error });
-	} else if (run.end === "stopped") {
-		out.push({ kind: "note", key: "rec-end", at: 0, tag: "record", tone: "warn", title: tr("Gājiens tika apturēts") });
-	} else if (run.end === "failed" || (!run.ok && !run.end)) {
-		out.push({ kind: "note", key: "rec-end", at: 0, tag: "record", tone: "bad", title: tr("Gājiens neizdevās") });
-	}
-	(run.after ?? []).forEach((t, i) => {
-		out.push({ kind: "note", key: `rec-after:${i}`, at: 0, tag: "app", tone: "muted", title: trimAt(t.replace(/^\s*\[lietotne\]\s*/i, ""), 140), ...(t.length > 140 || t.includes("\n") ? { text: t } : {}) });
-	});
-	return out;
-}
-
-/** A run's tokens from its log's `usage` entries (every lane included, as the log's own totals); null = the log has none. */
-export function usageFromLog(entries: readonly LogEntry[]): { turns: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null } | null {
-	let any = false;
-	const u = { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: null as number | null };
-	for (const e of entries) {
-		if (e.kind !== "usage" || !e.usage) continue;
-		any = true;
-		u.turns++;
-		u.input += e.usage.input;
-		u.output += e.usage.output;
-		u.cacheRead += e.usage.cacheRead;
-		u.cacheWrite += e.usage.cacheWrite;
-		if (e.usage.cost !== null) u.cost = (u.cost ?? 0) + e.usage.cost;
-	}
-	return any ? u : null;
-}
-
-export interface SourceView {
-	id: string;
-	title: string;
-	state: "reading" | "read" | "failed";
-	/** facts proposed from it (set_fact calls that went through) */
-	facts: number;
-}
-
-/** The sources a run touched, from its log: one chip per source with how it went. A call with no answer is "reading" while the run goes and "failed" when it ended. */
-export function sourcesFromLog(entries: readonly LogEntry[], title: (id: string) => string | null, runEnded: boolean): SourceView[] {
-	const results = new Map<string, LogEntry>();
-	for (const e of entries) if (e.kind === "result" && e.id) results.set(e.id, e);
-	const out = new Map<string, SourceView & { ok: number; bad: number; open: number }>();
-	for (const e of entries) {
-		if (e.kind !== "tool") continue;
-		const name = e.name ?? e.title;
-		const sid = sourceIdOf(name, e.text);
-		if (!sid) continue;
-		let v = out.get(sid);
-		if (!v) {
-			v = { id: sid, title: title(sid) ?? sid, state: "reading", facts: 0, ok: 0, bad: 0, open: 0 };
-			out.set(sid, v);
-		}
-		const r = e.id ? results.get(e.id) : undefined;
-		if (!r) {
-			if (runEnded) v.bad++;
-			else v.open++;
-		} else if (r.ok === false) v.bad++;
-		else {
-			v.ok++;
-			if (baseName(name) === "set_fact") v.facts++;
-		}
-	}
-	return [...out.values()].map(({ ok, bad, open, ...v }) => ({ ...v, state: open > 0 ? "reading" : ok > 0 ? "read" : bad > 0 ? "failed" : "reading" }));
-}
-
-/** Puts `value` last in a map that keeps at most `max` entries: the oldest go first. */
-export function touchBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
-	map.delete(key);
-	map.set(key, value);
-	while (map.size > max) {
-		const oldest = map.keys().next();
-		if (oldest.done) break;
-		map.delete(oldest.value);
-	}
-}
-
-/** The text cut to `max` characters, and whether what is shown is not the whole (cut here, cut by the log at its limit, or an answer longer than what was kept). */
-export function clip(text: string, max: number, cut?: boolean, chars?: number): { text: string; cut: boolean } {
-	const over = text.length > max;
-	return { text: over ? text.slice(0, max) : text, cut: over || !!cut || (chars !== undefined && chars > text.length) };
-}
-
-/** A log may be remembered as the final one only when nothing in it can still grow: a block that is still `open` (the app's own revision note after the run's end is never
- *  closed, and its result can land long after, while Revit shows a dialog) is read again instead of being remembered. */
-export function logIsFinal(entries: readonly LogEntry[]): boolean {
-	return !entries.some((e) => e.open);
-}
-
-/** Drops the oldest entries of a map until what it holds weighs no more than `maxTotal` (the weight of each entry is its `size`). */
-export function trimToTotal<K>(map: Map<K, { size: number }>, maxTotal: number): void {
-	let total = 0;
-	for (const v of map.values()) total += v.size;
-	for (const k of [...map.keys()]) {
-		if (total <= maxTotal) break;
-		total -= map.get(k)!.size;
-		map.delete(k);
-	}
-}
-
-/** Rough weight of a log in characters: a log of many MB is not kept in memory for later. */
-export function logSize(entries: readonly LogEntry[]): number {
-	let n = 0;
-	for (const e of entries) n += (e.text?.length ?? 0) + e.title.length + 64;
-	return n;
 }

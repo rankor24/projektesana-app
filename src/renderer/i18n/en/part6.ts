@@ -105,9 +105,4 @@ export const part6: Record<string, string> = {
 	"Uz avotu": "Go to source",
 	"Labot atbildi": "Edit answer",
 	"Pievienot atbildi": "Add answer",
-	"Gājiens apturēts.": "The run was stopped.",
-	"Gājiens beidzās ar kļūdu.": "The run ended with an error.",
-	"Gājiens beidzies.": "The run has ended.",
-	"Sarunas vēsturi nevarēja nolasīt: {message}": "The conversation history could not be read: {message}",
-	"Lietotnes ziņa aģentam": "App message to the agent",
 };

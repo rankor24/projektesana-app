@@ -166,6 +166,4 @@ export const part5: Record<string, string> = {
 	"darbu skaita robeža": "job count limit",
 	"izmaksu robeža": "cost limit",
 	"Atgriežot vārtus, jāieraksta komentārs.": "A comment is required when returning a gate.",
-	"Logs “{name}” neizdevās attēlot.": "The “{name}” window could not be drawn.",
-	"Pārējie logi turpina darboties.": "The other windows keep working.",
 };

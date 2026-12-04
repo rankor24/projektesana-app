@@ -9,49 +9,8 @@ import type { RunEvent } from "../../shared/types";
 import { call, on } from "../bridge";
 import { ui, useUi } from "../state";
 import { tr } from "../i18n";
-import { convKey, isKnownLead, noteLead } from "./chat-store";
 
 const NO_QUEUE: QueueView = { running: [], queued: [], why: {}, paused: false, waves: [], held: { agents: [], departments: [], all: false }, steering: [] };
-
-/**
- * Every confirmation id main's waiting list has held, in this window. One that was and is gone has been answered (ids carry their run, so they never repeat).
- * Module-level: the dock is built again on a thread switch or a move, and a new copy of this hook must not take every old approval card for an unanswered one.
- */
-const seenConfirms = new Set<string>();
-/** main's waiting list has been read at least once (before that, "not in the list" says nothing) */
-let waitingRead = false;
-/**
- * The newest waiting list this window has, kept beside `waitingRead` so that the two always describe the same read: a hook built again mid-run starts from this list, not from
- * an empty one (an empty list plus "has been read" would show a card that really waits as answered until the list came back).
- */
-let lastWaiting: WaitingItem[] = [];
-let waitingFeed = false;
-
-function noteWaiting(v: WaitingItem[]) {
-	for (const w of v) if (w.kind === "confirm") seenConfirms.add(w.id);
-	waitingRead = true;
-	lastWaiting = v;
-}
-
-/** One listener for the window, so the list stays current while no dock is drawn (a layout move builds the hook again). */
-function startWaitingFeed() {
-	if (waitingFeed) return;
-	waitingFeed = true;
-	let pushed = false;
-	on("waiting.changed", (v) => {
-		pushed = true;
-		noteWaiting(v);
-	});
-	call("waiting.list")
-		.then((v) => pushed || noteWaiting(v))
-		.catch(() => undefined);
-}
-
-/** Open a conversation from anywhere (the status strip, a dashboard row, a routine): switches to its project first, and names the lead's thread as the lead's chat, so it is the conversation the dock already holds and not a second one. */
-export function openThread(projectId: string | null, threadId: string): void {
-	if (ui.get().projectId !== projectId) ui.setProject(projectId);
-	ui.selectThread(isKnownLead(projectId, threadId) ? null : threadId);
-}
 
 /** "Vadošais" for the lead, the specialist's name, or the bare id of one that was removed in Iestatījumi. */
 export function agentName(id: string, specs: readonly AgentSpec[]): string {
@@ -117,17 +76,14 @@ export interface LaneItem {
 export function useThreads(projectId: string | null, opts: { markSeen?: boolean } = {}) {
 	const { tick, thread: selId } = useUi();
 	const [threads, setThreads] = useState<Thread[]>([]);
-	/** the project whose thread list this copy has read (not before: an empty or old list says nothing about the lead) */
-	const [readFor, setReadFor] = useState<{ id: string | null } | null>(null);
 	const [queue, setQueue] = useState<QueueView>(NO_QUEUE);
-	const [waiting, setWaiting] = useState<WaitingItem[]>(lastWaiting);
+	const [waiting, setWaiting] = useState<WaitingItem[]>([]);
 	const [specs, setSpecs] = useState<AgentSpec[]>([]);
 	const [steps, setSteps] = useState<Record<string, string>>({});
-	/** main's waiting list has been read (the chat decides an approval card is answered only after it) */
-	const [waitingLoaded, setWaitingLoaded] = useState(waitingRead);
+	/** every confirmation id that has been in the list: one that was and is gone has been answered (ids carry their run, so they never repeat) */
+	const seen = useRef(new Set<string>());
 	const listed = useCallback((v: WaitingItem[]) => {
-		noteWaiting(v);
-		setWaitingLoaded(true);
+		for (const w of v) if (w.kind === "confirm") seen.current.add(w.id);
 		setWaiting(v);
 	}, []);
 	/** the open project right now: an answer that comes back after a switch belongs to the project that was open when it was asked */
@@ -137,17 +93,12 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 	useEffect(() => {
 		let live = true;
 		setThreads([]);
-		setReadFor(null);
 		const off = on("threads.changed", ({ projectId: p, thread }) => {
 			if (p === projectId) setThreads((ts) => upsert(ts, thread));
 		});
 		// a thread pushed while the list was being read is newer than the list
 		call("threads.list", projectId)
-			.then((list) => {
-				if (!live) return;
-				setThreads((pushed) => pushed.reduce(upsert, list));
-				setReadFor({ id: projectId });
-			})
+			.then((list) => live && setThreads((pushed) => pushed.reduce(upsert, list)))
 			.catch(() => undefined);
 		return () => {
 			live = false;
@@ -169,7 +120,6 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 	}, []);
 
 	useEffect(() => {
-		startWaitingFeed();
 		let pushed = false;
 		const off = on("waiting.changed", (v) => {
 			pushed = true;
@@ -239,9 +189,7 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 
 	const confirm = useCallback((id: string, allow: boolean) => call("agent.confirm", id, allow), []);
 	/** The chat's confirm line is settled once main's list no longer has it (answered here or in Gaida tevi, or its run ended). Never before the list showed it once. */
-	const settled = (id: string) => seenConfirms.has(id) && !waiting.some((w) => w.kind === "confirm" && w.id === id);
-	/** has this approval id been in the list at some time in this window (it is a card the user could have answered) */
-	const wasListed = (id: string) => seenConfirms.has(id);
+	const settled = (id: string) => seen.current.has(id) && !waiting.some((w) => w.kind === "confirm" && w.id === id);
 	/** a confirmation that Gaida tevi shows right now, waiting for the user's answer */
 	const pending = (id: string) => waiting.some((w) => w.kind === "confirm" && w.id === id);
 	const reload = useCallback(() => {
@@ -256,8 +204,6 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 	const viewId = selId ?? lead?.id ?? null;
 	const viewThread = threads.find((t) => t.id === viewId);
 	const leadPath = selId === null || selId === lead?.id;
-	// the window learns which thread is the lead's, so a click that names it by id is the lead's chat (one key, one history, one draft)
-	if (readFor && readFor.id === projectId) noteLead(projectId, lead?.id);
 
 	// the thread on screen is read while the window is in front: opening it, or a message arriving in it, moves its seen mark (main pushes the thread back without `unread`)
 	const [inFront, setInFront] = useState(() => (typeof document === "undefined" ? true : document.hasFocus()));
@@ -333,5 +279,5 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 	const retry = useCallback((id: string) => call("incidents.retry", id), []);
 	const dismiss = useCallback((id: string) => call("incidents.dismiss", id), []);
 
-	return { threads, queue, waiting, waitingLoaded, specs, lead, lanes, elsewhere, settled, wasListed, pending, confirm, reload, selId, viewId, viewThread, leadPath, viewKey: convKey(projectId, selId, lead?.id), select, open, close, rename, pin, reopen, pause, incidents, retry, dismiss };
+	return { threads, queue, waiting, specs, lead, lanes, elsewhere, settled, pending, confirm, reload, selId, viewId, viewThread, leadPath, viewKey: `${projectId}|${selId}`, select, open, close, rename, pin, reopen, pause, incidents, retry, dismiss };
 }

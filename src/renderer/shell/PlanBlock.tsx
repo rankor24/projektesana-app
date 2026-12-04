@@ -9,7 +9,6 @@ import { call, errText } from "../bridge";
 import { Icon, type IconName } from "../icons";
 import { useLoad } from "../ui";
 import { tr } from "../i18n";
-import { useKept } from "./kept";
 
 const NOTE_TYPE: Record<NoteType, string> = { decision: tr("lēmums"), answer: tr("atbilde"), learning: tr("mācība"), question: tr("jautājums"), gate: tr("gate"), risk: tr("risks"), change: tr("izmaiņa") };
 const MARK: Record<PlanStep["state"], IconName> = { todo: "circle", doing: "circleProgress", done: "circleCheck", blocked: "alert" };
@@ -17,9 +16,9 @@ const newStepId = () => `p_${Date.now().toString(36)}${Math.random().toString(36
 
 export function PlanBlock({ projectId, aside }: { projectId: string | null; aside?: ReactNode }) {
 	/** null = follows the content: folded while there is nothing in the list, open as soon as there is */
-	const [fold, setFold] = useKept<boolean | null>(`plan:${projectId}:fold`, null);
+	const [fold, setFold] = useState<boolean | null>(null);
 	const [err, setErr] = useState<string | null>(null);
-	const [draft, setDraft] = useKept<string>(`plan:${projectId}:draft`, "");
+	const [draft, setDraft] = useState("");
 	const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
 	const [dragId, setDragId] = useState<string | null>(null);
 	const addRef = useRef<HTMLInputElement>(null);

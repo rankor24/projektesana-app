@@ -13,20 +13,7 @@ function set(next: Activity[]) {
 	for (const s of [...subs]) s();
 }
 
-const sameKey = (a: Activity) => `${a.run}|${a.at}|${a.kind}|${a.text}`;
-
-/** The lines as they are now, for code outside a component (the chat store adopts a run it did not see begin from them). */
-export function activityNow(): Activity[] {
-	start();
-	return list;
-}
-
-/** Told whenever the lines change (code outside a component: the chat store completes a run it adopted before the feed had been read). */
-export function onActivity(cb: () => void): () => void {
-	start();
-	subs.add(cb);
-	return () => void subs.delete(cb);
-}
+const same = (a: Activity, b: Activity) => a.run === b.run && a.at === b.at && a.kind === b.kind && a.text === b.text;
 
 function start() {
 	if (started) return;
@@ -35,10 +22,8 @@ function start() {
 	on("activity", (a) => set(addActivity(list, a)));
 	call("activity.recent")
 		.then((old) => {
-			// a line pushed while the read was under way is in both: kept once (a step line replaces its earlier self, a plain line is matched by its key)
-			const have = new Set(old.map(sameKey));
 			let merged = old;
-			for (const a of list) if (a.step || !have.has(sameKey(a))) merged = addActivity(merged, a);
+			for (const a of list) if (a.step || !old.some((x) => same(x, a))) merged = addActivity(merged, a);
 			set(merged);
 		})
 		.catch(() => undefined);

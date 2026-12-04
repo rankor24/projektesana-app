@@ -15,7 +15,7 @@ import type { Thread } from "../src/shared/thread-types.ts";
 import { EKS } from "../src/core/process-def.ts";
 import { Mailbox, pendingOf } from "../src/core/messages.ts";
 import { ActivityLog } from "../src/main/activity.ts";
-import { newTrace, noteRun, runRecordOf } from "../src/agent/thread-runner.ts";
+import { noteRun, runRecordOf } from "../src/agent/thread-runner.ts";
 import { subagentTools, type LaneDeps } from "../src/agent/subagents.ts";
 import { makeLevelOf } from "../src/agent/tools/levels.ts";
 import { WriteLocks } from "../src/agent/locks.ts";
@@ -143,19 +143,15 @@ test("30.0 a lane says what it was asked, numbers every step (and marks it when 
 	assert.equal(views[0]!.report, "Atskaite: 2 ailes");
 	assert.match(views[0]!.stats ?? "", /2 rīki/);
 
-	// the transcript keeps it on the answer line
-	const rec = newTrace();
+	// the transcript keeps it on the answer line (no record for a run that only talked)
+	const rec = { began: Date.now(), steps: 0, lanes: new Map() };
 	noteRun(rec, { type: "tool", name: "run_subagent" });
 	for (const e of r.events) noteRun(rec, e);
 	const kept = runRecordOf("run1", rec, true)!;
 	assert.equal(kept.steps, 1);
 	assert.deepEqual(kept.lanes[0]!.tools.length, 2, "a step's result is not a second step");
 	assert.equal(kept.lanes[0]!.ok, true);
-	// a run that only talked has a record too (nothing in it but its id and its time): every run is findable by its id, so the chat can tell which answer is whose
-	const talked = runRecordOf("run2", newTrace(), true);
-	assert.equal(talked.runId, "run2");
-	assert.equal(talked.steps, 0);
-	assert.deepEqual(talked.lanes, []);
+	assert.equal(runRecordOf("run2", { began: Date.now(), steps: 0, lanes: new Map() }, true), undefined);
 });
 
 const entry = (n: number, e: Partial<LogEntry>): LogEntry => ({ n, at: n * 1000, kind: "note", title: `e${n}`, ...e }) as LogEntry;

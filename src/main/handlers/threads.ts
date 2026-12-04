@@ -1,5 +1,5 @@
 // Threads and the queue: talk to any agent (task 11.4). The session does the work; this file only adds the activity title a run is shown under.
-import type { AgentSession, RunStart } from "../../agent/session.js";
+import type { AgentSession } from "../../agent/session.js";
 import { exportThread } from "../../core/thread-export.js";
 import type { Handlers } from "../../shared/api.js";
 import type { ActivityLog } from "../activity.js";
@@ -12,13 +12,13 @@ export interface ThreadDeps {
 
 type K = `threads.${string}` | "mailbox.list" | "queue.view" | "queue.pause" | "queue.resume" | "queue.resumeWave" | "waiting.list" | "pause.set" | "incidents.retry" | "incidents.dismiss";
 
-/** Starts a run under the activity log's title: named by the run's id before the run starts, dropped again when the start is refused. The session says which thread and agent the run is for, so its first line is stamped with them when the window's request opens it (before any event could). */
-export async function titled(d: ThreadDeps, projectId: string | null, start: (onRunId: (runId: string, sent: string, meta?: RunStart) => void) => Promise<{ runId: string | null; queued: boolean }>): Promise<{ runId: string | null; queued: boolean }> {
+/** Starts a run under the activity log's title: named by the run's id before the run starts, dropped again when the start is refused. */
+export async function titled(d: ThreadDeps, projectId: string | null, start: (onRunId: (runId: string, sent: string) => void) => Promise<{ runId: string | null; queued: boolean }>): Promise<{ runId: string | null; queued: boolean }> {
 	let named: string | null = null;
 	try {
-		const r = await start((id, sent, meta) => {
+		const r = await start((id, sent) => {
 			named = id;
-			d.activity?.begin(projectId, sent, id, meta);
+			d.activity?.begin(projectId, sent, id);
 		});
 		// a queued run opens with its first event
 		if (r.runId && !r.queued) d.activity?.bind(r.runId);

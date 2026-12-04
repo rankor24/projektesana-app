@@ -6,7 +6,6 @@ import { useState } from "react";
 import type { AsanaPersonalTask, AsanaQueueRow, AsanaState, AsanaStatus } from "../../shared/asana-types";
 import { call, errText } from "../bridge";
 import { ui } from "../state";
-import { openThread } from "../shell/useThreads";
 import { openSetting } from "./settings/ChangesToast";
 import { Badge, Empty, Err, useLoad } from "../ui";
 import { locale, tr, trDyn } from "../i18n";
@@ -122,7 +121,7 @@ function QueueLine({ r, busy, act }: { r: AsanaQueueRow; busy: boolean; act: (p:
 			{r.requester && <span className="dim small">{tr("no {p}", { p: r.requester })}</span>}
 			{r.due && <span className="dim small">{r.due}</span>}
 			{r.threadId && (
-				<button className="small ghost" onClick={() => openThread(r.projectId ?? ui.get().projectId, r.threadId!)}>
+				<button className="small ghost" onClick={() => (r.projectId && ui.setProject(r.projectId), ui.selectThread(r.threadId!))}>
 					{tr("sarunā")}
 				</button>
 			)}

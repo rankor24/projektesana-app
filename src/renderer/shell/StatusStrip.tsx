@@ -4,7 +4,7 @@
 // is overkill"). When the runs do not fit the width, the line rolls; it stops while the pointer is on it. A run that ended
 // stays for a few seconds with how it ended and what it changed. A click on a run opens its conversation.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { changesText, groupRuns, isRunning, runAgent, runThread, type Activity } from "../../shared/activity";
+import { changesText, groupRuns, isRunning, type Activity } from "../../shared/activity";
 import type { ProjectRow } from "../../shared/api";
 import type { AgentSpec } from "../../shared/agent-types";
 import { departmentOf, type Department } from "../../shared/departments";
@@ -14,7 +14,7 @@ import { call, on } from "../bridge";
 import { ui, useUi } from "../state";
 import { windows } from "../windows";
 import { duration, summaryOf } from "./RunCard";
-import { agentName, openThread } from "./useThreads";
+import { agentName } from "./useThreads";
 import { tr } from "../i18n";
 
 const LINGER_MS = 8000;
@@ -87,7 +87,7 @@ export function StatusStrip() {
 	// the projects of the agents' runs, and their threads: a thread not seen before makes the titles read again
 	const agentRuns = runs.filter((g) => g.lines[0].who === "agent");
 	const pids = [...new Set(agentRuns.map((g) => g.lines[0].project ?? "_"))].sort();
-	const threadKey = [...new Set(agentRuns.map((g) => runThread(g.lines) ?? ""))].sort().join(",");
+	const threadKey = [...new Set(agentRuns.map((g) => g.lines[0].thread ?? ""))].sort().join(",");
 	const names = useNames(pids, threadKey);
 	// tick while something is shown: elapsed time moves and finished runs leave on time
 	useEffect(() => {
@@ -120,21 +120,18 @@ export function StatusStrip() {
 
 	const items = runs.map(({ run, lines, end }) => {
 		const first = lines[0];
-		// a run the user started opens before its first event: its first line has no agent and no thread yet, a later one does (never read `lines[0]` alone for them)
-		const agent = runAgent(lines);
-		const thread = runThread(lines);
 		const start = lines.find((l) => l.kind === "start");
 		const cur = nowLine(lines);
 		const app = first.who === "app";
-		const spec = agent ? names.specs.find((s) => s.id === agent) : undefined;
+		const spec = first.agent ? names.specs.find((s) => s.id === first.agent) : undefined;
 		const deptId = spec ? departmentOf(spec) : undefined;
 		const department = app ? tr("Lietotne") : deptId ? (names.departments.find((d) => d.id === deptId)?.name ?? deptId) : null;
 		const proj = first.project ? names.projects.find((p) => p.id === first.project) : undefined;
 		const segs = stripSegments({
 			project: proj ? projectLabel(proj) : first.project,
 			department,
-			agent: app ? tr("Nolasīšana") : agent ? agentName(agent, names.specs) : tr("Aģents"),
-			conversation: thread ? (names.titles[thread] ?? null) : null,
+			agent: app ? tr("Nolasīšana") : first.agent ? agentName(first.agent, names.specs) : tr("Aģents"),
+			conversation: first.thread ? (names.titles[first.thread] ?? null) : null,
 			task: start?.text ?? null,
 		});
 		const took = (end ? Date.parse(end.at) : now) - Date.parse(first.at);
@@ -143,11 +140,11 @@ export function StatusStrip() {
 		const action = end ? (end.kind === "error" ? end.text : (s && changesText(s.changes)) || tr("Pabeigts")) : (cur?.text ?? tr("sāk…"));
 		const open = () => {
 			if (app) return windows.open("projekts");
-			if (thread) openThread(first.project, thread);
-			else if (first.project && first.project !== projectId) ui.setProject(first.project);
+			if (first.project && first.project !== projectId) ui.setProject(first.project);
+			if (first.thread) ui.selectThread(first.thread);
 		};
 		const title = [...segs.map((g) => g.text), action].filter(Boolean).join("\n");
-		return { run, first, thread, end, app, segs, action, took, progress, open, title };
+		return { run, first, end, app, segs, action, took, progress, open, title };
 	});
 
 	const row = (hidden: boolean) =>
@@ -168,8 +165,8 @@ export function StatusStrip() {
 					</span>
 				)}
 				<span className="dim small" aria-hidden>{duration(x.took)}</span>
-				{!x.app && !x.end && x.thread && (
-					<button className="strip-stop" tabIndex={hidden ? -1 : 0} title={tr("Apturēt")} aria-label={tr("Apturēt")} onClick={() => void call("threads.stop", x.thread!)}>
+				{!x.app && !x.end && x.first.thread && (
+					<button className="strip-stop" tabIndex={hidden ? -1 : 0} title={tr("Apturēt")} aria-label={tr("Apturēt")} onClick={() => void call("threads.stop", x.first.thread!)}>
 						■
 					</button>
 				)}

@@ -8,7 +8,7 @@
 //   - the Chief's ceiling: the tool level a message carries (`Message.level`) caps the run it starts (core/chief.ts `minLevel`; docs/approval-levels.md).
 // No Electron imports: the runner, the stores and the sink are injected.
 import type { AgentSpec } from "../shared/agent-types.js";
-import type { ChatMail, ConfirmRecord, FocusItem } from "../shared/api.js";
+import type { ChatMail, FocusItem } from "../shared/api.js";
 import { chatMailOf } from "../shared/a2a.js";
 import { autoPowers } from "../shared/auto-mode.js";
 import { LEAD_ID, type IncidentView, type SteerView, type PauseTarget, type Thread, type RunMeta, type StartInput, type QueueView, type WaitingItem, type Wave } from "../shared/thread-types.js";
@@ -170,7 +170,7 @@ export class Coordinator {
 	private held: AbortController | null = null;
 	/** what a run waits on from the user: an approval card, or an agent's question (`ask_user`). Both park the run the same way (its slot freed, the watchdog quiet,
 	 *  Stop and the run's end answer them with no); `resolve(false)` closes a question unanswered, `answer` gives it the user's answers. */
-	private confirms = new Map<string, { resolve: (ok: boolean) => void; answer?: (a: string[][]) => void; live: Live; waiting: () => void; resume: () => void; item: Extract<WaitingItem, { kind: "confirm" | "ask" }>; rec?: ConfirmRecord }>();
+	private confirms = new Map<string, { resolve: (ok: boolean) => void; answer?: (a: string[][]) => void; live: Live; waiting: () => void; resume: () => void; item: Extract<WaitingItem, { kind: "confirm" | "ask" }> }>();
 	/** what `restore()` found, until the user answers it; the same lifetime as the window's `queue.restored` */
 	private restoreNotice: { interrupted: number; queued: number } | null = null;
 	private n = 0;
@@ -505,16 +505,11 @@ export class Coordinator {
 		let ok = false;
 		let answer = "";
 		let lastError: string | null = null;
-		// the approvals this run asked for and how each was answered: the runner keeps them on the run's answer line (the chat after a restart shows them as they were)
-		const confirmLog: ConfirmRecord[] = [];
-		// whether a "done" or an "error" went out: a run's card in the activity feed (and every list that reads it) is running until one does
-		let terminal = false;
 		const emit = (e: RunEvent) => {
 			// a run ended without its engine (Stop): the engine's late words are not shown, only what the provider charged
 			if (live.over && e.type !== "usage") return;
 			// any event is a sign of life: the stall watchdog counts from the last one
 			live.lastActive = Date.now();
-			if (e.type === "done" || e.type === "error") terminal = true;
 			if (e.type === "error") lastError = e.message;
 			// what the provider charged adds to the wave; none given adds nothing
 			if (e.type === "usage" && e.cost !== null) {
@@ -539,15 +534,12 @@ export class Coordinator {
 				const id = `${runId}:${req.id}`;
 				// the list shows the same text the `confirm` event carries
 				const item: Extract<WaitingItem, { kind: "confirm" }> = { kind: "confirm", id, threadId: thread.id, agent: thread.agent, projectId: thread.projectId, tool: req.batch.map((b) => b.tool).join(", "), batch: JSON.stringify(req.batch).slice(0, 4000) };
-				const rec: ConfirmRecord = { id, tool: item.tool, batch: item.batch };
-				confirmLog.push(rec);
 				this.confirms.set(id, {
 					resolve,
 					live,
 					waiting: () => this.mark(thread, { state: "waiting-confirm" }),
 					resume: () => this.mark(thread, { state: "running" }),
 					item,
-					rec,
 				});
 				this.confirms.get(id)!.waiting();
 				emit({ type: "confirm", id, tool: item.tool, batch: item.batch });
@@ -589,15 +581,6 @@ export class Coordinator {
 		};
 		const wrapUp = () => {
 			if (live.over) return;
-			// a run that ends with no "done" and no "error" (the engine just returned, or the run threw) would stay "running" in the activity feed for good: it is told it ended, once
-			// (a closing app keeps its runs for the next start, so it says nothing)
-			if (!terminal && !this.closing) {
-				try {
-					emit(ok ? { type: "done", text: "" } : { type: "error", engine: "pi", message: lastError ?? "gājiens beidzās bez rezultāta" });
-				} catch {
-					// a window already gone
-				}
-			}
 			live.over = true;
 			this.denyConfirms((c) => c.live === live, false);
 			this.live.delete(runId);
@@ -641,7 +624,7 @@ export class Coordinator {
 			}
 		};
 		live.done = this.d.runner
-			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, ...(mayAsk ? { question } : {}), depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), ...(chatMail.length ? { mail: chatMail } : {}), confirms: confirmLog, wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer, onRevit })
+			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, ...(mayAsk ? { question } : {}), depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), ...(chatMail.length ? { mail: chatMail } : {}), wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer, onRevit })
 			.then(
 				(r) => {
 					ok = r.ok;
@@ -1375,8 +1358,6 @@ export class Coordinator {
 		const c = this.confirms.get(id);
 		if (!c) throw new Error("Šis apstiprinājums vairs negaida.");
 		this.confirms.delete(id);
-		// the answer goes on the run's record (a card closed with no answer, by Stop or the run's end, keeps none)
-		if (c.rec) c.rec.allow = allow;
 		c.resolve(allow);
 		c.resume();
 		this.waitingChanged();

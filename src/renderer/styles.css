@@ -1546,35 +1546,3 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .confirm-actions { list-style: none; margin: 4px 0 2px; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .confirm-actions li { padding: 2px 6px; border-radius: 4px; background: var(--bg); border: 1px solid var(--border); }
 .confirm-raw > summary { cursor: pointer; margin-top: 4px; }
-
-/* chat-fix W1-layout */
-/* The one chat dock lives in a host element that is moved into whichever pane shows the chat; while no pane shows it, the host waits in the hidden holder (ChatHost.tsx). */
-.chat-holder { display: none; }
-.chat-host, .chat-slot { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-/* A window body that failed to draw (PaneBoundary.tsx): the error in its own place, the rest of the app goes on. */
-.pane-error { flex: 1; min-width: 0; padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; overflow: auto; }
-.pane-error pre { margin: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bad); font-size: 12px; }
-
-/* chat-fix W4-work-mode */
-/* Work stream: failed attempts kept under the call that went through, cut marks, approvals with every call, notes and the helper's brief. */
-.ws-fails { display: flex; flex-direction: column; gap: 1px; margin: 0 0 1px 20px; border-left: 2px solid color-mix(in srgb, var(--bad) 40%, var(--border)); padding-left: 6px; }
-.ws-failed-row { padding-top: 0; padding-bottom: 0; font-size: 11.5px; color: var(--dim); }
-.ws-cut { font-size: 11px; color: var(--warn); padding: 1px 4px; }
-.ws-lane-brief { padding: 2px 4px; font-size: 11.5px; color: var(--dim); overflow-wrap: anywhere; }
-.ws-confirm-list { margin: 0 0 2px 40px; padding: 0; list-style: disc; font-size: 11.5px; color: var(--dim); }
-.ws-confirm-list li { overflow-wrap: anywhere; }
-.ws-note .ws-sub { overflow-wrap: anywhere; }
-.ws-tag.t-note { color: var(--muted); }
-.ws-text.after { border-top: 1px dashed var(--border); margin-top: 2px; padding-top: 3px; color: var(--dim); }
-.ws-foot button.ghost { padding: 0 4px; }
-
-/* chat-fix W3-renderer-chat */
-/* The app's own small lines in the chat (what it reported after an answer; the brief it wrote to a checked agent, folded): not the agent's words, not the user's. */
-.notice-line { margin: 2px 8px; padding: 2px 8px; border-left: 2px solid var(--border); color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
-.notice-line.bad { border-left-color: var(--bad); color: var(--bad); }
-.notice-line.app { border-left-style: dashed; }
-.notice-line.app > summary { cursor: pointer; }
-/* What the agent wrote between its tool calls, in front of the answer in the same bubble: display only, a little quieter than the answer. */
-.msg-notes { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; padding-left: 8px; border-left: 2px solid var(--border); color: var(--dim); }
-/* The saved card of a finished run lists its steps like the live one. */
-.run-card.past .run-steps { max-height: 260px; overflow: auto; }

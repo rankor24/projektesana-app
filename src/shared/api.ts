@@ -134,8 +134,6 @@ export interface ChatEntry {
 	mail?: ChatMail[];
 	/** an assistant line: what the run did beside its answer (its steps, its helpers and specialists), kept so the run's card is still there after a restart */
 	run?: RunRecord;
-	/** a user line the app wrote, not the user (the fix brief of a checked agent): the chat shows it as an app notice, never as the user's bubble */
-	from?: "app";
 }
 
 /** One message of another agent, as the transcript remembers it (shared/message-types.ts Message, cut to what the chat shows). */
@@ -170,55 +168,13 @@ export interface LaneRecord {
 	ms?: number;
 }
 
-/** One step of a run's own work as the chat card showed it, kept so the card looks the same after a thread switch, a reload or a restart.
- *  Display only: never sent to a model, never part of what a session is seeded with. */
-export interface StepRecord {
-	/** the step in words (what the card's line said) */
-	label: string;
-	/** the tool it ran, when it was a tool call */
-	tool?: string;
-	status: "ok" | "failed" | "stopped";
-	ms?: number;
-	/** a failed step's error, or a short result (cut to STEP_DETAIL_KEEP, masked) */
-	detail?: string;
-}
-
-/** An approval the run asked for and how it was answered (`allow` missing: closed without an answer, e.g. the run was stopped). Display only. */
-export interface ConfirmRecord {
-	id: string;
-	tool: string;
-	batch: string;
-	allow?: boolean;
-}
-
-/** At most this many steps are kept per run in `RunRecord.stepList`; a step's `detail` is cut to STEP_DETAIL_KEEP chars. */
-export const STEP_RECORD_KEEP = 300;
-export const STEP_DETAIL_KEEP = 400;
-
-/** What a run did, kept on its answer line. `steps`: the run's own tool calls (its helpers' are in `lanes`).
- *  Written for EVERY run that started (also tool-less, stopped and failed ones), so the chat rebuilt from the transcript shows what the
- *  live chat showed. Everything after `lanes` is display only (older records lack it): seedFromTranscript, entriesAsMessages, export to a
- *  model, fork seeding and the search index must ignore it. */
+/** What a finished run did, kept on its answer line. `steps`: the run's own tool calls (its helpers' are in `lanes`). */
 export interface RunRecord {
 	runId: string;
 	ms: number;
 	steps: number;
 	ok: boolean;
 	lanes: LaneRecord[];
-	/** the run's own steps in order (first STEP_RECORD_KEEP) */
-	stepList?: StepRecord[];
-	/** how the run ended when it did not end with its answer */
-	end?: "stopped" | "failed";
-	/** the error the live chat showed (cut, masked) */
-	error?: string;
-	/** text the agent wrote before its final answer, in order: text between tool calls, and on Stop / error what had streamed. The final answer is the entry's own text. */
-	notes?: string[];
-	/** approvals the run asked for, with their answers */
-	confirms?: ConfirmRecord[];
-	/** notices the live chat showed during the run: retry lines, compaction lines, `[lietotne]` notes */
-	notices?: string[];
-	/** what the app reported after the answer (revision capture, room check, or their failure) */
-	after?: string[];
 }
 
 /** A conversation as it was before a compaction replaced it by its summary, kept in the threads database. `engine`: where the context lived; `sessionId`: that engine's own session (it stays with the engine, the thread has moved on to a new one). */
