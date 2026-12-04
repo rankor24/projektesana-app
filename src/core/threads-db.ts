@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { ChatEntry } from "../shared/api.js";
+import type { Activity } from "../shared/activity.js";
 import type { Thread } from "../shared/thread-types.js";
 import { ensureSearchSchema } from "../search/schema.js";
 
@@ -157,6 +158,16 @@ const SCHEMA = `
 	);
 	CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
 	CREATE INDEX IF NOT EXISTS messages_at ON messages(at);
+	-- The lines of the runs as the chat's run card drew them (main's activity lines, shared/activity.ts), saved as they came: a line with the same item
+	-- (its step) replaces the saved one in place, after OpenMausBot's per-step chat rows. Display only, beside the transcript: no model, export or search reads it.
+	CREATE TABLE IF NOT EXISTS run_lines (
+		thread_id TEXT NOT NULL,
+		run_id TEXT NOT NULL,
+		item TEXT NOT NULL,
+		at TEXT NOT NULL,
+		json TEXT NOT NULL,
+		PRIMARY KEY (thread_id, run_id, item)
+	);
 	-- The full-text index: an external-content table over messages.text (the text is stored once), kept in step by triggers.
 	CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, content='messages', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
 	CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
@@ -475,6 +486,24 @@ export class ThreadsDb {
 
 	append(id: string, e: ChatEntry): void {
 		this.insertEntry(id, e);
+	}
+
+	/** Saves a run line, or replaces the one saved under the same run and item (it keeps its place: the first save's time orders it). */
+	putRunLine(threadId: string, item: string, a: Activity): void {
+		this.stmt("INSERT INTO run_lines (thread_id, run_id, item, at, json) VALUES (?, ?, ?, ?, ?) ON CONFLICT(thread_id, run_id, item) DO UPDATE SET json = excluded.json").run(threadId, a.run, item, a.at, JSON.stringify(a));
+	}
+
+	/** The thread's saved run lines, oldest first. */
+	runLines(threadId: string): Activity[] {
+		const out: Activity[] = [];
+		for (const r of this.stmt("SELECT json FROM run_lines WHERE thread_id = ? ORDER BY at, rowid").all(threadId) as { json: string }[]) {
+			try {
+				out.push(JSON.parse(r.json));
+			} catch {
+				// a row that is not JSON is skipped
+			}
+		}
+		return out;
 	}
 
 	transcript(id: string): ChatEntry[] {

@@ -13,6 +13,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, closeSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChatEntry } from "../shared/api.js";
+import type { Activity } from "../shared/activity.js";
 import { LEAD_ID, type Thread } from "../shared/thread-types.js";
 import { newId } from "./model.js";
 import { ThreadsDb, ThreadsDbError, parseTranscript, threadsDbFile, type ArchiveInput, type ArchiveRecord, type ConversationHit, type SearchQuery } from "./threads-db.js";
@@ -276,6 +277,18 @@ export class ThreadStore {
 
 	append(id: string, e: ChatEntry): void {
 		this.writer().append(id, e);
+	}
+
+	/** Saves a run line of the thread for the chat (threads.steps). Only the database keeps them; the old files have no place for them. */
+	putRunLine(id: string, item: string, a: Activity): void {
+		const w = this.writer();
+		if (w instanceof ThreadsDb) w.putRunLine(id, item, a);
+	}
+
+	/** The thread's saved run lines, oldest first ([] when none, or while the old files are in use). */
+	runLines(id: string): Activity[] {
+		const r = this.reader();
+		return r instanceof ThreadsDb ? r.runLines(id) : [];
 	}
 
 	/** A damaged database throws here (the window's history call shows the text) instead of answering with an empty conversation. */

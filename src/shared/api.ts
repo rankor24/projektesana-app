@@ -588,6 +588,9 @@ export interface ApiSpec {
 	/** Sends a held message that will not go by itself (its run was stopped or failed) now. */
 	"threads.holdSend": (threadId: string, projectId: string | null) => { runId: string | null; queued: boolean };
 	"threads.history": (threadId: string, projectId: string | null) => ChatEntry[];
+	/** The run lines of this thread as the chat drew them (main's activity lines, saved as they came: after OpenMausBot's per-step chat rows), oldest first.
+	 *  The run card draws a run from them when the live feed no longer has it: after a thread switch, a page change, a moved chat or a restart. */
+	"threads.steps": (threadId: string, projectId: string | null) => Activity[];
 	/** The context meter of any thread (a specialist's too): what its next request carries and what the message being typed would add. */
 	"threads.context": (threadId: string, projectId: string | null, draft?: { text: string; focus: FocusItem[] }) => ContextInfo;
 	/** Summarizes the older part of a thread's conversation now (any agent's thread). Refused while an agent is working. */
@@ -1007,6 +1010,7 @@ export const API_NAMES = [
 	"threads.holdEdit",
 	"threads.holdSend",
 	"threads.history",
+	"threads.steps",
 	"threads.context",
 	"threads.compact",
 	"threads.stop",
@@ -1252,6 +1256,8 @@ export interface EventSpec {
 	"agent.event": { runId: string; event: RunEvent; threadId: string; agent: string; projectId: string | null; wave: string };
 	/** a thread was made or changed state (running, waiting-confirm, idle) */
 	"threads.changed": { projectId: string | null; thread: Thread };
+	/** a run line of a thread was saved (threads.steps) */
+	"threads.step": { projectId: string | null; threadId: string; line: Activity };
 	/** the run table or the queue changed (task 11.2) */
 	"queue.changed": QueueView;
 	/** a confirmation opened or was answered, or the restart question was answered: the whole list as it is now (task 11.5) */
@@ -1277,6 +1283,6 @@ export interface EventSpec {
 }
 
 export type EventName = keyof EventSpec;
-export const EVENT_NAMES = ["data.changed", "agent.event", "agent.login", "appSettings.changed", "layout.changed", "layout.popped", "layout.relay", "scan.progress", "search.progress", "voice.progress", "activity", "agentlog.entry", "threads.changed", "queue.changed", "waiting.changed"] as const satisfies readonly EventName[];
+export const EVENT_NAMES = ["data.changed", "agent.event", "agent.login", "appSettings.changed", "layout.changed", "layout.popped", "layout.relay", "scan.progress", "search.progress", "voice.progress", "activity", "agentlog.entry", "threads.changed", "threads.step", "queue.changed", "waiting.changed"] as const satisfies readonly EventName[];
 
 export type Handlers = { [K in ApiName]: (...args: Parameters<ApiSpec[K]>) => ReturnType<ApiSpec[K]> | Promise<ReturnType<ApiSpec[K]>> };

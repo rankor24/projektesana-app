@@ -40,6 +40,7 @@ export function threadHandlers(d: ThreadDeps): Pick<Handlers, Extract<keyof Hand
 		"threads.holdEdit": (threadId, projectId, text) => d.session.holdEdit(threadId, projectId, text),
 		"threads.holdSend": (threadId, projectId) => d.session.holdSend(threadId, projectId),
 		"threads.history": (threadId, projectId) => d.session.threadHistory(threadId, projectId),
+		"threads.steps": (threadId, projectId) => d.session.threadSteps(threadId, projectId),
 		"threads.fork": (threadId, projectId, beforeUser) => d.session.forkThread(threadId, projectId, typeof beforeUser === "number" ? beforeUser : null),
 		"threads.redo": async (threadId, projectId, text, focus) => {
 			// the branch the message went to: the window opens it

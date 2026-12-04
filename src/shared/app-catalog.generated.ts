@@ -283,6 +283,14 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 			"projectId"
 		]
 	},
+	"threads.steps": {
+		"sig": "(threadId: string, projectId: string | null) => Activity[]",
+		"params": [
+			"threadId",
+			"projectId"
+		],
+		"doc": "The run lines of this thread as the chat drew them (main's activity lines, saved as they came: after OpenMausBot's per-step chat rows), oldest first. The run card draws a run from them when the live feed no longer has it: after a thread switch, a page change, a moved chat or a restart."
+	},
 	"threads.context": {
 		"sig": "(threadId: string, projectId: string | null, draft?: { text: string; focus: FocusItem[] }) => ContextInfo",
 		"params": [

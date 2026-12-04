@@ -67,6 +67,7 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"threads.holdEdit": "never",
 	"threads.holdSend": "never",
 	"threads.history": "read",
+	"threads.steps": "read",
 	"threads.context": "read",
 	"threads.compact": "never",
 	"threads.stop": "never",

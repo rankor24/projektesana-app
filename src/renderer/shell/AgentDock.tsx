@@ -4,7 +4,7 @@
 // drawn from the activity feed (main/activity.ts), not from the raw events.
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { Source } from "../../core/model";
-import { groupRuns, isRunning } from "../../shared/activity";
+import { addActivity, groupRuns, isRunning, type Activity } from "../../shared/activity";
 import { useActivity } from "../activity";
 import { PastRunCard, RunCard } from "./RunCard";
 import { NoticePill, WorkStream } from "./WorkStream";
@@ -19,7 +19,7 @@ import { attachBus } from "../attach-bus";
 import { Icon } from "../icons";
 import { Markdown } from "./Markdown";
 import { effectiveMode, focusForSend } from "../../shared/view-context";
-import type { AgentStatus, ChatAttachmentRef, ContextInfo } from "../../shared/api";
+import type { AgentStatus, ChatAttachmentRef, ContextInfo, RunRecord } from "../../shared/api";
 import { fmtTokens } from "../../shared/tokens";
 import { ACCEPT, pastedFiles, readAttachment, sizeText, type Pending } from "../attach";
 import { call, errText, on } from "../bridge";
@@ -132,7 +132,17 @@ export function AgentDock() {
 	const [dragging, setDragging] = useState(false);
 	const [compacting, setCompacting] = useState(false);
 	const acts = useActivity();
-	const runs = useMemo(() => new Map(groupRuns(acts).map((g) => [g.run, g.lines])), [acts]);
+	/** the runs main's live feed still has (the last 600 lines of all runs): only these can still be going */
+	const liveRuns = useMemo(() => new Map(groupRuns(acts).map((g) => [g.run, g.lines])), [acts]);
+	/** the run lines saved for the thread on screen (threads.steps; after OpenMausBot's per-step chat rows): the run cards of this thread
+	 *  after a thread switch, a page change, a moved or floated chat or a restart, when the live feed no longer has them */
+	const [saved, setSaved] = useState<Activity[]>([]);
+	// a run whole in the live feed (its start line is there) is drawn from it; any other run of this thread from its saved lines
+	const runs = useMemo(() => {
+		const m = new Map(groupRuns(saved).map((g) => [g.run, g.lines]));
+		for (const [id, ls] of liveRuns) if (!m.has(id) || ls.some((l) => l.kind === "start")) m.set(id, ls);
+		return m;
+	}, [liveRuns, saved]);
 	// the project whose history is on screen, and whether a send is under way (a run then belongs to that send)
 	const [loadedFor, setLoadedFor] = useState<string | undefined>(undefined);
 	/** bumps to read the shown thread again (the one on screen was closed) */
@@ -249,11 +259,38 @@ export function AgentDock() {
 		};
 	}, [projectId, selId, viewN]);
 
+	// the saved run lines of the thread on screen, and every line saved for it from now on (main sends each one as it saves it)
+	const viewIdRef = useRef(viewId);
+	viewIdRef.current = viewId;
+	useEffect(() => {
+		let live = true;
+		setSaved([]);
+		if (!viewId) return;
+		call("threads.steps", viewId, projectId)
+			.then((old) => {
+				if (!live) return;
+				// a line saved while the read was under way is in both: a stepped line replaces its copy, a stepless one is kept once
+				setSaved((now) => now.reduce((list, a) => (a.step || !list.some((x) => sameLine(x, a)) ? addActivity(list, a, SAVED_MAX) : list), old));
+			})
+			.catch(() => undefined);
+		return () => {
+			live = false;
+		};
+	}, [projectId, viewId, viewN]);
+	useEffect(
+		() =>
+			on("threads.step", ({ threadId, line }) => {
+				if (threadId === viewIdRef.current) setSaved((s) => addActivity(s, line, SAVED_MAX));
+			}),
+		[],
+	);
+
 	// a run of this thread that is still going (the window reloaded, the thread was opened again mid-run, or a lane was clicked):
-	// show its card and follow its events, so the answer arrives and Apturēt works
+	// show its card and follow its events, so the answer arrives and Apturēt works. Only the live feed's runs: a saved run with no end
+	// line was cut off (the app closed mid-run) and is not going.
 	useEffect(() => {
 		if (loadedFor !== viewKey || runRef.current || sending.current) return;
-		const going = [...runs].find(([, ls]) => ls[0].who === "agent" && ls[0].thread === viewId && isRunning(ls));
+		const going = [...liveRuns].find(([, ls]) => ls.some((l) => l.kind === "start" && l.who === "agent" && l.thread === viewId) && isRunning(ls));
 		if (!going) return;
 		const [id] = going;
 		runRef.current = id;
@@ -262,7 +299,7 @@ export function AgentDock() {
 		// `runRef`: an event after this point reaches the line list through `apply`, one before it is in the buffer, so no text is doubled or lost.
 		const streamed = streamedLines(id);
 		setLines((ls) => (ls.some((l) => l.kind === "run" && l.runId === id) ? ls : [...ls, ...runLines(id, streamed)]));
-	}, [runs, loadedFor, viewKey, viewId]);
+	}, [liveRuns, loadedFor, viewKey, viewId]);
 
 	useEffect(
 		() =>
@@ -878,6 +915,9 @@ export function AgentDock() {
 							answerText={answerTextOf(i)}
 							a2a={a2a}
 						/>
+					) : l.kind === "pastRun" && runs.get(l.run.runId)?.length ? (
+						// a finished run of this thread: the same card the run had while it went, from its saved lines
+						<RunCard key={`past-${l.run.runId}-${i}`} lines={endedRun(runs.get(l.run.runId)!, l.run)} />
 					) : workHidden.hidden.has(i) ? null : l.kind === "confirm" && !l.answered && T.pending(l.id) ? null : (
 						// a card that waits for an answer shows once, in Gaida tevi above the chat; it joins the chat when answered
 						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} tools={toolsFor(l, i)} assistantParts={assistantParts[i] ?? undefined} showNotes={dockMode !== "work"} resolveSource={resolveSource} index={i} onCite={goToCitation} />
@@ -1476,4 +1516,19 @@ function ContextMeter({ c, busy, compacting, onCompact }: { c: ContextInfo; busy
 			</details>
 		</div>
 	);
+}
+
+/** the saved run lines kept for the thread on screen */
+const SAVED_MAX = 20000;
+
+const sameLine = (a: Activity, b: Activity) => a.run === b.run && a.at === b.at && a.kind === b.kind && a.text === b.text;
+
+/** A finished run's saved lines: the transcript says it ended, so lines cut off before their end line (the app closed mid-run) get the end
+ *  the transcript recorded (its time and whether it went well), and the card does not show it running. */
+function endedRun(lines: Activity[], run: RunRecord): Activity[] {
+	if (!isRunning(lines)) return lines;
+	const first = lines.find((l) => l.kind === "start") ?? lines[0]!;
+	const at = new Date(Date.parse(first.at) + run.ms).toISOString();
+	const closed = lines.map((l) => (l.status === "running" ? { ...l, status: "stopped" as const } : l));
+	return [...closed, { run: first.run, project: first.project, who: first.who, ...(first.agent ? { agent: first.agent } : {}), ...(first.thread ? { thread: first.thread } : {}), at, kind: run.ok ? "done" : "error", text: run.ok ? "Pabeigts" : "" }];
 }

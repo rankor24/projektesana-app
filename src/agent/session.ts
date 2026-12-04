@@ -4,6 +4,7 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { join } from "node:path";
 import type { AgentStatus, ChatAttachment, ChatEntry, ContextInfo, ConversationArchive, FileCost, FocusItem } from "../shared/api.js";
+import type { Activity } from "../shared/activity.js";
 import { measureAttachment, prepareAttachments, type PreparedAttachments } from "./attachments.js";
 import { type Complete } from "./compact.js";
 import { archiveText } from "./session-compact.js";
@@ -379,6 +380,21 @@ export class AgentSession {
 
 	threadHistory(threadId: string, projectId: string | null): ChatEntry[] {
 		return this.threads(projectId).transcript(this.threadOf(threadId, projectId).id);
+	}
+
+	/** The saved run lines of a thread, for the chat (threads.steps). */
+	threadSteps(threadId: string, projectId: string | null): Activity[] {
+		return this.threads(projectId).runLines(this.threadOf(threadId, projectId).id);
+	}
+
+	/** Saves a run line of this thread (main's activity feed calls it for every line); a failure to save never reaches the run. */
+	saveRunLine(projectId: string | null, threadId: string, item: string, a: Activity): boolean {
+		try {
+			this.threads(projectId).putRunLine(threadId, item, a);
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	/** A branch of a conversation (Atzarot): a new thread of the same agent holding the transcript before the `beforeUser`-th (1-based) message of the user, or all of it

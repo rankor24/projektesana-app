@@ -24,6 +24,7 @@ import { Notifier } from "./notify.js";
 import { LEAD_ID } from "../shared/thread-types.js";
 import { AgentLog } from "../core/agent-log.js";
 import { forWindow } from "../shared/agent-log.js";
+import { RunLineSaver } from "./run-lines.js";
 import { TASKS } from "../agent/tasks.js";
 import { makeLevelOf } from "../agent/tools/levels.js";
 import { appLevels } from "../agent/tools/defs.js";
@@ -164,9 +165,17 @@ const notifier = new Notifier({
 	},
 });
 
+// every run line of a thread is saved as it is sent (run-lines.ts), so a chat drawn again shows the same run card (threads.steps)
+const runLines = new RunLineSaver({
+	save: (projectId, threadId, item, a) => session.saveRunLine(projectId, threadId, item, a),
+	saved: (projectId, threadId, line) => emit("threads.step", { projectId, threadId, line }),
+});
 // What the agent and the folder scan are doing, as lines a person reads: the dock's run card and the status strip.
 const activity = new ActivityLog({
-	send: (a) => emit("activity", a),
+	send: (a) => {
+		emit("activity", a);
+		runLines.line(a);
+	},
 	sources: (projectId) => registry.store(projectId).read("sources"),
 	levelOf: makeLevelOf(appLevels(), REVIT_LEVELS),
 	templates: TASKS,

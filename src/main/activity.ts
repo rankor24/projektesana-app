@@ -166,7 +166,13 @@ export class ActivityLog {
 
 	event(runId: string, e: RunEvent, meta?: RunMeta) {
 		const r = this.runs.get(runId) ?? this.open(runId, meta);
-		if (meta) r.meta = { agent: meta.agent, threadId: meta.threadId };
+		if (meta) {
+			const first = !r.meta;
+			r.meta = { agent: meta.agent, threadId: meta.threadId };
+			// a run the user started opened before its thread was known (bind): its start line now gets the thread, in its place, so a chat
+			// opened again finds the run as its own (the dock looks at the start line) and the saved lines have their title
+			if (first) this.restampStart(r);
+		}
 		if (e.type === "text") {
 			// after the run ended only the app writes (the revision after a confirmed batch): a note, not the answer
 			if (r.ended) {
@@ -306,8 +312,13 @@ export class ActivityLog {
 		const r: Run = { id: runId, project: p?.projectId ?? meta?.projectId ?? null, calls: new Map(), anonymous: 0, block: null, summary: { steps: 0, listed: null, sources: [], changes: noChanges() }, titles: null, readOk: new Set(), ended: false, ...(meta ? { meta: { agent: meta.agent, threadId: meta.threadId } } : {}) };
 		this.runs.set(runId, r);
 		this.prune();
-		this.line(r, "start", p ? taskTitle(p.prompt, this.d.templates) : "Uzdevums", { detail: p?.prompt, ...(p && templateOf(p.prompt, this.d.templates) ? { template: true } : {}) });
+		this.line(r, "start", p ? taskTitle(p.prompt, this.d.templates) : "Uzdevums", { step: "start", detail: p?.prompt, ...(p && templateOf(p.prompt, this.d.templates) ? { template: true } : {}) });
 		return r;
+	}
+
+	private restampStart(r: Run) {
+		const start = this.lines.find((l) => l.run === r.id && l.kind === "start");
+		if (start && r.meta && start.thread !== r.meta.threadId) this.push({ ...start, step: "start", agent: r.meta.agent, thread: r.meta.threadId });
 	}
 
 	/** Forget the oldest finished runs; their lines stay in the buffer until newer lines push them out. */
