@@ -10,10 +10,10 @@ import { tr } from "../i18n";
 
 export type Line =
 	/** `mail`: not the user's words but other agents' mail that started the run (drawn as a mail card) */
-	| { kind: "user"; text: string; attachments?: ChatAttachmentRef[]; mail?: ChatMail[] }
+	| { kind: "user"; text: string; attachments?: ChatAttachmentRef[]; mail?: ChatMail[]; /** when it was written (ISO): the hover shows it */ at?: string }
 	/** a finished run as the transcript kept it (after a restart the activity lines are gone): its steps and helpers, folded */
 	| { kind: "pastRun"; run: RunRecord }
-	| { kind: "assistant"; text: string; thinking?: string }
+	| { kind: "assistant"; text: string; thinking?: string; at?: string }
 	/** the run card of one run: its steps come from the activity feed */
 	| { kind: "run"; runId: string; queued?: boolean }
 	| { kind: "compact"; phase: "start" | "done" | "failed" | "past"; text: string; summary?: string; /** the stored original of the conversation this line replaced (threads.archive) */ archive?: number }
@@ -89,8 +89,14 @@ export function placeSteered(ls: Line[], runId: string, e: Extract<RunEvent, { t
 /** The chat lines of a stored transcript entry: a compaction, a request (the user's words or agent mail), an answer with the card of the run before it. */
 export function historyLines(m: ChatEntry): Line[] {
 	if (m.kind === "compaction") return [{ kind: "compact", phase: "past", text: `Saruna saspiesta: ${fmtTokens(m.tokens?.before ?? 0)} → ${fmtTokens(m.tokens?.after ?? 0)} tokeni`, summary: m.text, archive: m.archive }];
-	if (m.role === "user") return [{ kind: "user", text: m.text, ...(m.attachments?.length ? { attachments: m.attachments } : {}), ...(m.mail?.length ? { mail: m.mail } : {}) }];
-	return [...(m.run ? [{ kind: "pastRun" as const, run: m.run }] : []), { kind: "assistant", text: m.text }];
+	if (m.role === "user") return [{ kind: "user", text: m.text, ...(m.attachments?.length ? { attachments: m.attachments } : {}), ...(m.mail?.length ? { mail: m.mail } : {}), ...(m.at ? { at: m.at } : {}) }];
+	return [...(m.run ? [{ kind: "pastRun" as const, run: m.run }] : []), { kind: "assistant", text: m.text, ...(m.at ? { at: m.at } : {}) }];
+}
+
+/** Messages that streamed in live have no time yet: they get the moment they first showed (the same list comes back when nothing was new). */
+export function stamp(ls: Line[], at: string = new Date().toISOString()): Line[] {
+	if (!ls.some((l) => (l.kind === "user" || l.kind === "assistant") && !l.at)) return ls;
+	return ls.map((l) => ((l.kind === "user" || l.kind === "assistant") && !l.at ? { ...l, at } : l));
 }
 
 const buffers = new Map<string, Line[]>();

@@ -1,6 +1,6 @@
 // Electron main process: window and wiring. Logic lives in api.ts and the modules it calls.
 // Carried from v1 src/main/main.ts: crash log, link handling, reload / devtools keys, renderer recovery.
-import { app, BrowserWindow, dialog, nativeImage, net, protocol, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, nativeImage, net, Notification, protocol, safeStorage, shell } from "electron";
 import { pathToFileURL } from "node:url";
 import { BIMCRAFT_SCHEME, bimcraftResponse, bimcraftSite, CADCRAFT_SCHEME, craftSite } from "./bimcraft-protocol.js";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
@@ -20,6 +20,8 @@ import { AgentSession } from "../agent/session.js";
 import { createHandlers } from "./api.js";
 import { registerIpc } from "./ipc.js";
 import { ActivityLog } from "./activity.js";
+import { Notifier } from "./notify.js";
+import { LEAD_ID } from "../shared/thread-types.js";
 import { AgentLog } from "../core/agent-log.js";
 import { forWindow } from "../shared/agent-log.js";
 import { TASKS } from "../agent/tasks.js";
@@ -74,6 +76,8 @@ if (!app.requestSingleInstanceLock()) {
 	app.exit(0);
 	process.exit(0);
 }
+// Windows shows a notice only under the app's own id (the installer's shortcut carries the same one, electron-builder.yml appId)
+if (process.platform === "win32") app.setAppUserModelId("lv.buvdizains.projektesana");
 const settings = new AppSettings(appDir, crypto);
 // before anything reads or writes: a copy of settings, project list, layout and the key files (see core/safe-file.ts)
 snapshotAppData(appDir);
@@ -137,6 +141,28 @@ const emit = <E extends EventName>(event: E, payload: EventSpec[E]) => {
 	win?.webContents.send(`ev:${event}`, payload);
 	popouts.broadcast(`ev:${event}`, payload);
 };
+
+// The desktop notice (2.37.0): a conversation the user started ended, or an agent asks or waits for approval, while no window of the app is in front.
+// A click brings the main window forward. Never throws into a run: a notice that cannot be shown is only logged.
+const notifier = new Notifier({
+	focused: () => BrowserWindow.getFocusedWindow() !== null,
+	name: (agent) => (agent === LEAD_ID ? "Vadošais aģents" : (settings.agentSpecs().specs.find((s) => s.id === agent)?.name ?? agent)),
+	show: (n) => {
+		try {
+			if (!Notification.isSupported()) return;
+			const note = new Notification({ title: n.title, body: n.body, silent: false });
+			note.on("click", () => {
+				if (!win || win.isDestroyed()) return;
+				if (win.isMinimized()) win.restore();
+				win.show();
+				win.focus();
+			});
+			note.show();
+		} catch (e) {
+			log(`notice: ${(e as Error).message}`);
+		}
+	},
+});
 
 // What the agent and the folder scan are doing, as lines a person reads: the dock's run card and the status strip.
 const activity = new ActivityLog({
@@ -361,6 +387,7 @@ const session = new AgentSession({
 		} catch (e) {
 			log(`asana: run event: ${(e as Error).message}`);
 		}
+		notifier.runEvent(event, meta);
 		emit("agent.event", { runId, event: slim, ...meta });
 	},
 	onHolds: () => emit("data.changed", { projectId: null, what: ["agent"] }),
@@ -375,7 +402,10 @@ const session = new AgentSession({
 		if (thread.projectId && (thread.state === "idle" || thread.state === "waiting-reply" || thread.state === "closed")) searchIndex.request(thread.projectId, "messages");
 	},
 	onQueue: (v) => emit("queue.changed", v),
-	onWaiting: (items) => emit("waiting.changed", items),
+	onWaiting: (items) => {
+		notifier.waiting(items);
+		emit("waiting.changed", items);
+	},
 	onData: (projectId, what) => {
 		// a document role the agent set re-reads the requirements and re-runs the checks, as the user's change does (sources.setRole)
 		if (projectId && what.includes("roles"))

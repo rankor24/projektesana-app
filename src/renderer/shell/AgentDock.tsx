@@ -7,7 +7,9 @@ import { groupRuns, isRunning } from "../../shared/activity";
 import { useActivity } from "../activity";
 import { PastRunCard, RunCard } from "./RunCard";
 import { AnswerText, MailCard, type A2ACtx } from "./A2A";
-import { apply, historyLines, placeSteered, runLines, startChatStreams, startsRun, streamedLines, type Line } from "./chat-lines";
+import { apply, historyLines, placeSteered, runLines, stamp, startChatStreams, startsRun, streamedLines, type Line } from "./chat-lines";
+import { fmtAt, splitNext } from "../../shared/chat-extras";
+import { loadDraft, saveDraft } from "../drafts";
 import { HeldMessage } from "./HeldMessage";
 import { PlanBlock } from "./PlanBlock";
 import { VoiceButton } from "./VoiceButton";
@@ -39,7 +41,7 @@ import { TeamOffer } from "./TeamOffer";
 import { tr } from "../i18n";
 import { confirmNotes } from "../../shared/confirm-text";
 import { MAX_QUOTES, splitQuotes, withQuotes } from "../../shared/quote";
-import { highlightQuote, isQuoteShortcut, selectedQuote } from "../quote-dom";
+import { findInChat, highlightQuote, isFindShortcut, isQuoteShortcut, selectedQuote, showFinds } from "../quote-dom";
 
 const INPUT_H_KEY = "projektesana.chatInputHeight";
 /** the message box: never smaller than its two lines, never taller than most of the window (the chat above must stay in sight) */
@@ -85,6 +87,16 @@ export function AgentDock() {
 	const [quotes, setQuotes] = useState<string[]>([]);
 	/** the "Citēt" button over the selected chat text: where it stands and what it would quote */
 	const [quotePop, setQuotePop] = useState<{ x: number; y: number; text: string } | null>(null);
+	/** scrolled up away from the newest line: the "Uz jaunāko" button shows */
+	const [away, setAway] = useState(false);
+	/** the message box holds an edit of the user's last message: Sūtīt resends it in a branch (threads.redo); `editPrev` is what the box held before */
+	const [editing, setEditing] = useState(false);
+	const editPrev = useRef("");
+	/** the find bar (Ctrl+F): the words, and which find is current (any integer; shown modulo the count) */
+	const [find, setFind] = useState<{ q: string; at: number } | null>(null);
+	const [findCount, setFindCount] = useState(0);
+	const findRef = useRef<HTMLInputElement>(null);
+	const [dockEl, setDockEl] = useState<HTMLElement | null>(null);
 	const [reading, setReading] = useState(0);
 	const [dragging, setDragging] = useState(false);
 	const [compacting, setCompacting] = useState(false);
@@ -114,6 +126,30 @@ export function AgentDock() {
 		const t = setTimeout(() => setTyped(text), 400);
 		return () => clearTimeout(t);
 	}, [text]);
+	// the unsent text of each conversation (drafts.ts): opening another thread keeps this one's words and brings back that one's
+	const textRef = useRef(text);
+	textRef.current = text;
+	const draftKey = useRef(viewKey);
+	/** the text just read from the drafts: putting it in the box is not a change to save */
+	const draftLoaded = useRef<string | null>(null);
+	useEffect(() => {
+		if (draftKey.current !== viewKey) {
+			saveDraft(draftKey.current, editing ? editPrev.current : textRef.current);
+			draftKey.current = viewKey;
+		}
+		setEditing(false);
+		const d = loadDraft(viewKey);
+		draftLoaded.current = d;
+		setText(d);
+	}, [viewKey]);
+	useEffect(() => {
+		// an edit of the last message is not a draft (the draft is what the box held before it)
+		if (text === draftLoaded.current || editing) return;
+		draftLoaded.current = null;
+		const key = draftKey.current;
+		const t = setTimeout(() => saveDraft(key, text), 300);
+		return () => clearTimeout(t);
+	}, [text, editing]);
 	// the context meter of the conversation on screen: the lead's current one, or any other agent's thread (each has its own text, tools and model)
 	// the answer carries the conversation it is for: after a switch the ring shows nothing until the new thread's numbers come (not the old thread's)
 	const ctxKey = `${projectId}|${leadPath ? "lead" : viewId}`;
@@ -203,7 +239,8 @@ export function AgentDock() {
 				if (id !== runRef.current) return;
 				queuedRef.current = false;
 				// a run started to deliver a held message: its card is here already, the message goes above it
-				setLines((ls) => (startsRun(event) ? placeSteered(ls, id, event) : apply(ls, event)));
+				// a message that streamed in gets the time it first showed (the hover); saved ones carry their own
+				setLines((ls) => stamp(startsRun(event) ? placeSteered(ls, id, event) : apply(ls, event)));
 				if (event.type === "tool_result" && event.ok) runUi(readUi(event.output));
 				if (event.type === "done" || event.type === "error") {
 					runRef.current = null;
@@ -223,6 +260,8 @@ export function AgentDock() {
 		};
 		const onScroll = () => {
 			stick.current = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 60;
+			// far enough up to lose the newest line: the "Uz jaunāko" button
+			setAway(chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight > 240);
 		};
 		const resized = new ResizeObserver(toEnd);
 		resized.observe(chatEl);
@@ -239,8 +278,55 @@ export function AgentDock() {
 	// another conversation opens at its newest line
 	useEffect(() => {
 		stick.current = true;
+		setAway(false);
 		if (chatEl) chatEl.scrollTop = chatEl.scrollHeight;
 	}, [viewKey, chatEl]);
+	const toNewest = () => {
+		stick.current = true;
+		setAway(false);
+		if (chatEl) chatEl.scrollTo({ top: chatEl.scrollHeight, behavior: "smooth" });
+	};
+
+	// Find in this conversation (Ctrl+F while the dock has the focus): every find lit up, the current one stronger; Enter / Shift+Enter step, Esc closes.
+	// The finds are read again when the lines change (a streamed answer), without jumping; only a new search or a step scrolls.
+	const findShown = useRef<{ q: string; at: number } | null>(null);
+	useEffect(() => {
+		if (!find || !chatEl) {
+			showFinds([], 0);
+			setFindCount(0);
+			findShown.current = null;
+			return;
+		}
+		const rs = findInChat(chatEl, find.q);
+		setFindCount(rs.length);
+		const moved = findShown.current !== find;
+		findShown.current = find;
+		if (rs.length && moved) stick.current = false;
+		showFinds(rs, ((find.at % (rs.length || 1)) + (rs.length || 1)) % (rs.length || 1), moved);
+	}, [find, lines, chatEl]);
+	useEffect(() => () => showFinds([], 0), []);
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if (!isFindShortcut(e) || !dockEl) return;
+			const a = document.activeElement;
+			if (!a || !dockEl.contains(a)) return;
+			e.preventDefault();
+			// selected chat text starts the search
+			const sel = window.getSelection()?.toString().replace(/\s+/g, " ").trim() ?? "";
+			setFind((f) => (sel && sel.length <= 80 ? { q: sel, at: 0 } : (f ?? { q: "", at: 0 })));
+			requestAnimationFrame(() => {
+				findRef.current?.focus();
+				findRef.current?.select();
+			});
+		};
+		document.addEventListener("keydown", onKey);
+		return () => document.removeEventListener("keydown", onKey);
+	}, [dockEl]);
+	const stepFind = (d: number) => setFind((f) => (f ? { ...f, at: f.at + d } : f));
+	const closeFind = () => {
+		setFind(null);
+		inputRef.current?.focus();
+	};
 
 	// "Citēt": text selected inside one message of the chat shows a small button above it; the button (or Ctrl+L) puts the text in the composer as a quote
 	const addQuote = (q: string) => {
@@ -369,6 +455,19 @@ export function AgentDock() {
 			}
 			const focus = focusForSend(ui.get().focus, mode, ui.get().view);
 			const atts = files.map(({ name, mimeType, data, thumb }) => ({ name, mimeType, data, thumb }));
+			// an edit of the last message: the conversation goes on in a branch made before it (the old thread is closed, Atjaunot brings it back)
+			if (editing) {
+				if (!viewId) throw new Error(tr("Nav sarunas, ko labot."));
+				if (files.length) throw new Error(tr("Labotai ziņai pielikumus nevar pievienot: noņem tos vai sūti tos nākamajā ziņā."));
+				const r = await call("threads.redo", viewId, projectId, t, focus);
+				setEditing(false);
+				// what the box held before the edit stays this thread's draft
+				setText(editPrev.current);
+				editPrev.current = "";
+				setQuotes([]);
+				T.select(r.threadId);
+				return;
+			}
 			// "@ar …" names an agent: for another agent than this thread's, main routes it (`agent.send`) and the answer shows in that agent's thread
 			// "@visi …" (a line to everyone) goes to BPV alone, always through main (it adds BPV's instruction)
 			const everyone = parseEveryone(t);
@@ -398,7 +497,7 @@ export function AgentDock() {
 			if (runId) throw new Error(tr("Aģents vēl strādā: pagaidi mirkli vai aptur."));
 			const r = leadPath ? await call("agent.send", projectId, t, focus, atts) : await call("threads.send", viewId!, projectId, body, focus, atts);
 			const refs: ChatAttachmentRef[] = files.map((f) => ({ name: f.name, kind: f.kind, thumb: f.thumb }));
-			const user = { kind: "user" as const, text: body, attachments: refs.length ? refs : undefined };
+			const user = { kind: "user" as const, text: body, attachments: refs.length ? refs : undefined, at: new Date().toISOString() };
 			// a queued start has the id its run will have; its card says "Gaida rindā" until the first event
 			const id = r.runId!;
 			runRef.current = id;
@@ -414,6 +513,49 @@ export function AgentDock() {
 		} finally {
 			sending.current = false;
 		}
+	};
+
+	// The message tools (2.37.0). Edit and Retry act on the user's last message, Atzarot on any answer; each opens the new branch thread.
+	const retry = async () => {
+		if (!viewId) return;
+		setErr(null);
+		try {
+			const r = await call("threads.redo", viewId, projectId, null, focusForSend(ui.get().focus, mode, ui.get().view));
+			T.select(r.threadId);
+		} catch (e) {
+			setErr(errText(e));
+		}
+	};
+	/** `beforeUser`: the branch keeps the conversation up to (not including) that user message, 1-based; past the end it keeps all */
+	const branch = async (beforeUser: number) => {
+		if (!viewId) return;
+		setErr(null);
+		try {
+			const t = await call("threads.fork", viewId, projectId, beforeUser);
+			T.select(t.id);
+		} catch (e) {
+			setErr(errText(e));
+		}
+	};
+	const startEdit = (t: string) => {
+		if (!editing) editPrev.current = text;
+		setEditing(true);
+		setText(t);
+		setErr(null);
+		requestAnimationFrame(() => {
+			const el = inputRef.current;
+			el?.focus();
+			el?.setSelectionRange(t.length, t.length);
+		});
+	};
+	const cancelEdit = () => {
+		setEditing(false);
+		setText(editPrev.current);
+		editPrev.current = "";
+	};
+	const fillComposer = (t: string) => {
+		setText(t);
+		inputRef.current?.focus();
 	};
 
 	/** a queued start has no events that would end it: clear it here */
@@ -504,8 +646,33 @@ export function AgentDock() {
 	// what the chat needs to show agent mail and handoffs: names, the queue (a chip's "working"), and a way to open a thread
 	const a2a: A2ACtx = { projectId, specs: T.specs, queue: T.queue, here: viewThread?.agent ?? "lead", open: T.select };
 	const lastRun = [...lines].reverse().find((l): l is Extract<Line, { kind: "run" }> => l.kind === "run")?.runId ?? null;
+	// which lines get which message tools: Edit on the user's last message, Retry on what came after it (an answer or an error), chips under the last answer.
+	// The transcript counts every user line (agent mail too) when a branch is cut, so the count here does the same.
+	const idle = !workingHere && !closedView && !!viewId;
+	const lastUser = lines.findLastIndex((l) => l.kind === "user");
+	const ownLast = lastUser >= 0 && !(lines[lastUser] as Extract<Line, { kind: "user" }>).mail?.length;
+	const retryAt = ownLast ? lines.findLastIndex((l, i) => i > lastUser && (l.kind === "assistant" || l.kind === "error")) : -1;
+	const lastAnswer = lines.findLastIndex((l) => l.kind === "assistant");
+	const usersBefore: number[] = [];
+	lines.reduce((n, l, i) => ((usersBefore[i] = n), l.kind === "user" ? n + 1 : n), 0);
+	const toolsFor = (l: Line, i: number): LineTools | undefined => {
+		if (l.kind === "user" && !l.mail?.length) return { at: l.at, ...(idle && i === lastUser ? { edit: () => startEdit(l.text) } : {}) };
+		if (l.kind === "assistant") {
+			const { next } = splitNext(l.text);
+			return {
+				at: l.at,
+				copy: true,
+				...(idle ? { branch: () => void branch(usersBefore[i] + 1) } : {}),
+				...(idle && i === retryAt ? { retry: () => void retry() } : {}),
+				...(idle && i === lastAnswer && i > lastUser && next.length ? { next, onNext: fillComposer } : {}),
+			};
+		}
+		if (l.kind === "error" && idle && i === retryAt) return { retry: () => void retry() };
+		return undefined;
+	};
 	return (
 		<aside
+			ref={setDockEl}
 			className={`agent-dock ${dragging ? "dropping" : ""}`}
 			onDragOver={(e) => {
 				if (!hasFiles(e)) return;
@@ -574,7 +741,38 @@ export function AgentDock() {
 			<ProcessStrip projectId={projectId} />
 			<TeamOffer specs={T.specs} onDone={T.reload} />
 			<Waiting items={T.waiting} specs={T.specs} projectId={projectId} onConfirm={T.confirm} onOpen={T.select} />
-			<div className="chat" ref={setChatEl}>
+			{find && (
+				<div className="find-bar" role="search">
+					<Icon name="search" size={13} />
+					<input
+						ref={findRef}
+						value={find.q}
+						placeholder={tr("Meklēt šajā sarunā…")}
+						aria-label={tr("Meklēt šajā sarunā…")}
+						onChange={(e) => setFind({ q: e.target.value, at: 0 })}
+						onKeyDown={(e) => {
+							if (e.key === "Enter") {
+								e.preventDefault();
+								stepFind(e.shiftKey ? -1 : 1);
+							} else if (e.key === "Escape") {
+								e.preventDefault();
+								closeFind();
+							}
+						}}
+					/>
+					<span className="dim small find-count">{findCount ? `${(((find.at % findCount) + findCount) % findCount) + 1}/${findCount}` : find.q.trim().length >= 2 ? tr("nav atrasts") : ""}</span>
+					<button className="icon-btn" disabled={findCount < 2} onClick={() => stepFind(-1)} title={tr("Iepriekšējais (Shift+Enter)")} aria-label={tr("Iepriekšējais (Shift+Enter)")}>
+						<Icon name="chevronUp" size={14} />
+					</button>
+					<button className="icon-btn" disabled={findCount < 2} onClick={() => stepFind(1)} title={tr("Nākamais (Enter)")} aria-label={tr("Nākamais (Enter)")}>
+						<Icon name="chevronDown" size={14} />
+					</button>
+					<button className="icon-btn" onClick={closeFind} title={tr("Aizvērt meklēšanu (Esc)")} aria-label={tr("Aizvērt meklēšanu (Esc)")}>
+						<Icon name="x" size={14} />
+					</button>
+				</div>
+			)}
+			<div className="chat" ref={setChatEl} tabIndex={-1}>
 				{lines.length === 0 && loadedFor === viewKey && (
 					<div className="chat-empty-wrap">
 						<div className="dim small chat-empty">{viewThread && viewThread.agent !== "lead" ? tr("Saruna vēl nav sākta.") : projectId ? tr("Saruna par šo projektu vēl nav sākta.") : tr("nav projekta — saruna bez projekta datiem.")}</div>
@@ -610,7 +808,7 @@ export function AgentDock() {
 						)
 					) : l.kind === "confirm" && !l.answered && T.pending(l.id) ? null : (
 						// a card that waits for an answer shows once, in Gaida tevi above the chat; it joins the chat when answered
-						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} />
+						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} tools={toolsFor(l, i)} />
 					),
 				)}
 				{held && viewId && (
@@ -627,6 +825,11 @@ export function AgentDock() {
 							},
 						}}
 					/>
+				)}
+				{away && (
+					<button className="jump-newest" onClick={toNewest} title={tr("Ritināt uz jaunāko ziņu")}>
+						<Icon name="arrowDown" size={13} /> {tr("Uz jaunāko")}
+					</button>
 				)}
 			</div>
 			{quotePop && (
@@ -662,6 +865,13 @@ export function AgentDock() {
 				<MentionPop options={options} active={Math.min(pick, options.length - 1)} onPick={choose} />
 				<div className="composer">
 					<PlanBlock projectId={projectId} aside={jobsHead} />
+					{editing && (
+						<div className="edit-banner small">
+							<Icon name="pencil" size={12} />
+							<span className="grow">{tr("Labo savu pēdējo ziņu. Sūtīt to nosūtīs no jauna jaunā zarā; vecā saruna tiek slēgta (to var atjaunot).")}</span>
+							<button className="ghost small" onClick={cancelEdit}>{tr("Atcelt")}</button>
+						</div>
+					)}
 					{quotes.length > 0 && (
 						<div className="quote-strip">
 							{quotes.map((q) => (
@@ -709,6 +919,7 @@ export function AgentDock() {
 							}}
 							onKeyDown={(e) => {
 								if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) return void send();
+								if (e.key === "Escape" && editing) return cancelEdit();
 								if (options.length === 0) return;
 								const at = Math.min(pick, options.length - 1);
 								if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -777,7 +988,66 @@ export function AgentDock() {
 	);
 }
 
-function ChatLine({ line: l, onAnswer, thread, projectId, a2a }: { line: Line; onAnswer: (id: string, allow: boolean) => void; thread?: string; projectId: string | null; a2a: A2ACtx }) {
+/** What a chat line offers on hover (2.37.0): its time, Kopēt, Labot, Atkārtot, Atzarot, and the follow-up chips under the last answer. */
+type LineTools = { at?: string; copy?: boolean; edit?: () => void; retry?: () => void; branch?: () => void; next?: string[]; onNext?: (s: string) => void };
+
+/** The row under a message: shown on hover (always for the newest answer's chips). Kopēt copies the answer as written, without the hidden follow-up line. */
+function MsgTools({ tools: t, text }: { tools: LineTools; text?: string }) {
+	const [copied, setCopied] = useState(false);
+	const time = fmtAt(t.at);
+	if (!time && !t.copy && !t.edit && !t.retry && !t.branch) return null;
+	const copy = () => {
+		if (text === undefined) return;
+		void navigator.clipboard.writeText(splitNext(text).text).then(() => {
+			setCopied(true);
+			setTimeout(() => setCopied(false), 1500);
+		});
+	};
+	return (
+		<div className="msg-tools">
+			{time && (
+				<span className="msg-time" title={t.at ? new Date(t.at).toLocaleString("lv") : undefined}>
+					{time}
+				</span>
+			)}
+			{t.copy && (
+				<button className="icon-btn" onClick={copy} title={copied ? tr("Nokopēts") : tr("Kopēt atbildi")} aria-label={tr("Kopēt atbildi")}>
+					<Icon name={copied ? "circleCheck" : "copy"} size={13} />
+				</button>
+			)}
+			{t.edit && (
+				<button className="icon-btn" onClick={t.edit} title={tr("Labot un sūtīt no jauna (jaunā zarā)")} aria-label={tr("Labot un sūtīt no jauna (jaunā zarā)")}>
+					<Icon name="pencil" size={13} />
+				</button>
+			)}
+			{t.retry && (
+				<button className="icon-btn" onClick={t.retry} title={tr("Atkārtot: tava pēdējā ziņa tiek sūtīta vēlreiz jaunā zarā")} aria-label={tr("Atkārtot atbildi")}>
+					<Icon name="retry" size={13} />
+				</button>
+			)}
+			{t.branch && (
+				<button className="icon-btn" onClick={t.branch} title={tr("Atzarot: jauna saruna ar visu līdz šai atbildei; šī paliek, kā ir")} aria-label={tr("Atzarot sarunu")}>
+					<Icon name="branch" size={13} />
+				</button>
+			)}
+		</div>
+	);
+}
+
+/** Follow-up chips under the newest answer: a click puts the words in the message box (nothing is sent). */
+function NextChips({ next, onNext }: { next: string[]; onNext: (s: string) => void }) {
+	return (
+		<div className="next-chips">
+			{next.map((s) => (
+				<button key={s} className="next-chip" onClick={() => onNext(s)} title={tr("Ielikt ziņas laukā")}>
+					{s}
+				</button>
+			))}
+		</div>
+	);
+}
+
+function ChatLine({ line: l, onAnswer, thread, projectId, a2a, tools }: { line: Line; onAnswer: (id: string, allow: boolean) => void; thread?: string; projectId: string | null; a2a: A2ACtx; tools?: LineTools }) {
 	// other agents' mail that started a run: a mail card, never a bubble that looks typed by the user
 	if (l.kind === "user" && l.mail?.length) return <MailCard text={l.text} mail={l.mail} ctx={a2a} />;
 	if (l.kind === "pastRun") return <PastRunCard run={l.run} />;
@@ -798,6 +1068,7 @@ function ChatLine({ line: l, onAnswer, thread, projectId, a2a }: { line: Line; o
 					</div>
 				) : null}
 				<UserText text={l.text} />
+				{tools && <MsgTools tools={tools} />}
 			</div>
 		);
 	if (l.kind === "assistant")
@@ -809,7 +1080,9 @@ function ChatLine({ line: l, onAnswer, thread, projectId, a2a }: { line: Line; o
 						{l.thinking}
 					</details>
 				)}
-				<AnswerText text={l.text} ctx={a2a} />
+				<AnswerText text={splitNext(l.text).text} ctx={a2a} />
+				{tools && <MsgTools tools={tools} text={l.text} />}
+				{tools?.next && tools.onNext && <NextChips next={tools.next} onNext={tools.onNext} />}
 			</div>
 		);
 	if (l.kind === "run") return null;
@@ -823,6 +1096,15 @@ function ChatLine({ line: l, onAnswer, thread, projectId, a2a }: { line: Line; o
 		);
 	if (l.kind === "confirm") return <ConfirmLine l={l} onAnswer={onAnswer} />;
 	if (l.kind === "retry") return <div className="retry">{l.text}</div>;
+	if (tools?.retry)
+		return (
+			<div className="err err-retry">
+				<span className="grow">{l.text}</span>
+				<button className="ghost small" onClick={tools.retry} title={tr("Atkārtot: tava pēdējā ziņa tiek sūtīta vēlreiz jaunā zarā")}>
+					<Icon name="retry" size={12} /> {tr("Atkārtot")}
+				</button>
+			</div>
+		);
 	return <div className="err">{l.text}</div>;
 }
 

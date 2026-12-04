@@ -40,6 +40,17 @@ export function threadHandlers(d: ThreadDeps): Pick<Handlers, Extract<keyof Hand
 		"threads.holdEdit": (threadId, projectId, text) => d.session.holdEdit(threadId, projectId, text),
 		"threads.holdSend": (threadId, projectId) => d.session.holdSend(threadId, projectId),
 		"threads.history": (threadId, projectId) => d.session.threadHistory(threadId, projectId),
+		"threads.fork": (threadId, projectId, beforeUser) => d.session.forkThread(threadId, projectId, typeof beforeUser === "number" ? beforeUser : null),
+		"threads.redo": async (threadId, projectId, text, focus) => {
+			// the branch the message went to: the window opens it
+			let branch = "";
+			const r = await titled(d, projectId, async (onRunId) => {
+				const x = await d.session.redoLast(threadId, projectId, typeof text === "string" ? text : null, focus ?? [], onRunId);
+				branch = x.threadId;
+				return x;
+			});
+			return { threadId: branch, runId: r.runId, queued: r.queued };
+		},
 		"threads.context": (threadId, projectId, draft) => d.session.threadContext(threadId, projectId, draft),
 		"threads.compact": (threadId, projectId) => d.session.compactThread(threadId, projectId),
 		"threads.stop": (threadId) => d.session.stopThread(threadId),

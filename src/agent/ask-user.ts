@@ -10,6 +10,10 @@ import { ASK_USER_TOOL, MAX_OPTIONS, MAX_QUESTIONS, QUESTION_DISMISSED, QUESTION
 export const ASK_USER_RULE =
 	"ask_user: ja lēmums ir lietotāja un bez tā nevari turpināt (izvēle starp variantiem, trūkstoši dati), izsauc ask_user ar konkrētiem variantiem (līdz 4 jautājumiem vienā izsaukumā, ieteicamo atzīmē ar recommended), nevis raksti jautājumu sarakstu atbildes beigās. Ja vari pieņemt saprātīgu noklusējumu, pieņem to un pasaki, nevis jautā.";
 
+/** Follow-up chips (shared/chat-extras.ts splitNext): the chat hides this line and shows its items as buttons under the answer; a click puts one in the message box. */
+export const NEXT_RULE =
+	"Turpinājuma ieteikumi: ja ir skaidri nākamie soļi, ko lietotājs varētu lūgt, atbildes pašās beigās pievieno vienu slēptu rindu <!-- next: soli 1 | soli 2 | soli 3 --> (2-3 īsas frāzes lietotāja vārdiem, kā pavēles tev; bez numuriem). Ja nav, rindu nepievieno.";
+
 const schema = Type.Object({
 	questions: Type.Array(
 		Type.Object({

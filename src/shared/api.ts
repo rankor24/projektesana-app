@@ -618,6 +618,10 @@ export interface ApiSpec {
 	"agent.confirm": (confirmId: string, allow: boolean) => void;
 	/** The user's answer to an agent's question card (`ask_user`): one list per question (picked labels and own words); null closes it unanswered. */
 	"agent.answer": (questionId: string, answers: string[][] | null) => void;
+	/** A branch of a thread (Atzarot): a new thread of the same agent with the transcript before the user's `beforeUser`-th message (null: all of it). The original is not touched. */
+	"threads.fork": (threadId: string, projectId: string | null, beforeUser: number | null) => Thread;
+	/** Edit and resend / retry the user's last message: it is sent again (as `text` when edited, null = as it was) in a branch made just before it; the original thread is closed. */
+	"threads.redo": (threadId: string, projectId: string | null, text: string | null, focus: FocusItem[]) => { threadId: string; runId: string | null; queued: boolean };
 	"agent.history": (projectId: string | null) => ChatEntry[];
 	"agent.reset": (projectId: string | null) => void;
 	"agent.context": (projectId: string | null, draft?: { text: string; focus: FocusItem[] }) => ContextInfo;
@@ -1019,6 +1023,8 @@ export const API_NAMES = [
 	"incidents.dismiss",
 	"agent.confirm",
 	"agent.answer",
+	"threads.fork",
+	"threads.redo",
 	"agent.history",
 	"agent.reset",
 	"agent.context",

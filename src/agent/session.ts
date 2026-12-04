@@ -381,6 +381,53 @@ export class AgentSession {
 		return this.threads(projectId).transcript(this.threadOf(threadId, projectId).id);
 	}
 
+	/** A branch of a conversation (Atzarot): a new thread of the same agent holding the transcript before the `beforeUser`-th (1-based) message of the user, or all of it
+	 *  when there are fewer. The new thread has no engine session: its first run starts from these lines (seedFromTranscript), as after a restart. The original stays as it was. */
+	forkThread(threadId: string, projectId: string | null, beforeUser: number | null, title?: string): Thread {
+		const t = this.threadOf(threadId, projectId);
+		if (t.agent !== LEAD_ID && !this.specs().some((s) => s.id === t.agent)) throw new Error(`Nav speciālista: ${t.agent}.`);
+		const store = this.threads(projectId);
+		const entries = store.transcript(t.id);
+		let cut = entries.length;
+		if (beforeUser !== null && beforeUser > 0) {
+			let n = 0;
+			const at = entries.findIndex((e) => e.role === "user" && e.kind !== "compaction" && ++n === beforeUser);
+			if (at >= 0) cut = at;
+		}
+		const name = (title ?? `${t.title} · zars`).replace(/\s+/g, " ").trim().slice(0, 80) || "Saruna";
+		const next = store.create({ projectId, agent: t.agent, title: name, startedBy: "user" });
+		for (const e of entries.slice(0, cut)) store.append(next.id, e);
+		this.d.onThread?.(next);
+		return next;
+	}
+
+	/** Edit and resend, or retry (the chat's buttons on the last message): the conversation goes on in a branch made just before the user's last message, which is sent there
+	 *  again (with `text` when edited). The original thread is closed, not deleted: Atjaunot brings it back. Attachments of that message are not sent again (only their names are kept). */
+	async redoLast(threadId: string, projectId: string | null, text: string | null, focus: FocusItem[], onRunId?: (runId: string, sent: string) => void): Promise<{ threadId: string; runId: string | null; queued: boolean }> {
+		const t = this.threadOf(threadId, projectId);
+		if (t.state === "closed") throw new Error("Saruna ir slēgta.");
+		if (this.coordinator.threadBusy(t.id)) throw new Error(BUSY);
+		const entries = this.threads(projectId).transcript(t.id);
+		const users = entries.filter((e) => e.role === "user" && e.kind !== "compaction");
+		const last = users[users.length - 1];
+		if (!last) throw new Error("Šajā sarunā vēl nav tavas ziņas.");
+		if (last.mail?.length) throw new Error("Pēdējā ziņa ir citu aģentu pasts, nevis tava: to nevar labot vai atkārtot.");
+		const body = (text ?? last.text).trim();
+		if (!body) throw new Error("Tukšs ziņojums.");
+		const next = this.forkThread(t.id, projectId, users.length, t.title);
+		const closed = this.threads(projectId).patch(t.id, { state: "closed" });
+		this.d.onThread?.(closed);
+		try {
+			const r = await this.sendTo(next, body, focus, [], onRunId);
+			return { threadId: next.id, ...r };
+		} catch (e) {
+			// the send was refused (the queue is busy): the original comes back, the branch stays with the message not sent
+			const back = this.threads(projectId).patch(t.id, { state: "idle" });
+			this.d.onThread?.(back);
+			throw e;
+		}
+	}
+
 	/** The original of a conversation a compaction line stands for: what the thread held before the summary replaced it. */
 	threadArchive(threadId: string, projectId: string | null, archiveId: number): ConversationArchive {
 		const id = this.threadOf(threadId, projectId).id;
@@ -443,13 +490,14 @@ export class AgentSession {
 	}
 
 	/** A message to one thread (task 11.4). Refused for a closed thread, one whose specialist no longer exists, and one that is running or queued. */
-	async sendToThread(threadId: string, projectId: string | null, text: string, focus: FocusItem[], attachments: ChatAttachment[] = [], onRunId?: (runId: string, sent: string) => void): Promise<{ runId: string | null; queued: boolean }> {
-		return this.sendTo(this.threadOf(threadId, projectId), text, focus, attachments, onRunId);
+	/** `by: "app"`: a routine or an Asana task sends it for the user (StartInput.cause). */
+	async sendToThread(threadId: string, projectId: string | null, text: string, focus: FocusItem[], attachments: ChatAttachment[] = [], onRunId?: (runId: string, sent: string) => void, by: "user" | "app" = "user"): Promise<{ runId: string | null; queued: boolean }> {
+		return this.sendTo(this.threadOf(threadId, projectId), text, focus, attachments, onRunId, by);
 	}
 
 	/** Starts a run; events arrive through `emit`. Runs now, or waits in the queue when the cap is reached; refuses while this chat's own run is going or queued. Attachments are read and checked
 	 *  first, so a file the model cannot take is refused here (the window keeps it in the strip) and no run starts. */
-	private async sendTo(thread: Thread, text: string, focus: FocusItem[], attachments: ChatAttachment[], onRunId?: (runId: string, sent: string) => void): Promise<{ runId: string | null; queued: boolean }> {
+	private async sendTo(thread: Thread, text: string, focus: FocusItem[], attachments: ChatAttachment[], onRunId?: (runId: string, sent: string) => void, by: "user" | "app" = "user"): Promise<{ runId: string | null; queued: boolean }> {
 		const projectId = thread.projectId;
 		if (thread.state === "closed") throw new Error("Saruna ir slēgta.");
 		if (thread.agent !== LEAD_ID && !this.specs().some((s) => s.id === thread.agent)) throw new Error(`Nav speciālista: ${thread.agent}.`);
@@ -473,7 +521,7 @@ export class AgentSession {
 		// the files are already prepared (above), so the coordinator is handed them and does not read `attachments` itself
 		// the caller learns the run's id before it starts (a queued start keeps this id when it begins)
 		onRunId?.(runId, text);
-		const r = await this.coordinator.start({ threadId: thread.id, projectId, text, focus, cause: { by: "user" }, files, runId });
+		const r = await this.coordinator.start({ threadId: thread.id, projectId, text, focus, cause: { by }, files, runId });
 		return { runId, queued: r.queued };
 	}
 

@@ -62,7 +62,7 @@ export interface AsanaWorkerDeps {
 	agentIds: () => string[];
 	session: {
 		openThread(projectId: string | null, agent: string, title?: string): Thread;
-		sendToThread(threadId: string, projectId: string | null, text: string, focus: never[]): Promise<{ runId: string | null; queued: boolean }>;
+		sendToThread(threadId: string, projectId: string | null, text: string, focus: never[], attachments?: never[], onRunId?: undefined, by?: "user" | "app"): Promise<{ runId: string | null; queued: boolean }>;
 		queueView(): QueueView;
 		threadHistory(threadId: string, projectId: string | null): ChatEntry[];
 		listThreads(projectId: string | null): Thread[];
@@ -838,7 +838,7 @@ export class AsanaWorkerService {
 				if (!e.accepted && (await this.post(c, gid, acceptComment(e.agent, e.projectId)))) this.update((l) => void (l.tasks[gid].accepted = true));
 			}
 			this.refreshMaps(readLedger(this.file));
-			const sent = await this.d.session.sendToThread(threadId!, e.projectId, text, []);
+			const sent = await this.d.session.sendToThread(threadId!, e.projectId, text, [], [], undefined, "app");
 			// the run's wave: work it hands to other agents keeps this run's Auto setting (runEvent learns it too, from the run's first event)
 			const q = this.d.session.queueView();
 			const wave = q.running.find((r) => r.runId === sent.runId || r.threadId === threadId)?.wave ?? q.queued.find((x) => x.threadId === threadId)?.wave;

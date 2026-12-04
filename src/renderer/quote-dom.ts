@@ -5,11 +5,12 @@
 import { cleanQuote } from "../shared/quote";
 
 type TextChunk = { node: Text; start: number; end: number };
-const EXCLUDED = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript, svg, .msg-quote";
+const UNREAD = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript, svg";
+const EXCLUDED = `${UNREAD}, .msg-quote`;
 const BLOCK = "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
 const SOURCE = "[data-quote-source]";
 
-function readText(root: HTMLElement): { text: string; chunks: TextChunk[] } {
+function readText(root: HTMLElement, excluded = EXCLUDED): { text: string; chunks: TextChunk[] } {
 	const parts: string[] = [];
 	const chunks: TextChunk[] = [];
 	let length = 0;
@@ -30,7 +31,7 @@ function readText(root: HTMLElement): { text: string; chunks: TextChunk[] } {
 		}
 		if (node.nodeType !== Node.ELEMENT_NODE) return;
 		const el = node as Element;
-		if (el.matches(EXCLUDED)) return;
+		if (el.matches(excluded)) return;
 		const block = el.matches(BLOCK);
 		if (block || el.tagName === "BR") separator = true;
 		for (const child of el.childNodes) visit(child);
@@ -134,4 +135,54 @@ export function highlightQuote(root: HTMLElement | null, quote: string, from?: E
 export function isQuoteShortcut(e: KeyboardEvent): boolean {
 	if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey) return false;
 	return (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l";
+}
+
+/** Find in this conversation (Ctrl+F, 2.37.0): every place the words stand in the messages of `root`, in reading order. Case and runs of spaces do not matter;
+ *  a quote card inside a message is searched too. Fewer than two letters find nothing (one letter would light up the whole chat). */
+export function findInChat(root: HTMLElement, query: string): Range[] {
+	const needle = collapse(query).trim().toLowerCase();
+	if (needle.length < 2) return [];
+	const out: Range[] = [];
+	for (const el of root.querySelectorAll<HTMLElement>(SOURCE)) {
+		const stream = readText(el, UNREAD);
+		const hay = collapse(stream.text).toLowerCase();
+		for (let hit = hay.indexOf(needle); hit >= 0; hit = hay.indexOf(needle, hit + needle.length)) {
+			const start = rawOffset(stream.text, hit);
+			const end = rawOffset(stream.text, hit + needle.length);
+			const a = stream.chunks.find((c) => c.end > start);
+			const b = stream.chunks.findLast((c) => c.start < end);
+			if (!a || !b) continue;
+			const range = document.createRange();
+			range.setStart(a.node, Math.max(0, start - a.start));
+			range.setEnd(b.node, Math.min(b.node.length, end - b.start));
+			out.push(range);
+		}
+	}
+	return out;
+}
+
+type Highlights = { set(name: string, value: unknown): void; delete(name: string): void };
+const highlightsApi = () => (CSS as unknown as { highlights?: Highlights }).highlights;
+const HighlightCtor = () => (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+
+/** Lights up all finds ("find-hit") and the current one ("find-current"), and scrolls the current one into the middle of the chat (`scroll`). Empty `ranges` clears both. */
+export function showFinds(ranges: Range[], current: number, scroll = true): void {
+	const highlights = highlightsApi();
+	const H = HighlightCtor();
+	if (!highlights || !H) return;
+	if (!ranges.length) {
+		highlights.delete("find-hit");
+		highlights.delete("find-current");
+		return;
+	}
+	highlights.set("find-hit", new H(...ranges));
+	const r = ranges[Math.min(Math.max(current, 0), ranges.length - 1)];
+	highlights.set("find-current", new H(r));
+	if (scroll) elementOf(r.startContainer)?.scrollIntoView({ block: "center" });
+}
+
+/** Ctrl+F (Cmd+F): the chat's own find bar. */
+export function isFindShortcut(e: KeyboardEvent): boolean {
+	if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey) return false;
+	return (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f";
 }

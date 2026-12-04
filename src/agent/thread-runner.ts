@@ -55,7 +55,7 @@ import { autoFullText } from "./auto-full.js";
 import { agentMcpRun } from "./agent-mcp.js";
 import { EKS, LEADER, PROCESS_OWN_TOOLS, stageCard } from "../core/process-def.js";
 import { MAIL_TOOL_LEVELS, mailTools, type MailDeps } from "./mail.js";
-import { ASK_USER_RULE, askUserTool } from "./ask-user.js";
+import { ASK_USER_RULE, NEXT_RULE, askUserTool } from "./ask-user.js";
 import { ASK_USER_TOOL, type AskQuestion } from "../shared/ask-question.js";
 import { chiefOf, taskTools } from "./task-tools.js";
 import { holdsChiefTools, minLevel, type Level as CapLevel } from "../core/chief.js";
@@ -960,7 +960,7 @@ ${autoFullText(claudeEngine)}` : "");
 							this.activeToolsets.set(thread.id, cur);
 						},
 					});
-					const standingForAttempt = this.standing(s, spec, standingRevitTools, false, projectId, deferredPlan.summaryText) + autoLine(isClaudeSub(provider)) + (asks.length ? `\n${ASK_USER_RULE}` : "");
+					const standingForAttempt = this.standing(s, spec, standingRevitTools, false, projectId, deferredPlan.summaryText) + autoLine(isClaudeSub(provider)) + (asks.length ? `\n${ASK_USER_RULE}\n${NEXT_RULE}` : "");
 					const seed = resume ? { summary: null, earlier: [] } : this.transcriptSeed(thread);
 					const seeded = seed.summary ? withSummary(standingForAttempt, seed.summary) : standingForAttempt;
 					const systemPrompt = h.length ? standingForAttempt : withEarlier(seeded, seed.earlier);

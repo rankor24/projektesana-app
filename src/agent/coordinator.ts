@@ -424,9 +424,9 @@ export class Coordinator {
 		const found = this.d.threads(i.projectId).get(i.threadId);
 		if (!found) throw new Error(`Saruna ${i.threadId} nav atrasta.`);
 		// the user's own messages never pile up unseen; a message from another agent may wait behind the run
-		if (i.cause.by === "user" && this.threadBusy(i.threadId)) throw new Error(BUSY);
+		if (i.cause.by !== "message" && this.threadBusy(i.threadId)) throw new Error(BUSY);
 		// a paused agent takes no new work from the user either: the refusal says who is paused and how to resume
-		if (i.cause.by === "user") {
+		if (i.cause.by !== "message") {
 			const by = this.heldNow(found.agent);
 			if (by) throw new Error(this.refusal(found.agent, by));
 		}
@@ -498,7 +498,7 @@ export class Coordinator {
 		if (thread.agent === EKS) this.waitingChanged();
 		// the run is counted when it starts, whatever started it
 		this.waveOf(wave, thread.projectId).runs++;
-		const meta: RunMeta = { threadId: thread.id, agent: thread.agent, projectId: thread.projectId, wave };
+		const meta: RunMeta = { threadId: thread.id, agent: thread.agent, projectId: thread.projectId, wave, ...(item.input.cause.by === "user" ? { byUser: true } : {}) };
 		// a restored item lost its prepared files with the old process: it starts without them and says so
 		const text = item.hadFiles && !extra?.files ? `${item.input.text}\n${NO_FILES}` : item.input.text;
 		const abort = new AbortController();
@@ -567,7 +567,8 @@ export class Coordinator {
 				this.pump();
 			});
 		// only a conversation the user is in asks: not a run other agents' mail started (that one passes its question up), not an Asana run (no one at the screen)
-		const mayAsk = ids.length === 0 && this.d.autoFor?.(thread.id, wave) === undefined;
+		// only a run the user started himself may stop on a question card: a routine or an Asana task runs while he is away
+		const mayAsk = item.input.cause.by === "user" && this.d.autoFor?.(thread.id, wave) === undefined;
 		this.live.set(runId, live);
 		// a run that delivers a held message says so first: the chat shows the message as a line of its own, before the card
 		if (extra?.steered) emit({ type: "steered", text: item.input.text, starts: true, ...(extra.files?.refs.length ? { attachments: extra.files.refs } : {}) });

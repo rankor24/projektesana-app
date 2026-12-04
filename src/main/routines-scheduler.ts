@@ -30,7 +30,7 @@ export interface RoutineDeps {
 	agents: () => readonly Pick<AgentSpec, "id">[];
 	session: {
 		openThread(projectId: string | null, agent: string, title?: string): Thread;
-		sendToThread(threadId: string, projectId: string | null, text: string, focus: never[]): Promise<{ runId: string | null; queued: boolean }>;
+		sendToThread(threadId: string, projectId: string | null, text: string, focus: never[], attachments?: never[], onRunId?: undefined, by?: "user" | "app"): Promise<{ runId: string | null; queued: boolean }>;
 		queueView(): QueueView;
 		threadHistory(threadId: string, projectId: string | null): ChatEntry[];
 	};
@@ -247,7 +247,8 @@ export class RoutineService {
 				threadId = this.d.session.openThread(projectId, r.agent, title).id;
 				this.patchRun(file, id, rowId, (x) => void (x.thread = threadId));
 			}
-			await this.d.session.sendToThread(threadId, projectId, this.promptOf(r, row), []);
+			// "app": the routine runs while the user may be away (no question cards, no desktop notice)
+			await this.d.session.sendToThread(threadId, projectId, this.promptOf(r, row), [], [], undefined, "app");
 			this.patchRun(file, id, rowId, (x) => {
 				x.state = "running";
 				x.startedAt = new Date(this.now()).toISOString();

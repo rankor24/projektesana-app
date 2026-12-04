@@ -225,6 +225,28 @@ tr.click:hover td { background: var(--elev); }
 .quote-pop { position: fixed; z-index: 50; transform: translateX(-50%); }
 .quote-pop button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
 ::highlight(quote-source) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+/* 2.37.0 message tools: a small bar over the message's top right corner on hover (time, Kopēt, Labot, Atkārtot, Atzarot); it takes no room in the chat */
+.msg { position: relative; }
+.msg-tools { position: absolute; top: -13px; right: 6px; z-index: 2; display: flex; align-items: center; gap: 1px; padding: 1px 3px; white-space: nowrap; background: var(--elev); border: 1px solid var(--border); border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.msg:hover > .msg-tools, .msg:focus-within > .msg-tools { opacity: 1; pointer-events: auto; }
+.msg-tools .icon-btn { width: 22px; height: 22px; padding: 0; }
+.msg-time { font-size: 11px; color: var(--muted); padding: 0 4px; }
+.next-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; white-space: normal; }
+.next-chip { font-size: 12px; padding: 3px 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--elev); color: var(--text); cursor: pointer; text-align: left; line-height: 1.35; }
+.next-chip:hover { border-color: var(--accent); }
+.err-retry { display: flex; align-items: flex-start; gap: 8px; }
+.err-retry button { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+/* Uz jaunāko: stays at the bottom of the chat while the user reads further up */
+.jump-newest { position: sticky; bottom: 6px; align-self: center; flex: none; z-index: 3; display: inline-flex; align-items: center; gap: 5px; padding: 3px 11px; font-size: 12px; border-radius: 12px; background: var(--elev); border: 1px solid var(--border); box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
+.chat:focus { outline: none; }
+/* Ctrl+F: the find bar over the chat, every find lit, the current one stronger */
+.find-bar { display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--elev); color: var(--muted); }
+.find-bar input { flex: 1; min-width: 0; font-size: 12.5px; }
+.find-bar .find-count { min-width: 52px; text-align: right; }
+::highlight(find-hit) { background-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+::highlight(find-current) { background-color: color-mix(in srgb, var(--warn) 70%, transparent); }
+/* the message box holds an edit of the user's last message */
+.edit-banner { display: flex; align-items: center; gap: 6px; margin: 8px 12px 0; padding: 4px 8px; border: 1px dashed var(--accent); border-radius: 6px; color: var(--muted); }
 .msg.user.held.kept { border-color: var(--warn); }
 .held-head { color: var(--muted); margin-bottom: 4px; }
 .msg.user.held.kept .held-head { color: var(--warn); }

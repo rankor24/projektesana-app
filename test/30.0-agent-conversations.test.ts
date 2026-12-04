@@ -184,9 +184,10 @@ test("30.0 the chat: agent mail is a mail line above the run's card, an answer b
 	assert.deepEqual(placeSteered(ls, "r1", e as Extract<RunEvent, { type: "mail" }>)[0], { kind: "user", text: e.text, mail });
 	assert.deepEqual(apply([], e), [{ kind: "user", text: e.text, mail }]);
 	const run = { runId: "r1", ms: 1000, steps: 2, ok: true, lanes: [] };
-	assert.deepEqual(historyLines({ role: "assistant", text: "Gatavs", at: at(1), run }), [{ kind: "pastRun", run }, { kind: "assistant", text: "Gatavs" }]);
-	assert.deepEqual(historyLines({ role: "user", text: "x", at: at(1), mail }), [{ kind: "user", text: "x", mail }]);
-	assert.deepEqual(historyLines({ role: "user", text: "x", at: at(1) }), [{ kind: "user", text: "x" }]);
+	// 2.37.0: the line keeps when it was written, for the hover
+	assert.deepEqual(historyLines({ role: "assistant", text: "Gatavs", at: at(1), run }), [{ kind: "pastRun", run }, { kind: "assistant", text: "Gatavs", at: at(1) }]);
+	assert.deepEqual(historyLines({ role: "user", text: "x", at: at(1), mail }), [{ kind: "user", text: "x", mail, at: at(1) }]);
+	assert.deepEqual(historyLines({ role: "user", text: "x", at: at(1) }), [{ kind: "user", text: "x", at: at(1) }]);
 });
 
 test("30.0 the sidebar: who opened a thread (not the user, not the app), and the Direct / Agents filter", () => {

@@ -142,6 +142,28 @@ const SHAPES = {
 	send: <path d="m5 12 7-7 7 7M12 19V5" />,
 	/** quote selected chat text (Lucide text-quote) */
 	quote: <path d="M17 6H3M21 12H8M21 18H8M3 12v6" />,
+	// the chat's message tools (2.37.0), lucide shapes
+	copy: (
+		<>
+			<rect x="8" y="8" width="14" height="14" rx="2" />
+			<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+		</>
+	),
+	pencil: <path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5zM15 5l4 4" />,
+	retry: (
+		<>
+			<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+			<path d="M3 3v5h5" />
+		</>
+	),
+	search: (
+		<>
+			<circle cx="11" cy="11" r="8" />
+			<path d="m21 21-4.3-4.3" />
+		</>
+	),
+	arrowDown: <path d="M12 5v14M19 12l-7 7-7-7" />,
+	chevronUp: <path d="m18 15-6-6-6 6" />,
 	paperclip: <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />,
 	plus: <path d="M5 12h14M12 5v14" />,
 	/** voice input (Lucide mic) */

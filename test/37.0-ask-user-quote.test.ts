@@ -42,7 +42,7 @@ test("37.0 the answer text names each question beside what was picked or written
 	assert.deepEqual(cleanAnswers(two, [["a", 3, " b "], "x", ["c"]]), [["a", "b"], []]);
 });
 
-function rig(settings: Partial<Settings>) {
+function rig(settings: Partial<Settings>, onMeta: (m: { byUser?: boolean }) => void = () => undefined) {
 	const dir = tmp("ask-");
 	const stores = new Map<string | null, ThreadStore>();
 	const threads = (p: string | null) => stores.get(p) ?? (stores.set(p, new ThreadStore(join(dir, `threads-${p ?? "_"}`))), stores.get(p)!);
@@ -52,21 +52,23 @@ function rig(settings: Partial<Settings>) {
 	const finished = new Promise<void>((r) => (done = r));
 	// a run that asks the user one question when it may, and ends with the answer
 	const runner = {
-		run: async (i: { question?: (q: AskQuestion[]) => Promise<string[][] | null> }) => {
+		run: async (i: { question?: (q: AskQuestion[]) => Promise<string[][] | null>; emit: (e: { type: "done"; text: string }) => void }) => {
 			got.offered = !!i.question;
 			got.answer = i.question ? await i.question(Q) : undefined;
+			i.emit({ type: "done", text: "gatavs" });
 			done();
 			return { ok: true, answer: JSON.stringify(got.answer), confirmedBatches: 0 };
 		},
 	};
-	const c = new Coordinator({ runner: runner as never, threads, settings: () => cfg, emit: () => undefined, queueFile: join(dir, "queue.json"), holds: new Holds(), incidents: new IncidentStore(), departments: () => DEFAULT_DEPARTMENTS });
+	const c = new Coordinator({ runner: runner as never, threads, settings: () => cfg, emit: (_id, _e, m) => onMeta(m), queueFile: join(dir, "queue.json"), holds: new Holds(), incidents: new IncidentStore(), departments: () => DEFAULT_DEPARTMENTS });
 	const open = () => threads("P1").create({ projectId: "P1", agent: "lead", title: "Saruna", startedBy: "user" });
 	const send = (id: string) => c.start({ threadId: id, projectId: "P1", text: "darbs", focus: [], cause: { by: "user" } });
 	return { c, open, send, got, finished, cfg };
 }
 
 test("37.0 coordinator: the question waits in Gaida tevi, counts as a project question, Auto mode leaves it, and the answer reaches the run", async () => {
-	const r = rig({ autoApprove: true });
+	const metas: { byUser?: boolean }[] = [];
+	const r = rig({ autoApprove: true }, (m) => void metas.push(m));
 	await r.send(r.open().id);
 	assert.equal(r.got.offered, true, "a conversation the user started may ask");
 	const w = r.c.waiting();
@@ -80,6 +82,7 @@ test("37.0 coordinator: the question waits in Gaida tevi, counts as a project qu
 	await r.finished;
 	assert.deepEqual(r.got.answer, [["Kadastra lietas", "ar piezīmi"]]);
 	assert.deepEqual(r.c.waiting(), []);
+	assert.ok(metas.some((m) => m.byUser), "the user's own run is stamped for the desktop notice");
 	assert.throws(() => r.c.answerAsk(id, [["x"]]), /vairs negaida/);
 });
 
@@ -97,6 +100,18 @@ test("37.0 coordinator: closing the card or an empty answer gives the run no ans
 	await stopped.finished;
 	assert.deepEqual(stopped.c.waiting(), []);
 	assert.equal(stopped.got.answer, null);
+});
+
+test("37.0 coordinator: a run the app starts for the user (a routine, an Asana task) may not ask, and is not stamped as the user's own", async () => {
+	const metas: { byUser?: boolean }[] = [];
+	const r = rig({}, (m) => void metas.push(m));
+	const c = r.c;
+	const t = r.open();
+	await c.start({ threadId: t.id, projectId: "P1", text: "rutīna", focus: [], cause: { by: "app" } });
+	await r.finished;
+	assert.equal(r.got.offered, false);
+	assert.deepEqual(c.waiting(), []);
+	assert.ok(metas.length > 0 && metas.every((m) => !m.byUser));
 });
 
 test("37.0 ask_user tool: answers come back as text; a closed card says so, a stopped run says it was stopped", async () => {

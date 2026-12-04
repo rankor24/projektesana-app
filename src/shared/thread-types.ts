@@ -33,6 +33,8 @@ export interface RunMeta {
 	agent: string;
 	projectId: string | null;
 	wave: string;
+	/** a run the user started himself (no agent mail): the desktop notice tells him when it ends */
+	byUser?: boolean;
 }
 
 /** What starts a run of a thread. `wave` is given when the run belongs to a wave that is already open; a user start opens a new one. */
@@ -43,7 +45,8 @@ export interface StartInput {
 	focus: FocusItem[];
 	attachments?: ChatAttachment[];
 	wave?: string;
-	cause: { by: "user" } | { by: "message"; ids: string[] };
+	/** `app`: the app started it for the user while he may be away (a routine, an Asana task): no question cards, no desktop notice, otherwise as the user's own */
+	cause: { by: "user" } | { by: "app" } | { by: "message"; ids: string[] };
 }
 
 export interface QueueItem {

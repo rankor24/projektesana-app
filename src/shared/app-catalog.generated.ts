@@ -410,6 +410,25 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		],
 		"doc": "The user's answer to an agent's question card (`ask_user`): one list per question (picked labels and own words); null closes it unanswered."
 	},
+	"threads.fork": {
+		"sig": "(threadId: string, projectId: string | null, beforeUser: number | null) => Thread",
+		"params": [
+			"threadId",
+			"projectId",
+			"beforeUser"
+		],
+		"doc": "A branch of a thread (Atzarot): a new thread of the same agent with the transcript before the user's `beforeUser`-th message (null: all of it). The original is not touched."
+	},
+	"threads.redo": {
+		"sig": "(threadId: string, projectId: string | null, text: string | null, focus: FocusItem[]) => { threadId: string; runId: string | null; queued: boolean }",
+		"params": [
+			"threadId",
+			"projectId",
+			"text",
+			"focus"
+		],
+		"doc": "Edit and resend / retry the user's last message: it is sent again (as `text` when edited, null = as it was) in a branch made just before it; the original thread is closed."
+	},
 	"agent.history": {
 		"sig": "(projectId: string | null) => ChatEntry[]",
 		"params": [
