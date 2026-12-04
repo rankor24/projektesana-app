@@ -2,10 +2,12 @@
 // Events stream from main (agent.event); a `confirm` event shows the batch with Atļaut / Noraidīt.
 // What the agent does between the question and the answer (thinking, tool calls, sources, facts) is the run card,
 // drawn from the activity feed (main/activity.ts), not from the raw events.
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import type { Source } from "../../core/model";
 import { groupRuns, isRunning } from "../../shared/activity";
 import { useActivity } from "../activity";
 import { PastRunCard, RunCard } from "./RunCard";
+import { DEFAULT_WORK_FILTER, WorkRunView, type WorkFilter } from "./WorkRunView";
 import { AnswerText, MailCard, type A2ACtx } from "./A2A";
 import { apply, historyLines, placeSteered, runLines, stamp, startChatStreams, startsRun, streamedLines, type Line } from "./chat-lines";
 import { fmtAt, splitNext } from "../../shared/chat-extras";
@@ -38,15 +40,42 @@ import { currentWave } from "../../shared/wave";
 import { agentName, mentionOptions, useThreads } from "./useThreads";
 import { Waiting } from "./Waiting";
 import { TeamOffer } from "./TeamOffer";
-import { tr } from "../i18n";
+import { tr, trDyn } from "../i18n";
 import { confirmNotes } from "../../shared/confirm-text";
+import { describeBatch, splitOpenModelNotices, type TextOrModelPart } from "../../shared/work-view";
 import { MAX_QUOTES, splitQuotes, withQuotes } from "../../shared/quote";
 import { findInChat, highlightQuote, isFindShortcut, isQuoteShortcut, selectedQuote, showFinds } from "../quote-dom";
 
 const INPUT_H_KEY = "projektesana.chatInputHeight";
+const DOCK_MODE_KEY = "projektesana:dock-mode";
+const WORK_FILTER_KEY = "projektesana:work-filter";
 /** the message box: never smaller than its two lines, never taller than most of the window (the chat above must stay in sight) */
 const INPUT_H_MIN = 52;
 const clampInputH = (h: number) => Math.round(Math.max(INPUT_H_MIN, Math.min(h, Math.max(INPUT_H_MIN, window.innerHeight * 0.7))));
+
+function readDockMode(): "chat" | "work" {
+	try {
+		return localStorage.getItem(DOCK_MODE_KEY) === "work" ? "work" : "chat";
+	} catch {
+		return "chat";
+	}
+}
+
+function readWorkFilter(): WorkFilter {
+	try {
+		const raw = localStorage.getItem(WORK_FILTER_KEY);
+		if (!raw) return DEFAULT_WORK_FILTER;
+		const parsed = JSON.parse(raw) as Partial<WorkFilter>;
+		return {
+			thinking: parsed.thinking ?? true,
+			reads: parsed.reads ?? true,
+			changes: parsed.changes ?? true,
+			group: parsed.group ?? true,
+		};
+	} catch {
+		return DEFAULT_WORK_FILTER;
+	}
+}
 
 function readInputH(): number | null {
 	try {
@@ -67,6 +96,30 @@ export function AgentDock() {
 	const sendFocus = useMemo(() => focusForSend(focus, mode, view), [focus, mode, view]);
 	const status = useLoad<AgentStatus>(() => call("agent.status"), []);
 	const tasks = useLoad(() => call("tasks.list"), []);
+	const sourcesLoad = useLoad(() => (projectId ? call("sources.list", projectId) : Promise.resolve([] as Source[])), [projectId]);
+	const sourceMap = useMemo(() => new Map((sourcesLoad.data ?? []).map((s) => [s.id, s.title] as const)), [sourcesLoad.data]);
+	const resolveSource = useCallback((id: string) => sourceMap.get(id) ?? null, [sourceMap]);
+	const [dockMode, setDockMode] = useState<"chat" | "work">(readDockMode);
+	const [workFilter, setWorkFilter] = useState<WorkFilter>(readWorkFilter);
+	const setAndSaveDockMode = (m: "chat" | "work") => {
+		setDockMode(m);
+		try {
+			localStorage.setItem(DOCK_MODE_KEY, m);
+		} catch {
+			// storage unavailable
+		}
+	};
+	const flipWorkFilter = (k: keyof WorkFilter) => {
+		setWorkFilter((cur) => {
+			const next = { ...cur, [k]: !cur[k] };
+			try {
+				localStorage.setItem(WORK_FILTER_KEY, JSON.stringify(next));
+			} catch {
+				// storage unavailable
+			}
+			return next;
+		});
+	};
 	const [lines, setLines] = useState<Line[]>([]);
 	const [runId, setRunId] = useState<string | null>(null);
 	const [text, setText] = useState("");
@@ -655,6 +708,26 @@ export function AgentDock() {
 	const lastAnswer = lines.findLastIndex((l) => l.kind === "assistant");
 	const usersBefore: number[] = [];
 	lines.reduce((n, l, i) => ((usersBefore[i] = n), l.kind === "user" ? n + 1 : n), 0);
+	const assistantParts = useMemo(() => {
+		let activeOpenModel: string | null = null;
+		return lines.map((l) => {
+			if (l.kind !== "assistant") return null;
+			const body = splitNext(l.text).text;
+			const rawParts = splitOpenModelNotices(body);
+			const parts: TextOrModelPart[] = [];
+			for (const p of rawParts) {
+				if (p.kind === "model-switch") {
+					if (p.model !== activeOpenModel) {
+						activeOpenModel = p.model;
+						parts.push(p);
+					}
+				} else {
+					parts.push(p);
+				}
+			}
+			return parts;
+		});
+	}, [lines]);
 	const toolsFor = (l: Line, i: number): LineTools | undefined => {
 		if (l.kind === "user" && !l.mail?.length) return { at: l.at, ...(idle && i === lastUser ? { edit: () => startEdit(l.text) } : {}) };
 		if (l.kind === "assistant") {
@@ -696,6 +769,10 @@ export function AgentDock() {
 					<b>{tr("Aģents")}</b>
 					<span className="badge dim" title={tr("Revit MCP")}>{tr("Revit:")} {st?.revit ?? "…"}</span>
 					<span className="grow" />
+					<div className="view-toggle mini" title={tr("Saruna: parastā saruna ar kopsavilkumu. Darbs: pārskatāma darba soļu plūsma.")}>
+						<button className={dockMode === "chat" ? "on" : ""} onClick={() => setAndSaveDockMode("chat")}>{tr("Saruna")}</button>
+						<button className={dockMode === "work" ? "on" : ""} onClick={() => setAndSaveDockMode("work")}>{tr("Darbs")}</button>
+					</div>
 					{/* Auto adds what is open in the viewer to every message; Manuāli sends only pinned Fokuss chips */}
 					<div className="view-toggle mini" title={tr("Auto: katrai ziņai līdzi iet atvērtais fails, lapa, iezīmētie elementi un kamera (3D). Manuāli: tikai Fokuss, ko tu esi izvēlējies.")}>
 						<button className={mode === "auto" ? "on" : ""} onClick={() => ui.setViewMode("auto")}>{tr("Auto")}</button>
@@ -737,6 +814,23 @@ export function AgentDock() {
 				)}
 				{/* the lead's chat needs no name line (its name is on every run card); another agent's thread says whose it is */}
 				{viewThread && viewThread.agent !== "lead" && <ThreadPanel threads={T.threads} specs={T.specs} queue={T.queue} current={viewId} />}
+				{dockMode === "work" && (
+					<div className="work-filter-bar" role="group" aria-label={tr("Darba plūsmas filtri")}>
+						<button className={`chip work-filter-chip ${workFilter.thinking ? "on" : "off"}`} aria-pressed={workFilter.thinking} onClick={() => flipWorkFilter("thinking")}>
+							{tr("Domāšana")}
+						</button>
+						<button className={`chip work-filter-chip ${workFilter.reads ? "on" : "off"}`} aria-pressed={workFilter.reads} onClick={() => flipWorkFilter("reads")}>
+							{tr("Lasīšana")}
+						</button>
+						<button className={`chip work-filter-chip ${workFilter.changes ? "on" : "off"}`} aria-pressed={workFilter.changes} onClick={() => flipWorkFilter("changes")}>
+							{tr("Izmaiņas")}
+						</button>
+						<span className="grow" />
+						<button className={`chip work-filter-chip ${workFilter.group ? "on" : "off"}`} aria-pressed={workFilter.group} onClick={() => flipWorkFilter("group")} title={tr("Grupēt secīgas vienādas darbības un atkārtojumus")}>
+							{tr("Grupēt")}
+						</button>
+					</div>
+				)}
 			</div>
 			<ProcessStrip projectId={projectId} />
 			<TeamOffer specs={T.specs} onDone={T.reload} />
@@ -799,18 +893,42 @@ export function AgentDock() {
 						)}
 					</div>
 				)}
-				{lines.map((l, i) =>
-					l.kind === "run" ? (
-						runs.get(l.runId) ? (
+				{lines.map((l, i) => {
+					const nextLine = lines[i + 1];
+					const suppressTrailingText = nextLine?.kind === "assistant" ? nextLine.text : undefined;
+					if (l.kind === "run") {
+						if (dockMode === "work") {
+							return l.queued && !runs.get(l.runId) ? (
+								<div key={l.runId} className="dim small">{whyText(queuedWhy)}</div>
+							) : (
+								<WorkRunView key={l.runId} runId={l.runId} filter={workFilter} resolveSource={resolveSource} activityLines={runs.get(l.runId)} suppressTrailingText={suppressTrailingText} a2a={a2a} />
+							);
+						}
+						return runs.get(l.runId) ? (
 							<RunCard key={l.runId} lines={runs.get(l.runId)!} latest={l.runId === lastRun} />
 						) : (
 							<div key={l.runId} className="dim small">{l.queued ? whyText(queuedWhy) : tr("strādā…")}</div>
-						)
-					) : l.kind === "confirm" && !l.answered && T.pending(l.id) ? null : (
-						// a card that waits for an answer shows once, in Gaida tevi above the chat; it joins the chat when answered
-						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} tools={toolsFor(l, i)} />
-					),
-				)}
+						);
+					}
+					if (l.kind === "pastRun" && dockMode === "work") {
+						return <WorkRunView key={l.run.runId} runId={l.run.runId} pastRun={l.run} filter={workFilter} resolveSource={resolveSource} suppressTrailingText={suppressTrailingText} a2a={a2a} />;
+					}
+					if (l.kind === "confirm" && !l.answered && T.pending(l.id)) return null;
+					// a card that waits for an answer shows once, in Gaida tevi above the chat; it joins the chat when answered
+					return (
+						<ChatLine
+							key={i}
+							line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l}
+							onAnswer={answer}
+							thread={viewId ?? undefined}
+							projectId={projectId}
+							a2a={a2a}
+							tools={toolsFor(l, i)}
+							assistantParts={assistantParts[i]}
+							resolveSource={resolveSource}
+						/>
+					);
+				})}
 				{held && viewId && (
 					<HeldMessage
 						key={held.at}
@@ -1047,7 +1165,25 @@ function NextChips({ next, onNext }: { next: string[]; onNext: (s: string) => vo
 	);
 }
 
-function ChatLine({ line: l, onAnswer, thread, projectId, a2a, tools }: { line: Line; onAnswer: (id: string, allow: boolean) => void; thread?: string; projectId: string | null; a2a: A2ACtx; tools?: LineTools }) {
+function ChatLine({
+	line: l,
+	onAnswer,
+	thread,
+	projectId,
+	a2a,
+	tools,
+	assistantParts,
+	resolveSource,
+}: {
+	line: Line;
+	onAnswer: (id: string, allow: boolean) => void;
+	thread?: string;
+	projectId: string | null;
+	a2a: A2ACtx;
+	tools?: LineTools;
+	assistantParts?: TextOrModelPart[] | null;
+	resolveSource?: (id: string) => string | null;
+}) {
 	// other agents' mail that started a run: a mail card, never a bubble that looks typed by the user
 	if (l.kind === "user" && l.mail?.length) return <MailCard text={l.text} mail={l.mail} ctx={a2a} />;
 	if (l.kind === "pastRun") return <PastRunCard run={l.run} />;
@@ -1071,7 +1207,23 @@ function ChatLine({ line: l, onAnswer, thread, projectId, a2a, tools }: { line: 
 				{tools && <MsgTools tools={tools} />}
 			</div>
 		);
-	if (l.kind === "assistant")
+	if (l.kind === "assistant") {
+		const parts = assistantParts ?? splitOpenModelNotices(splitNext(l.text).text);
+		const hasProse = parts.some((p) => p.kind === "text");
+		if (parts.length === 0 && !l.thinking) return null;
+		if (!hasProse && !l.thinking) {
+			return (
+				<>
+					{parts.map((p, idx) =>
+						p.kind === "model-switch" ? (
+							<div key={idx} className="work-model-switch" title={p.text}>
+								<span>{tr("Atvērtais modelis: {model}", { model: p.model })}</span>
+							</div>
+						) : null,
+					)}
+				</>
+			);
+		}
 		return (
 			<div className="msg assistant" data-quote-source="">
 				{l.thinking && (
@@ -1080,11 +1232,20 @@ function ChatLine({ line: l, onAnswer, thread, projectId, a2a, tools }: { line: 
 						{l.thinking}
 					</details>
 				)}
-				<AnswerText text={splitNext(l.text).text} ctx={a2a} />
-				{tools && <MsgTools tools={tools} text={l.text} />}
-				{tools?.next && tools.onNext && <NextChips next={tools.next} onNext={tools.onNext} />}
+				{parts.map((p, idx) =>
+					p.kind === "model-switch" ? (
+						<div key={idx} className="work-model-switch" title={p.text}>
+							<span>{tr("Atvērtais modelis: {model}", { model: p.model })}</span>
+						</div>
+					) : (
+						<AnswerText key={idx} text={p.text} ctx={a2a} />
+					),
+				)}
+				{hasProse && tools && <MsgTools tools={tools} text={l.text} />}
+				{hasProse && tools?.next && tools.onNext && <NextChips next={tools.next} onNext={tools.onNext} />}
 			</div>
 		);
+	}
 	if (l.kind === "run") return null;
 	if (l.kind === "compact")
 		return (
@@ -1094,7 +1255,7 @@ function ChatLine({ line: l, onAnswer, thread, projectId, a2a, tools }: { line: 
 				{l.archive !== undefined && thread ? <ArchiveView thread={thread} projectId={projectId} id={l.archive} /> : null}
 			</details>
 		);
-	if (l.kind === "confirm") return <ConfirmLine l={l} onAnswer={onAnswer} />;
+	if (l.kind === "confirm") return <ConfirmLine l={l} onAnswer={onAnswer} resolveSource={resolveSource} />;
 	if (l.kind === "retry") return <div className="retry">{l.text}</div>;
 	if (tools?.retry)
 		return (
@@ -1194,17 +1355,26 @@ function AutoMode() {
 	);
 }
 
-function ConfirmLine({ l, onAnswer }: { l: Extract<Line, { kind: "confirm" }>; onAnswer: (id: string, allow: boolean) => void }) {
+function ConfirmLine({
+	l,
+	onAnswer,
+	resolveSource,
+}: {
+	l: Extract<Line, { kind: "confirm" }>;
+	onAnswer: (id: string, allow: boolean) => void;
+	resolveSource?: (id: string) => string | null;
+}) {
 	const [pick, setPick] = useState<boolean | null>(null);
 	const open = pick ?? !l.answered;
+	const batchDesc = useMemo(() => describeBatch(l.tool, l.batch, resolveSource), [l.tool, l.batch, resolveSource]);
 	const badge = l.answered ? (
 		<span className={`badge ${l.allow === undefined ? "dim" : l.allow ? "ok" : "bad"}`}>{l.allow === undefined ? tr("atbildēts") : l.allow ? tr("atļauts") : tr("noraidīts")}</span>
 	) : null;
 	return (
 		<div className={`confirm${open ? "" : " folded"}`}>
 			<div className="confirm-head">
-				<span className="confirm-title">
-					<b>{tr("Apstiprini partiju:")}</b> {l.tool}
+				<span className="confirm-title" title={l.tool}>
+					<b>{tr("Apstiprini partiju:")}</b> {trDyn(batchDesc.summary)}
 				</span>
 				{!open && badge}
 				<button className="confirm-fold" title={open ? tr("Sakļaut") : tr("Izvērst")} aria-label={open ? tr("Sakļaut") : tr("Izvērst")} aria-expanded={open} onClick={() => setPick(!open)}>
@@ -1212,7 +1382,22 @@ function ConfirmLine({ l, onAnswer }: { l: Extract<Line, { kind: "confirm" }>; o
 				</button>
 			</div>
 			{open && confirmNotes(l.batch).map((n, i) => <div key={i} className="confirm-note">{tr(n.text, n.vars)}</div>)}
-			{open && <pre>{l.batch}</pre>}
+			{open && batchDesc.items.length > 0 && (
+				<ul className="confirm-actions">
+					{batchDesc.items.map((it, i) => (
+						<li key={i} title={it.tool}>
+							<span>{trDyn(it.desc.label)}</span>
+							{it.desc.where && <span className="dim small"> · {trDyn(it.desc.where)}</span>}
+						</li>
+					))}
+				</ul>
+			)}
+			{open && (
+				<details className="confirm-raw">
+					<summary className="dim small">{tr("Tehniskās detaļas")}</summary>
+					<pre>{l.batch}</pre>
+				</details>
+			)}
 			{open && (l.answered ? badge : (
 				<div className="row">
 					<button className="primary" onClick={() => onAnswer(l.id, true)}>{tr("Atļaut")}</button>
