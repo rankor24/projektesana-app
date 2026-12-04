@@ -38,6 +38,8 @@ import { Waiting } from "./Waiting";
 import { TeamOffer } from "./TeamOffer";
 import { tr } from "../i18n";
 import { confirmNotes } from "../../shared/confirm-text";
+import { MAX_QUOTES, splitQuotes, withQuotes } from "../../shared/quote";
+import { highlightQuote, isQuoteShortcut, selectedQuote } from "../quote-dom";
 
 const INPUT_H_KEY = "projektesana.chatInputHeight";
 /** the message box: never smaller than its two lines, never taller than most of the window (the chat above must stay in sight) */
@@ -79,6 +81,10 @@ export function AgentDock() {
 	const [inputH, setInputH] = useState<number | null>(readInputH);
 	// files waiting to go with the next message: pasted screenshots, dropped or picked files
 	const [pending, setPending] = useState<Pending[]>([]);
+	/** text quoted from the conversation ("Citēt"), going in front of the next message; kept when another thread is opened, so a quote can be carried to another agent */
+	const [quotes, setQuotes] = useState<string[]>([]);
+	/** the "Citēt" button over the selected chat text: where it stands and what it would quote */
+	const [quotePop, setQuotePop] = useState<{ x: number; y: number; text: string } | null>(null);
 	const [reading, setReading] = useState(0);
 	const [dragging, setDragging] = useState(false);
 	const [compacting, setCompacting] = useState(false);
@@ -236,6 +242,51 @@ export function AgentDock() {
 		if (chatEl) chatEl.scrollTop = chatEl.scrollHeight;
 	}, [viewKey, chatEl]);
 
+	// "Citēt": text selected inside one message of the chat shows a small button above it; the button (or Ctrl+L) puts the text in the composer as a quote
+	const addQuote = (q: string) => {
+		setQuotes((qs) => (qs.includes(q) ? qs : [...qs, q].slice(-MAX_QUOTES)));
+		setQuotePop(null);
+		window.getSelection()?.removeAllRanges();
+		inputRef.current?.focus();
+	};
+	const quotePopRef = useRef(quotePop);
+	quotePopRef.current = quotePop;
+	useEffect(() => {
+		if (!chatEl) return;
+		const read = () => {
+			const s = selectedQuote(chatEl);
+			if (!s) return setQuotePop(null);
+			// above the selection's last line, or under it when that line is at the top of the window
+			const y = s.rect.top > 48 ? s.rect.top - 36 : s.rect.bottom + 6;
+			const x = Math.min(Math.max(s.rect.left + s.rect.width / 2, 60), window.innerWidth - 60);
+			setQuotePop({ x, y, text: s.text });
+		};
+		// after the mouse lets go (the selection is final then) and after Shift+arrows; a click elsewhere clears it
+		const later = () => setTimeout(read, 0);
+		const onSel = () => {
+			const sel = window.getSelection();
+			if (!sel || sel.isCollapsed) setQuotePop(null);
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (!isQuoteShortcut(e) || !quotePopRef.current) return;
+			e.preventDefault();
+			addQuote(quotePopRef.current.text);
+		};
+		const hide = () => setQuotePop(null);
+		chatEl.addEventListener("mouseup", later);
+		chatEl.addEventListener("keyup", later);
+		chatEl.addEventListener("scroll", hide, { passive: true });
+		document.addEventListener("selectionchange", onSel);
+		document.addEventListener("keydown", onKey);
+		return () => {
+			chatEl.removeEventListener("mouseup", later);
+			chatEl.removeEventListener("keyup", later);
+			chatEl.removeEventListener("scroll", hide);
+			document.removeEventListener("selectionchange", onSel);
+			document.removeEventListener("keydown", onKey);
+		};
+	}, [chatEl]);
+
 	// a picture from elsewhere in the window (the comment tools' screen grab) joins the attachments like a pasted screenshot
 	const addRef = useRef(addFiles);
 	addRef.current = addFiles;
@@ -245,7 +296,7 @@ export function AgentDock() {
 	// the agent is answering in this chat (or its run waits in the queue): a message is held for it, not refused
 	const workingHere = !!runId || (!!viewId && (T.queue.running.some((r) => r.threadId === viewId) || T.queue.queued.some((q) => q.threadId === viewId && q.state === "queued")));
 	const held = viewId ? T.queue.steering.find((m) => m.threadId === viewId) : undefined;
-	const canSend = (text.trim().length > 0 || pending.length > 0) && reading === 0 && !closedView;
+	const canSend = (text.trim().length > 0 || pending.length > 0 || quotes.length > 0) && reading === 0 && !closedView;
 	// dictated words go where the caret was in the message box (the end if it was never clicked), with a space either side as needed;
 	// nothing is sent: the user reads it and sends as always
 	const insertDictation = (said: string) => {
@@ -304,7 +355,8 @@ export function AgentDock() {
 	const send = async () => {
 		if (!canSend) return;
 		setErr(null);
-		const t = text;
+		// the quotes go in front of the user's words as blockquotes (after a routing "@agent "), so routing, holding and the transcript all carry them
+		const t = withQuotes(text, quotes);
 		const files = pending;
 		sending.current = true;
 		// what the user just sent, and the answer to it, are followed again
@@ -326,6 +378,7 @@ export function AgentDock() {
 				await call("agent.send", projectId, t, focus, atts);
 				setText("");
 				setPending([]);
+				setQuotes([]);
 				setNotice({ agent: m.agent });
 				T.reload();
 				return;
@@ -337,6 +390,7 @@ export function AgentDock() {
 				if (h) {
 					setText("");
 					setPending([]);
+					setQuotes([]);
 					return;
 				}
 				// the run ended while the message was being prepared: it is sent the normal way below
@@ -353,6 +407,7 @@ export function AgentDock() {
 			setLines((ls) => [...ls, user, { kind: "run", runId: id, queued: r.queued }]);
 			setText("");
 			setPending([]);
+			setQuotes([]);
 		} catch (e) {
 			// refused (a file the model cannot take, the agent busy): text and files stay so nothing is lost
 			setErr(errText(e));
@@ -574,6 +629,14 @@ export function AgentDock() {
 					/>
 				)}
 			</div>
+			{quotePop && (
+				<div className="quote-pop" style={{ left: quotePop.x, top: quotePop.y }}>
+					{/* mousedown keeps the selection: the click would clear it before the quote is read */}
+					<button onMouseDown={(e) => e.preventDefault()} onClick={() => addQuote(quotePop.text)} title={tr("Ielikt iezīmēto tekstu ziņā kā citātu (Ctrl+L)")}>
+						<Icon name="quote" size={13} /> {tr("Citēt")}
+					</button>
+				</div>
+			)}
 			{err && <div className="err">{err}</div>}
 			{notice && (
 				<SentNotice
@@ -599,6 +662,16 @@ export function AgentDock() {
 				<MentionPop options={options} active={Math.min(pick, options.length - 1)} onPick={choose} />
 				<div className="composer">
 					<PlanBlock projectId={projectId} aside={jobsHead} />
+					{quotes.length > 0 && (
+						<div className="quote-strip">
+							{quotes.map((q) => (
+								<div key={q} className="quote-chip" title={q}>
+									<span className="q">{q}</span>
+									<button className="x" title={tr("Noņemt citātu")} onClick={() => setQuotes((qs) => qs.filter((x) => x !== q))}>×</button>
+								</div>
+							))}
+						</div>
+					)}
 					{(pending.length > 0 || reading > 0) && (
 						<div className="attach-strip composer-attach">
 							{pending.map((p) => (
@@ -710,7 +783,7 @@ function ChatLine({ line: l, onAnswer, thread, projectId, a2a }: { line: Line; o
 	if (l.kind === "pastRun") return <PastRunCard run={l.run} />;
 	if (l.kind === "user")
 		return (
-			<div className="msg user">
+			<div className="msg user" data-quote-source="">
 				{l.attachments?.length ? (
 					<div className="msg-attach">
 						{l.attachments.map((a, i) =>
@@ -724,12 +797,12 @@ function ChatLine({ line: l, onAnswer, thread, projectId, a2a }: { line: Line; o
 						)}
 					</div>
 				) : null}
-				{l.text}
+				<UserText text={l.text} />
 			</div>
 		);
 	if (l.kind === "assistant")
 		return (
-			<div className="msg assistant">
+			<div className="msg assistant" data-quote-source="">
 				{l.thinking && (
 					<details className="thinking">
 						<summary>{tr("domāšana")}</summary>
@@ -751,6 +824,28 @@ function ChatLine({ line: l, onAnswer, thread, projectId, a2a }: { line: Line; o
 	if (l.kind === "confirm") return <ConfirmLine l={l} onAnswer={onAnswer} />;
 	if (l.kind === "retry") return <div className="retry">{l.text}</div>;
 	return <div className="err">{l.text}</div>;
+}
+
+/** A user's message: the quotes it starts with ("Citēt") are drawn as quote cards; a click on one scrolls to the words it quotes and lights them up. */
+function UserText({ text }: { text: string }) {
+	const { head, quotes, rest } = splitQuotes(text);
+	if (!quotes.length) return <>{text}</>;
+	return (
+		<>
+			{head.trim() && <div className="dim small">{head.trim()}</div>}
+			{quotes.map((q, i) => (
+				<blockquote
+					key={i}
+					className="msg-quote"
+					title={tr("Parādīt, no kurienes citāts")}
+					onClick={(e) => highlightQuote(e.currentTarget.closest<HTMLElement>(".chat"), q, e.currentTarget.closest("[data-quote-source]"))}
+				>
+					{q}
+				</blockquote>
+			))}
+			{rest}
+		</>
+	);
 }
 
 /** The conversation as it was before this compaction replaced it by its summary: kept in the threads database, read here on a click (it can be long). */

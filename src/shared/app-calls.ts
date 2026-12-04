@@ -43,6 +43,7 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"agent.send": "never",
 	"agent.stop": "never",
 	"agent.confirm": "never",
+	"agent.answer": "never",
 	"agent.history": "read",
 	"agent.reset": "never",
 	"agent.context": "read",

@@ -55,4 +55,19 @@ export const part6: Record<string, string> = {
 	"dzinēja sesija {id}": "engine session {id}",
 	"Saspiešanas brīdī saglabātā pilnā saruna: nekas no tās nav zaudēts": "The whole conversation as stored at the moment of compaction: nothing of it is lost",
 	"Atvērt oriģinālo sarunu": "Open the original conversation",
+	// an agent's question card (ask_user) in Gaida tevi
+	"Vari izvēlēties vairākus": "You may pick several",
+	"iesaka": "recommended",
+	"Vai sava atbilde…": "Or your own answer…",
+	"Tava atbilde…": "Your answer…",
+	"Aģents saņem atbildi un turpina (Ctrl+Enter)": "The agent gets the answer and goes on (Ctrl+Enter)",
+	"Atbildēt": "Answer",
+	"Aģents turpinās pēc sava sprieduma un pateiks, ko pieņēma": "The agent goes on by its own judgement and says what it assumed",
+	"Aizvērt bez atbildes": "Close without answering",
+	"gaida tavu atbildi": "waiting for your answer",
+	// "Citēt": quoting selected chat text
+	"Noņemt citātu": "Remove quote",
+	"Ielikt iezīmēto tekstu ziņā kā citātu (Ctrl+L)": "Put the selected text in the message as a quote (Ctrl+L)",
+	"Citēt": "Quote",
+	"Parādīt, no kurienes citāts": "Show where the quote is from",
 };

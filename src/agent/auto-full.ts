@@ -10,7 +10,7 @@
 // What still refuses (the user's hard rules, checked by the gate before any card): a write into an office project folder, send_code_to_revit
 // outside the working copy or switching documents (2.23.0: allowed otherwise), Revit or the app itself driven from a shell; and the guarded cards (agent changes, the delivery copy, "sent"), which still ask.
 
-/** Claude Code tools that need a window the app does not have (a question form, plan mode): the agent asks in its answer instead. */
+/** Claude Code tools that need a window the app does not have (its own question form, plan mode). The app's `ask_user` (agent/ask-user.ts) is the question form here. */
 export const CLAUDE_BUILTIN_DISALLOWED: readonly string[] = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"];
 
 /** What a Claude Code tool call is, for the app's gate: the app tool with the same reach and its arguments, or null for a tool that only reads

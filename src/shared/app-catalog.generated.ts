@@ -402,6 +402,14 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 			"allow"
 		]
 	},
+	"agent.answer": {
+		"sig": "(questionId: string, answers: string[][] | null) => void",
+		"params": [
+			"questionId",
+			"answers"
+		],
+		"doc": "The user's answer to an agent's question card (`ask_user`): one list per question (picked labels and own words); null closes it unanswered."
+	},
 	"agent.history": {
 		"sig": "(projectId: string | null) => ChatEntry[]",
 		"params": [

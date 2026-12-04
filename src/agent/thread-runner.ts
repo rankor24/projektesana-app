@@ -55,6 +55,8 @@ import { autoFullText } from "./auto-full.js";
 import { agentMcpRun } from "./agent-mcp.js";
 import { EKS, LEADER, PROCESS_OWN_TOOLS, stageCard } from "../core/process-def.js";
 import { MAIL_TOOL_LEVELS, mailTools, type MailDeps } from "./mail.js";
+import { ASK_USER_RULE, askUserTool } from "./ask-user.js";
+import { ASK_USER_TOOL, type AskQuestion } from "../shared/ask-question.js";
 import { chiefOf, taskTools } from "./task-tools.js";
 import { holdsChiefTools, minLevel, type Level as CapLevel } from "../core/chief.js";
 import { CHECKER_SYSTEM, CHECK_MAX_MS, addTally, addTurn, afterCheck, noUsage, checkBrief, fixBrief, readVerdict, roundsOf, worthChecking } from "../core/check-work.js";
@@ -136,6 +138,8 @@ export interface RunInput {
 	emit: (e: RunEvent) => void;
 	/** the coordinator routes a batch confirmation to the user */
 	ask: (req: ConfirmRequest) => Promise<boolean>;
+	/** the agent's question to the user (`ask_user`, agent/ask-user.ts); absent for a run no one is in (agent mail, Asana): then the tool is not offered */
+	question?: (questions: AskQuestion[]) => Promise<string[][] | null>;
 	/** how many hops of messages brought this run about: 0 for a run the user started */
 	depth?: number;
 	/** this run answers another agent's mail (a task or an ask): a usage limit or a lost sign-in before any tool ran is resent once on the backup, whatever automatic recovery says */
@@ -548,7 +552,7 @@ export class ThreadRunner {
 				}
 
 				// a specialist's own thread in Auto mode also has run_subagent and delegate (`extraTools` below)
-				const gate = new Gate(own ? (n) => (own.has(n) || n === LOAD_TOOLS_NAME || n === CALL_TOOL_NAME || n === DIALOG_NOTICES_TOOL || POPUP_TOOLS.includes(n) || Object.hasOwn(MAIL_TOOL_LEVELS, n) || (full && MAIN_TOOLS.has(n)) ? levelOf(n) : "never") : (n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
+				const gate = new Gate(own ? (n) => (own.has(n) || n === LOAD_TOOLS_NAME || n === CALL_TOOL_NAME || n === DIALOG_NOTICES_TOOL || n === ASK_USER_TOOL || POPUP_TOOLS.includes(n) || Object.hasOwn(MAIL_TOOL_LEVELS, n) || (full && MAIN_TOOLS.has(n)) ? levelOf(n) : "never") : (n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
 					if (signal.aborted) return false;
 					const hasRevit = req.batch.some((b) => revitTools.has(b.tool) || b.tool.startsWith("revit_"));
 					// a batch that changes the Revit model runs only on this project's working copy (never the office file)
@@ -934,7 +938,9 @@ ${autoFullText(claudeEngine)}` : "");
 					const mail = md ? [...mailTools(md), ...taskTools(md, { chief: chiefOf(md) })] : [];
 					// the agent's own computer use on Revit's popups, for one still open after its call ended (the user's ruling of 2026-11-26; the rules say when, rule 10)
 					const popups = mcp["revit"] && kit ? agentPopupTools(kit, { act: popupAct }) : [];
-					const extraTools = [...lanes, ...mail, ...(mcp["revit"] ? [dialogNoticesTool(notices)] : []), ...popups];
+					// ask_user: only where the user is in the conversation (the coordinator leaves `question` out for agent mail and Asana runs)
+					const asks = i.question ? [askUserTool(i.question, () => signal.aborted)] : [];
+					const extraTools = [...lanes, ...mail, ...asks, ...(mcp["revit"] ? [dialogNoticesTool(notices)] : []), ...popups];
 					const mode = isClaudeSub(provider) ? "tool_search" : isAntigravity(provider) ? "load_and_call" : "load_tools";
 					const offeredAll = new Set([...Object.values(mcp).flatMap((m) => [...m.allow]), ...extraTools.map((t) => t.name)]);
 					const initialActive = new Set(this.activeToolsets.get(thread.id) ?? []);
@@ -954,7 +960,7 @@ ${autoFullText(claudeEngine)}` : "");
 							this.activeToolsets.set(thread.id, cur);
 						},
 					});
-					const standingForAttempt = this.standing(s, spec, standingRevitTools, false, projectId, deferredPlan.summaryText) + autoLine(isClaudeSub(provider));
+					const standingForAttempt = this.standing(s, spec, standingRevitTools, false, projectId, deferredPlan.summaryText) + autoLine(isClaudeSub(provider)) + (asks.length ? `\n${ASK_USER_RULE}` : "");
 					const seed = resume ? { summary: null, earlier: [] } : this.transcriptSeed(thread);
 					const seeded = seed.summary ? withSummary(standingForAttempt, seed.summary) : standingForAttempt;
 					const systemPrompt = h.length ? standingForAttempt : withEarlier(seeded, seed.earlier);

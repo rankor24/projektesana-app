@@ -247,6 +247,7 @@ export function coreHandlers(d: CoreDeps): Pick<Handlers, Extract<keyof Handlers
 			d.session.confirm(id, allow);
 			d.activity?.confirmed(id, allow);
 		},
+		"agent.answer": (id, answers) => d.session.answerAsk(id, Array.isArray(answers) ? answers : null),
 		"activity.recent": () => d.activity?.recent() ?? [],
 		"agent.history": (projectId) => d.session.history(projectId),
 		"agent.reset": (projectId) => d.session.reset(projectId),

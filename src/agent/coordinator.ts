@@ -25,6 +25,7 @@ import type { ThreadStore } from "../core/threads.js";
 import { loadQueue, pickNext, saveQueue, waitReason, waveCheck, type QueueItem, type Running, type WaitReason } from "../core/queue.js";
 import type { PreparedAttachments } from "./attachments.js";
 import { autoMayApprove, type ConfirmRequest } from "./tools/levels.js";
+import { cleanAnswers, type AskQuestion } from "../shared/ask-question.js";
 import type { RunSteer, ThreadRunner } from "./thread-runner.js";
 
 export interface CoordinatorDeps {
@@ -167,7 +168,9 @@ export class Coordinator {
 	private steering = new Map<string, HeldMsg>();
 	/** a job that is not a run but holds the slot (the user's own "saspiest") */
 	private held: AbortController | null = null;
-	private confirms = new Map<string, { resolve: (ok: boolean) => void; live: Live; waiting: () => void; resume: () => void; item: Extract<WaitingItem, { kind: "confirm" }> }>();
+	/** what a run waits on from the user: an approval card, or an agent's question (`ask_user`). Both park the run the same way (its slot freed, the watchdog quiet,
+	 *  Stop and the run's end answer them with no); `resolve(false)` closes a question unanswered, `answer` gives it the user's answers. */
+	private confirms = new Map<string, { resolve: (ok: boolean) => void; answer?: (a: string[][]) => void; live: Live; waiting: () => void; resume: () => void; item: Extract<WaitingItem, { kind: "confirm" | "ask" }> }>();
 	/** what `restore()` found, until the user answers it; the same lifetime as the window's `queue.restored` */
 	private restoreNotice: { interrupted: number; queued: number } | null = null;
 	private n = 0;
@@ -544,6 +547,27 @@ export class Coordinator {
 				// a run parked on a confirmation frees its slot
 				this.pump();
 			});
+		// the agent's question to the user (`ask_user`): parked like a confirmation. Auto mode never answers it; null = closed unanswered or the run ended
+		let asked = 0;
+		const question = (questions: AskQuestion[]) =>
+			new Promise<string[][] | null>((resolve) => {
+				if (live.over || abort.signal.aborted) return resolve(null);
+				const id = `${runId}:q${++asked}`;
+				const item: Extract<WaitingItem, { kind: "ask" }> = { kind: "ask", id, threadId: thread.id, agent: thread.agent, projectId: thread.projectId, questions };
+				this.confirms.set(id, {
+					resolve: () => resolve(null),
+					answer: (a) => resolve(a),
+					live,
+					waiting: () => this.mark(thread, { state: "waiting-confirm" }),
+					resume: () => this.mark(thread, { state: "running" }),
+					item,
+				});
+				this.confirms.get(id)!.waiting();
+				this.waitingChanged();
+				this.pump();
+			});
+		// only a conversation the user is in asks: not a run other agents' mail started (that one passes its question up), not an Asana run (no one at the screen)
+		const mayAsk = ids.length === 0 && this.d.autoFor?.(thread.id, wave) === undefined;
 		this.live.set(runId, live);
 		// a run that delivers a held message says so first: the chat shows the message as a line of its own, before the card
 		if (extra?.steered) emit({ type: "steered", text: item.input.text, starts: true, ...(extra.files?.refs.length ? { attachments: extra.files.refs } : {}) });
@@ -599,7 +623,7 @@ export class Coordinator {
 			}
 		};
 		live.done = this.d.runner
-			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), ...(chatMail.length ? { mail: chatMail } : {}), wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer, onRevit })
+			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, ...(mayAsk ? { question } : {}), depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), ...(chatMail.length ? { mail: chatMail } : {}), wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer, onRevit })
 			.then(
 				(r) => {
 					ok = r.ok;
@@ -1339,9 +1363,24 @@ export class Coordinator {
 		this.pump();
 	}
 
+	/** The user answered an agent's question (or closed it: `answers` null). Each list holds the picked option labels and the user's own words for one question. */
+	answerAsk(id: string, answers: unknown[] | null): void {
+		const c = this.confirms.get(id);
+		if (!c || c.item.kind !== "ask") throw new Error("Šis jautājums vairs negaida atbildi.");
+		this.confirms.delete(id);
+		const clean = answers ? cleanAnswers(c.item.questions, answers) : null;
+		if (clean && clean.some((a) => a.length) && c.answer) c.answer(clean);
+		else c.resolve(false);
+		c.resume();
+		this.waitingChanged();
+		this.pump();
+	}
+
 	/** Auto mode was just switched on: the cards already waiting that Auto mode may answer are answered yes (the checks that no click lifts were made before each card was shown). */
 	approveWaiting(): void {
 		for (const [id, c] of [...this.confirms]) {
+			// an agent's question is the user's to answer: Auto mode never does
+			if (c.item.kind !== "confirm") continue;
 			let batch: { tool: string; args: unknown }[] = [];
 			try {
 				batch = JSON.parse(c.item.batch) as { tool: string; args: unknown }[];

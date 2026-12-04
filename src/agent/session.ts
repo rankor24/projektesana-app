@@ -576,6 +576,11 @@ export class AgentSession {
 		this.coordinator.confirm(id, allow);
 	}
 
+	/** The user's answer to an agent's question (`ask_user`); null closes it unanswered. */
+	answerAsk(id: string, answers: unknown[] | null) {
+		this.coordinator.answerAsk(id, answers);
+	}
+
 	/** Auto mode was switched on: answer the cards that already wait, as far as Auto mode may. */
 	approveWaiting() {
 		this.coordinator.approveWaiting();

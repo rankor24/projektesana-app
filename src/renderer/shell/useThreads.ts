@@ -46,7 +46,7 @@ export function liveState(t: Thread, q: QueueView): ThreadState {
 function stepOf(e: RunEvent): string | null | undefined {
 	switch (e.type) {
 		case "tool":
-			return e.name;
+			return e.name === "ask_user" ? tr("gaida tavu atbildi") : e.name;
 		case "thinking":
 		case "turn":
 			return tr("domā…");

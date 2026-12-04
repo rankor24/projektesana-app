@@ -1,6 +1,7 @@
 // Shapes of a thread: one stored conversation of one agent. Shared with the renderer, so no node imports here.
 import type { ChatAttachment, ChatAttachmentRef, FocusItem } from "./api.js";
 import type { RunRevitInfo } from "./agent-log.js";
+import type { AskQuestion } from "./ask-question.js";
 
 /** The id of the lead agent (the one the user talks to by default). */
 export const LEAD_ID = "lead";
@@ -145,6 +146,8 @@ export interface IncidentView {
 /** One thing that waits for the user (Gaida tevi). Items of every project, not only the open one. `wave-paused`, `question` and `gate` are filled by 12.4, 12.3 and 14.3. */
 export type WaitingItem =
 	| { kind: "confirm"; id: string; threadId: string; agent: string; projectId: string | null; tool: string; batch: string }
+	/** an agent's `ask_user`: its run waits for the answer like on a confirmation (shared/ask-question.ts) */
+	| { kind: "ask"; id: string; threadId: string; agent: string; projectId: string | null; questions: AskQuestion[] }
 	| { kind: "interrupted"; interrupted: number; queued: number }
 	| { kind: "wave-paused"; wave: string; projectId: string | null; reason: "runs" | "cost" }
 	| { kind: "question"; noteId: string; projectId: string; from: string; title: string }

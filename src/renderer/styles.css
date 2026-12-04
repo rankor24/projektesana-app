@@ -216,6 +216,15 @@ tr.click:hover td { background: var(--elev); }
 .msg.assistant { align-self: flex-start; max-width: 100%; background: transparent; padding: 3px 2px; border-radius: 0; }
 /* a message written while the agent answers: not yet read by it, so it is drawn lighter, with its own Labot / Atcelt */
 .msg.user.held { border: 1px dashed var(--accent); background: transparent; }
+/* "Citēt": quotes at the head of a user's message, the quotes waiting in the composer, the button over selected chat text, the quoted words lit up */
+.msg-quote { margin: 0 0 6px; padding: 3px 8px; border-left: 2px solid var(--accent); color: var(--muted); font-size: 12.5px; max-height: 6.2em; overflow: hidden; cursor: pointer; }
+.msg-quote:hover { color: var(--text); }
+.quote-strip { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 0; }
+.quote-chip { display: flex; align-items: flex-start; gap: 6px; padding: 3px 4px 3px 8px; border-left: 2px solid var(--accent); font-size: 12px; color: var(--muted); }
+.quote-chip .q { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 3em; overflow: hidden; }
+.quote-pop { position: fixed; z-index: 50; transform: translateX(-50%); }
+.quote-pop button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
+::highlight(quote-source) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .msg.user.held.kept { border-color: var(--warn); }
 .held-head { color: var(--muted); margin-bottom: 4px; }
 .msg.user.held.kept .held-head { color: var(--warn); }
@@ -1303,6 +1312,12 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .esc-options { display: flex; flex-direction: column; gap: 4px; }
 .esc-option { display: flex; align-items: center; gap: 8px; text-align: left; white-space: normal; }
 .esc-option.recommended { border-color: var(--ok); }
+/* an agent's ask_user card: a picked option is filled, its description sits under the label */
+.esc-option.picked { background: color-mix(in srgb, var(--accent) 22%, var(--elev)); border-color: var(--accent); }
+.ask-card .ask-q { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.ask-card .ask-q-text { white-space: pre-wrap; line-height: 1.45; }
+.ask-card .esc-option { flex-wrap: wrap; }
+.ask-card .ask-desc { flex-basis: 100%; padding-left: 18px; }
 /* Unread (threads.seen): a thread with messages not yet opened shows its title bold with a small count; its agent and a folded department show the sum as the same round badge. */
 .tl-thread.unread .tl-title { font-weight: 700; color: var(--text); }
 .tl-unread { flex: none; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }

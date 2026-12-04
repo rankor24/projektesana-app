@@ -616,6 +616,8 @@ export interface ApiSpec {
 	/** Drop an incident from the list without retrying it. */
 	"incidents.dismiss": (id: string) => void;
 	"agent.confirm": (confirmId: string, allow: boolean) => void;
+	/** The user's answer to an agent's question card (`ask_user`): one list per question (picked labels and own words); null closes it unanswered. */
+	"agent.answer": (questionId: string, answers: string[][] | null) => void;
 	"agent.history": (projectId: string | null) => ChatEntry[];
 	"agent.reset": (projectId: string | null) => void;
 	"agent.context": (projectId: string | null, draft?: { text: string; focus: FocusItem[] }) => ContextInfo;
@@ -1016,6 +1018,7 @@ export const API_NAMES = [
 	"incidents.retry",
 	"incidents.dismiss",
 	"agent.confirm",
+	"agent.answer",
 	"agent.history",
 	"agent.reset",
 	"agent.context",

@@ -29,7 +29,8 @@ export function needsByProject(waiting: readonly WaitingItem[]): Map<string, Nee
 	};
 	for (const w of waiting) {
 		if (w.kind === "confirm") add(w.projectId, "confirm");
-		else if (w.kind === "question") add(w.projectId, "question");
+		// an agent's ask_user card is a question the run waits on
+		else if (w.kind === "question" || w.kind === "ask") add(w.projectId, "question");
 		else if (w.kind === "gate") add(w.projectId, "gate");
 		else if (w.kind === "escalated") add(w.projectId, "escalated");
 		else if (w.kind === "start-eks") add(w.projectId, "startEks");

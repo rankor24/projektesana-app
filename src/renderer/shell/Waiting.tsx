@@ -62,6 +62,8 @@ export function Waiting({ items, specs, projectId, onConfirm, onOpen }: Props) {
 								</div>
 							</div>
 						);
+					case "ask":
+						return <AskCard key={w.id} w={w} specs={specs} current={w.projectId === projectId} onOpen={onOpen} />;
 					case "interrupted":
 						return (
 							<div key={`interrupted${i}`} className="confirm">
@@ -103,7 +105,90 @@ export function Waiting({ items, specs, projectId, onConfirm, onOpen }: Props) {
 	);
 }
 
-const INCIDENT_WORD = { failed: tr("neizdevās"), stalled: tr("pārstāja darboties"), "not-started": tr("nevarēja sākties") } as const;
+/** An agent's question (`ask_user`): its options are buttons (one picked, or several for a multi-select question), and a field takes the user's own words.
+ *  Atbildēt sends what was picked and written; Aizvērt closes it unanswered (the agent then goes on by its own judgement). The run waits until one of them. */
+function AskCard({ w, specs, current, onOpen }: { w: Extract<WaitingItem, { kind: "ask" }>; specs: AgentSpec[]; current: boolean; onOpen: (threadId: string) => void }) {
+	const [picked, setPicked] = useState<string[][]>(() => w.questions.map(() => []));
+	const [own, setOwn] = useState<string[]>(() => w.questions.map(() => ""));
+	const [busy, setBusy] = useState(false);
+	const [err, setErr] = useState<string | null>(null);
+	const answers = w.questions.map((_, i) => [...picked[i], ...(own[i].trim() ? [own[i].trim()] : [])]);
+	const any = answers.some((a) => a.length > 0);
+	const toggle = (qi: number, label: string, multi: boolean) =>
+		setPicked((p) => p.map((list, i) => (i !== qi ? list : list.includes(label) ? list.filter((l) => l !== label) : multi ? [...list, label] : [label])));
+	const send = (a: string[][] | null) => {
+		setErr(null);
+		setBusy(true);
+		// the card goes when main's list says so; on a refusal it stays with what was picked
+		call("agent.answer", w.id, a)
+			.catch((e) => setErr(errText(e)))
+			.finally(() => setBusy(false));
+	};
+	return (
+		<div className="confirm ask-card">
+			<div className="row small">
+				<b>{tr("{specs} jautā", { specs: agentName(w.agent, specs) })}</b>
+				<span className={`badge ${current ? "dim" : "warn"}`} title={current ? tr("Atvērtais projekts") : tr("Cits projekts")}>
+					{w.projectId ?? tr("bez projekta")}
+				</span>
+				<span className="grow" />
+				{current && (
+					<button className="ghost small" onClick={() => onOpen(w.threadId)}>
+						{tr("Atvērt sarunu")}
+					</button>
+				)}
+			</div>
+			{w.questions.map((q, qi) => (
+				<div key={qi} className="ask-q">
+					<div className="ask-q-text">
+						{q.header && <span className="badge dim">{q.header}</span>} {q.question}
+					</div>
+					{q.options.length > 0 && (
+						<div className="esc-options">
+							{q.multiSelect && <div className="dim small">{tr("Vari izvēlēties vairākus")}</div>}
+							{q.options.map((o, k) => (
+								<button
+									key={o.label}
+									className={`esc-option ${picked[qi].includes(o.label) ? "picked" : ""} ${q.recommended === k ? "recommended" : ""}`}
+									aria-pressed={picked[qi].includes(o.label)}
+									disabled={busy}
+									onClick={() => toggle(qi, o.label, !!q.multiSelect)}
+									title={o.description ?? o.label}
+								>
+									<b>{k + 1}</b> {o.label}
+									{q.recommended === k && <span className="badge ok">{tr("iesaka")}</span>}
+									{o.description && <span className="dim small ask-desc">{o.description}</span>}
+								</button>
+							))}
+						</div>
+					)}
+					<textarea
+						className="gate-comment"
+						rows={1}
+						value={own[qi]}
+						disabled={busy}
+						onChange={(e) => setOwn((o) => o.map((v, i) => (i === qi ? e.target.value : v)))}
+						onKeyDown={(e) => {
+							if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && any) send(answers);
+						}}
+						placeholder={q.options.length ? tr("Vai sava atbilde…") : tr("Tava atbilde…")}
+					/>
+				</div>
+			))}
+			<div className="row">
+				<button className="primary" disabled={busy || !any} onClick={() => send(answers)} title={tr("Aģents saņem atbildi un turpina (Ctrl+Enter)")}>
+					{tr("Atbildēt")}
+				</button>
+				<button disabled={busy} onClick={() => send(null)} title={tr("Aģents turpinās pēc sava sprieduma un pateiks, ko pieņēma")}>
+					{tr("Aizvērt bez atbildes")}
+				</button>
+			</div>
+			{err && <div className="err">{err}</div>}
+		</div>
+	);
+}
+
+const INCIDENT_WORD ={ failed: tr("neizdevās"), stalled: tr("pārstāja darboties"), "not-started": tr("nevarēja sākties") } as const;
 
 /** One incident: which agent, what happened, what the run said and what it was asked, and Retry / Dismiss. Used in Gaida tevi and in the conversations panel (core/incidents.ts has the rules:
  *  a thread is retried at most twice an hour, the third time the cause has to be fixed). Retry is main's (`incidents.retry`); the row goes when main says the list changed. */
