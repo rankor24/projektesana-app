@@ -4,6 +4,7 @@
 // the floor strip with each floor's sum check and the tile plan of the picked floor (rooms coloured by their difference), the
 // differences and the inventory a group docked on the right, INV Area at the bottom. The plan pans and zooms (wheel at the
 // pointer, drag or middle button) and has a room search, a status filter and a sort order.
+// The inventory and comparison tables have a search, filters (floor, sheet, area range; kind of difference) and column sort (shared/rooms-table).
 import { useEffect, useRef, useState } from "react";
 import type { InvAreaRow, InventoryTable, RoomCompareRow } from "../../shared/api";
 import { call, errText } from "../bridge";
@@ -11,6 +12,7 @@ import { ui, useUi } from "../state";
 import { windows } from "../windows";
 import { DIFF_LABEL, DIFF_TONE, filterRooms, floorStrip, kindsPresent, NO_FILTER, pickFloor, planRooms, sortRooms, tiles, type DiffKind, type PlanFilter, type SortKey, type StatusFilter } from "../../shared/rooms-plan";
 import { clampView, HOME, MAX_ZOOM, MIN_ZOOM, panBy, place, wheelPixels, wheelZoomFactor, zoomAt, type View } from "../../shared/pan-zoom";
+import { diffKinds, DIFF_SORT, filterDiffs, filterInv, INV_SORT, invFloors, invPages, isInvFiltered, nextSort, NO_DIFF_FILTER, NO_INV_FILTER, sortDiffs, sortInv, type ColSort, type DiffCol, type DiffFilter, type InvCol, type InvFilter } from "../../shared/rooms-table";
 import { commentSubject } from "../comment-subject";
 import { Badge, Empty, Err, useLoad } from "../ui";
 import { locale, tr } from "../i18n";
@@ -223,7 +225,10 @@ export function TelpasPlan() {
 function Compare({ projectId, withInvArea = true }: { projectId: string; withInvArea?: boolean }) {
 	const c = useLoad<RoomCompareRow>(() => call("rooms.compare", projectId), [projectId]);
 	const [err, setErr] = useState<string | null>(null);
+	const [df, setDf] = useState<DiffFilter>(NO_DIFF_FILTER);
+	const [ds, setDs] = useState<ColSort<DiffCol>>(DIFF_SORT);
 	const d = c.data;
+	const shown = d ? sortDiffs(filterDiffs(d.diffs, df), ds) : [];
 	return (
 		<div className="pane fill">
 			<div className="row">
@@ -241,23 +246,40 @@ function Compare({ projectId, withInvArea = true }: { projectId: string; withInv
 			{d && d.state !== "ok" && <Empty title={d.state}>{d.message}</Empty>}
 			{d && d.state === "ok" && d.diffs.length === 0 && <Empty title={tr("atšķirību nav")}>{tr("Visas telpas sakrīt pielaides robežās.")}</Empty>}
 			{d && d.diffs.length > 0 && (
+				<div className="plan-bar">
+					<input type="search" className="plan-find" value={df.text} placeholder={tr("Meklēt telpu pēc Nr. vai nosaukuma")} onChange={(e) => setDf({ ...df, text: e.target.value })} />
+					<select value={df.kind} title={tr("Kuras atšķirības rādīt")} onChange={(e) => setDf({ ...df, kind: e.target.value })}>
+						<option value="">{tr("Visas atšķirības")}</option>
+						{diffKinds(d.diffs).map((k) => (
+							<option key={k} value={k}>{KIND[k] ?? k}</option>
+						))}
+					</select>
+					{(df.text.trim() !== "" || df.kind !== "") && <button className="small ghost" onClick={() => setDf(NO_DIFF_FILTER)}>{tr("Notīrīt filtru")}</button>}
+					<span className="dim small">{tr("{shown} / {total} atšķirības", { shown: shown.length, total: d.diffs.length })}</span>
+				</div>
+			)}
+			{d && d.diffs.length > 0 && shown.length === 0 && <div className="dim small">{tr("Neviena telpa neatbilst filtram")}</div>}
+			{d && shown.length > 0 && (
 				<table>
 					<thead>
 						<tr>
-							<th>{tr("Nr.")}</th>
-							<th>{tr("Atšķirība")}</th>
-							<th>{tr("Inventarizācija")}</th>
+							<SortTh col="no" s={ds} set={setDs}>{tr("Nr.")}</SortTh>
+							<SortTh col="kind" s={ds} set={setDs}>{tr("Atšķirība")}</SortTh>
+							<SortTh col="delta" s={ds} set={setDs} downFirst={["delta"]} right title={tr("Kārtot pēc platības starpības lieluma")}>{tr("Starpība")}</SortTh>
+							<SortTh col="floor" s={ds} set={setDs}>{tr("Inventarizācija")}</SortTh>
 							<th>{tr("Modelis")}</th>
 							<th />
 						</tr>
 					</thead>
 					<tbody>
-						{d.diffs.map((x, i) => (
+						{shown.map((x, i) => (
 							<tr key={i} className="click" onClick={() => commentSubject.pick({ thing: "room", no: x.no, ...(x.inventory?.floor ? { floor: String(x.inventory.floor) } : {}) }, `telpa ${x.no}`)}>
 								<td>{x.no}</td>
 								<td>
 									<Badge tone={x.kind === "name" ? "warn" : "bad"}>{KIND[x.kind] ?? x.kind}</Badge>
-									{x.delta !== undefined && <span className="small"> {x.delta > 0 ? "+" : ""}{tr("{delta} m² (±{tolerance})", { delta: x.delta, tolerance: x.tolerance })}</span>}
+								</td>
+								<td className="small" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+									{x.delta !== undefined && <>{x.delta > 0 ? "+" : ""}{tr("{delta} m² (±{tolerance})", { delta: x.delta, tolerance: x.tolerance })}</>}
 								</td>
 								<td className="small">{x.inventory ? tr("{floor}. st. · {name} · {area} m²", { floor: x.inventory.floor, name: x.inventory.name, area: x.inventory.area }) : "—"}</td>
 								<td className="small">{x.model ? tr("{level} · {name} · {area} m²", { level: x.model.level, name: x.model.name, area: x.model.area }) : "—"}</td>
@@ -319,18 +341,73 @@ function InvArea({ projectId, onErr }: { projectId: string; onErr: (e: string) =
 	);
 }
 
+/** A column header that sorts the table: a click sorts by it, a second click turns the direction; the arrow shows which one is on. */
+function SortTh<C extends string>({ col, s, set, downFirst, right, title, children }: { col: C; s: ColSort<C>; set: (s: ColSort<C>) => void; downFirst?: C[]; right?: boolean; title?: string; children: React.ReactNode }) {
+	const on = s.col === col;
+	return (
+		<th className={`sort-th ${on ? "on" : ""}`} style={right ? { textAlign: "right" } : undefined} title={title ?? tr("Kārtot pēc šīs kolonnas")} aria-sort={on ? (s.dir === 1 ? "ascending" : "descending") : "none"} onClick={() => set(nextSort(s, col, downFirst))}>
+			{children}
+			<span className="sort-arrow">{on ? (s.dir === 1 ? " ▲" : " ▼") : ""}</span>
+		</th>
+	);
+}
+
+/** m² typed in a filter box: empty or not a number is no bound */
+const areaBound = (v: string): number | null => {
+	const n = Number(v.replace(",", ".").trim());
+	return v.trim() === "" || !Number.isFinite(n) ? null : n;
+};
+
 function Inventory({ projectId }: { projectId: string }) {
 	const tables = useLoad<InventoryTable[]>(() => call("rooms.table", projectId), [projectId]);
 	const [err, setErr] = useState<string | null>(null);
+	// one search, filter and sort for every document's table: rooms of one building are often split over several documents
+	const [f, setF] = useState<InvFilter>(NO_INV_FILTER);
+	const [s, setS] = useState<ColSort<InvCol>>(INV_SORT);
+	// the area boxes keep what is typed ("1," on the way to "1,5"); the filter gets the number
+	const [minTxt, setMinTxt] = useState("");
+	const [maxTxt, setMaxTxt] = useState("");
+	const all = tables.data ?? [];
+	const live = all.filter((t) => !isRemoved(t));
+	const floors = invFloors(live);
+	const pages = invPages(live);
+	const total = live.reduce((n, t) => n + t.rows.length, 0);
+	const shownRows = live.flatMap((t) => filterInv(t.rows, f));
+	const shownArea = Math.round(shownRows.reduce((a, r) => a + r.area, 0) * 10) / 10;
+	const filtered = isInvFiltered(f);
+	const clear = () => (setF(NO_INV_FILTER), setMinTxt(""), setMaxTxt(""));
 	return (
 		<div className="pane fill">
 			{err && <div className="err">{err}</div>}
 			{tables.error ? <Err error={tables.error} /> : null}
 			{tables.loading && <div className="dim small">{tr("lasa telpu tabulas…")}</div>}
 			{tables.data && tables.data.length === 0 && <Empty title={tr("no data")}>{tr("Īpašuma dokumentos telpu eksplikācija nav atrasta.")}</Empty>}
+			{total > 0 && (
+				<div className="plan-bar inv-bar">
+					<input type="search" className="plan-find" value={f.text} placeholder={tr("Meklēt telpu pēc Nr. vai nosaukuma")} onChange={(e) => setF({ ...f, text: e.target.value })} />
+					<select value={f.floor} title={tr("Stāvs")} onChange={(e) => setF({ ...f, floor: e.target.value })}>
+						<option value="">{tr("Visi stāvi")}</option>
+						{floors.map((x) => (
+							<option key={x} value={x}>{tr("{floor}. st.", { floor: x })}</option>
+						))}
+					</select>
+					<select value={f.page} title={tr("Lapa")} onChange={(e) => setF({ ...f, page: e.target.value })}>
+						<option value="">{tr("Visas lapas")}</option>
+						{pages.map((x) => (
+							<option key={x} value={x}>{tr("lpp. {page}", { page: x })}</option>
+						))}
+					</select>
+					<span className="small dim">{tr("Platība, m²")}</span>
+					<input className="area-box" inputMode="decimal" value={minTxt} placeholder={tr("no")} title={tr("Mazākā platība, m²")} onChange={(e) => (setMinTxt(e.target.value), setF({ ...f, minArea: areaBound(e.target.value) }))} />
+					<span className="small dim">–</span>
+					<input className="area-box" inputMode="decimal" value={maxTxt} placeholder={tr("līdz")} title={tr("Lielākā platība, m²")} onChange={(e) => (setMaxTxt(e.target.value), setF({ ...f, maxArea: areaBound(e.target.value) }))} />
+					{filtered && <button className="small ghost" onClick={clear}>{tr("Notīrīt filtru")}</button>}
+					<span className="dim small">{tr("{shown} / {total} telpas · {area} m²", { shown: shownRows.length, total, area: shownArea.toLocaleString(locale()) })}</span>
+				</div>
+			)}
 			{/* documents with every room deleted (taken out of the inventory) go last: they are one line each, not a table */}
 			{tables.data && [...tables.data].sort((a, b) => Number(isRemoved(a)) - Number(isRemoved(b))).map((t) => (
-				<InventoryView key={t.sourceId} t={t} projectId={projectId} onErr={setErr} />
+				<InventoryView key={t.sourceId} t={t} projectId={projectId} onErr={setErr} filter={f} sort={s} onSort={setS} />
 			))}
 		</div>
 	);
@@ -339,8 +416,11 @@ function Inventory({ projectId }: { projectId: string }) {
 /** A document whose rooms were all deleted: it is not a room table after all, so it is out of the inventory until restored. */
 const isRemoved = (t: InventoryTable) => t.state === "labots" && t.rows.length === 0;
 
-function InventoryView({ t, projectId, onErr }: { t: InventoryTable; projectId: string; onErr: (e: string) => void }) {
+function InventoryView({ t, projectId, onErr, filter, sort, onSort }: { t: InventoryTable; projectId: string; onErr: (e: string) => void; filter: InvFilter; sort: ColSort<InvCol>; onSort: (s: ColSort<InvCol>) => void }) {
 	const sum = Math.round(t.rows.reduce((s, r) => s + r.area, 0) * 100) / 100;
+	// the rows on screen: ticking, shift-ranges and "select all" work on these, so a filter never ticks a hidden room
+	const rows = sortInv(filterInv(t.rows, filter), sort);
+	const filtered = isInvFiltered(filter);
 	// the rooms ticked for deleting (by row id); a shift-click ticks the run between two rows
 	const [sel, setSel] = useState<Set<string>>(new Set());
 	const [anchor, setAnchor] = useState<string | null>(null);
@@ -350,13 +430,13 @@ function InventoryView({ t, projectId, onErr }: { t: InventoryTable; projectId: 
 		const ids = new Set(t.rows.map((r) => r.id));
 		setSel((p) => (p.size && [...p].some((x) => !ids.has(x)) ? new Set([...p].filter((x) => ids.has(x))) : p));
 	}, [t.rows]);
-	const allOn = t.rows.length > 0 && t.rows.every((r) => sel.has(r.id));
+	const allOn = rows.length > 0 && rows.every((r) => sel.has(r.id));
 	const tick = (id: string, on: boolean, range: boolean) => {
 		const next = new Set(sel);
 		const ids = range && anchor ? (() => {
-			const a = t.rows.findIndex((r) => r.id === anchor);
-			const b = t.rows.findIndex((r) => r.id === id);
-			return a < 0 || b < 0 ? [id] : t.rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((r) => r.id);
+			const a = rows.findIndex((r) => r.id === anchor);
+			const b = rows.findIndex((r) => r.id === id);
+			return a < 0 || b < 0 ? [id] : rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((r) => r.id);
 		})() : [id];
 		for (const x of ids) on ? next.add(x) : next.delete(x);
 		setSel(next);
@@ -399,7 +479,8 @@ function InventoryView({ t, projectId, onErr }: { t: InventoryTable; projectId: 
 			<div className="row">
 				<b>{t.title}</b>
 				<span className="dim small">
-					{tr("{v} telpas · {v2} m²", { v: t.rows.length, v2: sum.toLocaleString(locale()) })}</span>
+					{tr("{v} telpas · {v2} m²", { v: t.rows.length, v2: sum.toLocaleString(locale()) })}
+					{filtered && tr(" · redzamas {n}", { n: rows.length })}</span>
 				{t.totals.map((x) => (
 					<Badge key={`${x.group ?? ""}/${x.floor}`} tone={x.ok ? "ok" : "bad"} title={tr("dokumentā {stated}, rindu summa {sum}", { stated: x.stated, sum: x.sum })}>
 						{x.group ? tr("{group}. gr.", { group: x.group }) : x.floor === "*" ? tr("kopā") : tr("{floor}. st.", { floor: x.floor })} {x.ok ? "✓" : `${x.sum} ≠ ${x.stated}`}
@@ -435,22 +516,35 @@ function InventoryView({ t, projectId, onErr }: { t: InventoryTable; projectId: 
 					<button className="small ghost" onClick={() => setSel(new Set())}>{tr("Noņemt atlasi")}</button>
 				</div>
 			)}
+			{filtered && rows.length === 0 ? (
+				<div className="dim small">{tr("Neviena telpa neatbilst filtram")}</div>
+			) : (
 			<table>
 				<thead>
 					<tr>
 						<th style={{ width: 24 }}>
-							<input type="checkbox" checked={allOn} disabled={!t.rows.length} title={tr("Atlasīt visas")} onChange={(e) => setSel(e.target.checked ? new Set(t.rows.map((r) => r.id)) : new Set())} />
+							<input
+								type="checkbox"
+								checked={allOn}
+								disabled={!rows.length}
+								title={filtered ? tr("Atlasīt visas redzamās") : tr("Atlasīt visas")}
+								onChange={(e) => {
+									const next = new Set(sel);
+									for (const r of rows) e.target.checked ? next.add(r.id) : next.delete(r.id);
+									setSel(next);
+								}}
+							/>
 						</th>
-						<th>{tr("Stāvs")}</th>
-						<th>{tr("Nr.")}</th>
-						<th>{tr("Nosaukums")}</th>
-						<th style={{ textAlign: "right" }}>{tr("Platība, m²")}</th>
-						<th style={{ textAlign: "right" }}>{tr("Augstums")}</th>
-						<th>{tr("Lapa")}</th>
+						<SortTh col="floor" s={sort} set={onSort}>{tr("Stāvs")}</SortTh>
+						<SortTh col="no" s={sort} set={onSort}>{tr("Nr.")}</SortTh>
+						<SortTh col="name" s={sort} set={onSort}>{tr("Nosaukums")}</SortTh>
+						<SortTh col="area" s={sort} set={onSort} downFirst={["area", "height"]} right>{tr("Platība, m²")}</SortTh>
+						<SortTh col="height" s={sort} set={onSort} downFirst={["area", "height"]} right>{tr("Augstums")}</SortTh>
+						<SortTh col="page" s={sort} set={onSort}>{tr("Lapa")}</SortTh>
 					</tr>
 				</thead>
 				<tbody>
-					{t.rows.map((r) => (
+					{rows.map((r) => (
 						<tr key={r.id} className={`click ${sel.has(r.id) ? "sel" : ""}`} onClick={() => (ui.show({ kind: "source", sourceId: t.sourceId, page: r.page }), commentSubject.pick({ thing: "room", no: r.no, floor: String(r.floor) }, `telpa ${r.no}`))}>
 							<td onClick={(e) => e.stopPropagation()}>
 								<input type="checkbox" checked={sel.has(r.id)} onChange={() => undefined} onClick={(e) => tick(r.id, !sel.has(r.id), e.shiftKey)} />
@@ -465,6 +559,7 @@ function InventoryView({ t, projectId, onErr }: { t: InventoryTable; projectId: 
 					))}
 				</tbody>
 			</table>
+			)}
 			{t.unread.length > 0 && (
 				<div className="err">
 					{tr("Nenolasītas rindas ({v}):", { v: t.unread.length })}{t.unread.map((u, i) => (
