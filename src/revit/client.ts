@@ -71,9 +71,14 @@ export function resolveRevitLaunch(settings: { revitServerJs: string | null; rev
 	return bundledRevitLaunch() ?? defaultRevitLaunch();
 }
 
+/** The app's agents send code to the add-in's sandbox (revit-mcp send_code_to_revit.ts sandboxedByLauncher). Since 2026-12-07 the Revit MCP server runs
+ *  send_code_to_revit with the full Revit API unless its launcher sets this, so Claude Code / Codex on the standard install keep export, print, save and files;
+ *  the app sets it on every server it starts. The app's own fixed snippets keep run_app_snippet. */
+export const REVIT_SANDBOX_ENV = { REVIT_MCP_SANDBOX: "1" } as const;
+
 /** The MCP launch spec (for the agent run and for the app's own client). */
 export function launchSpec(l: RevitLaunch, electronNode: string): { command: string; args: string[]; env: Record<string, string> } {
-	return l.node ? { command: l.node, args: [l.serverJs], env: {} } : { command: electronNode, args: [l.serverJs], env: { ELECTRON_RUN_AS_NODE: "1" } };
+	return l.node ? { command: l.node, args: [l.serverJs], env: { ...REVIT_SANDBOX_ENV } } : { command: electronNode, args: [l.serverJs], env: { ELECTRON_RUN_AS_NODE: "1", ...REVIT_SANDBOX_ENV } };
 }
 
 /** What the user and the agent are told when the Revit add-in does not know a command: seen 2026-11-30 after an update made while Revit was open (Revit keeps

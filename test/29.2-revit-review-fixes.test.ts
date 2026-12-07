@@ -17,7 +17,7 @@ import { EDIT_SNIPPETS, REVIT_EDIT_READ, REVIT_EDIT_WORK, revitEditTools } from 
 import { REVIT_RULES } from "../src/agent/tools/revit.ts";
 import { revitLevelsFor } from "../src/agent/tools/revit-levels.ts";
 import { appLevels } from "../src/agent/tools/defs.ts";
-import { addinTooOld, ADDIN_TOO_OLD } from "../src/revit/client.ts";
+import { addinTooOld, ADDIN_TOO_OLD, launchSpec } from "../src/revit/client.ts";
 import { APP_SNIPPET_TOOL, EXPORT_SNIPPETS, runSnippet, unknownTool, writeInvArea } from "../src/revit/exports.ts";
 import { onWorkCopy, workDir } from "../src/revit/revision.ts";
 import { ProjectStore } from "../src/core/store.ts";
@@ -127,9 +127,13 @@ test("1, 4. the add-in's own sandbox and wall arithmetic (revit-mcp tests/pure)"
 	assert.match(out, /ok {4}across: a move along the wall is dropped/);
 });
 
-test("1. the add-in sources: code is sandboxed unless the server says trusted; only run_app_snippet says so", { skip: existsSync(revitMcp) ? false : "needs D:\\Code\\BIM\\revit-mcp" }, () => {
+test("1. the add-in sources: code is sandboxed unless the server says trusted; send_code_to_revit is sandboxed when the launcher sets REVIT_MCP_SANDBOX (the app always does)", { skip: existsSync(revitMcp) ? false : "needs D:\\Code\\BIM\\revit-mcp" }, () => {
 	const read = (p: string) => readFileSync(join(revitMcp, p), "utf8");
-	assert.match(read("server/src/tools/send_code_to_revit.ts"), /sendCode\(args, false\)/);
+	const send = read("server/src/tools/send_code_to_revit.ts");
+	// since 2026-12-07: trusted only when the launcher did not ask for the sandbox (revit/client.ts launchSpec sets REVIT_MCP_SANDBOX=1 for the app's agents)
+	assert.match(send, /sendCode\(args, !sandboxed\)/);
+	assert.match(send, /env\.REVIT_MCP_SANDBOX/);
+	assert.equal(launchSpec({ serverJs: "x.js", node: "node.exe", source: "iekļauts" }, "e.exe").env.REVIT_MCP_SANDBOX, "1");
 	assert.match(read("server/src/tools/run_app_snippet.ts"), /sendCode\(args, true\)/);
 	const handler = read("commandset/Commands/ExecuteDynamicCode/ExecuteCodeEventHandler.cs");
 	assert.match(handler, /Compile\(_generatedCode, !_trusted\)/);
