@@ -54,6 +54,7 @@ import { sendIssues } from "./handlers/routines.js";
 import { officeFolder } from "../agent/app-issues-office.js";
 import { PageRenderer } from "./offscreen.js";
 import { RoutineService } from "./routines-scheduler.js";
+import { WaitService } from "./waits-scheduler.js";
 import { AsanaWorkerService } from "./asana-worker.js";
 import { SearchIndexer } from "../search/manager.js";
 import { VoiceService } from "../voice/manager.js";
@@ -297,6 +298,7 @@ try {
 // the Asana worker (made below, once the session exists): an Asana run's own Auto setting and its "no click on the own task" are asked of it
 let asanaWorker: AsanaWorkerService | null = null;
 const session = new AgentSession({
+	onWaits: (projectId) => emit("data.changed", { projectId, what: ["routines"] }),
 	autoFor: (threadId) => asanaWorker?.autoFor(threadId),
 	freeCall: (threadId, tool, args) => asanaWorker?.freeCall(threadId, tool, args) ?? false,
 	runtime: pi,
@@ -490,6 +492,8 @@ const routines = new RoutineService({
 	changed: (projectId, what) => emit("data.changed", { projectId, what }),
 	log,
 });
+// the agents' own waits (check_back): the same rule as routines, only while the app runs
+const waits = new WaitService({ appDir, session, changed: (projectId, what) => emit("data.changed", { projectId, what }), log });
 // Asana (Iestatījumi → Asana → Savienojums, Grafiks → Asana): the bot's tasks of this PC, an hourly look, the windows, the start-up look; the same service answers the pages
 asanaWorker = new AsanaWorkerService({
 	appDir,
@@ -516,6 +520,7 @@ const appSettingsHost = createAppSettingsHost({
 });
 const handlers = createHandlers({
 	routines,
+	waits,
 	asana,
 	appSettings: appSettingsHost,
 	search: searchIndex,
@@ -567,7 +572,11 @@ const handlers = createHandlers({
 });
 registerIpc(handlers, log);
 routines.start();
-app.on("will-quit", () => routines.stop());
+waits.start();
+app.on("will-quit", () => {
+	routines.stop();
+	waits.stop();
+});
 asana.start();
 app.on("will-quit", () => asana.stop());
 // projektesana://asana/check: a link (an Asana rule's message, a desktop shortcut) asks for a look now. Registered only for the installed app.

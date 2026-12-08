@@ -23,6 +23,10 @@ export interface Thread {
 	runs: number;
 	/** pinned by the user: listed first in its agent's threads */
 	pinned?: boolean;
+	/** a group room: the agents in it, the first one its lead (`agent` is that first one) */
+	members?: string[];
+	/** closed by the app because its task was answered (not by the user): the next task to this agent opens it again */
+	done?: boolean;
 	/** how many messages of the assistant came after the last time the user had this thread open; absent = none */
 	unread?: number;
 }
@@ -46,7 +50,9 @@ export interface StartInput {
 	attachments?: ChatAttachment[];
 	wave?: string;
 	/** `app`: the app started it for the user while he may be away (a routine, an Asana task): no question cards, no desktop notice, otherwise as the user's own */
-	cause: { by: "user" } | { by: "app" } | { by: "message"; ids: string[] };
+	/** a group room: the member that speaks in this run */
+	as?: string;
+	cause: { by: "user" } | { by: "app"; level?: "run" | "confirm" } | { by: "message"; ids: string[] };
 }
 
 export interface QueueItem {

@@ -10,7 +10,8 @@
 //   - an occurrence starts once: the cursor (the last occurrence dealt with) is saved BEFORE the run starts, so a crash, a second tick or a
 //     restart never starts the same occurrence twice;
 //   - a run that cannot start (the agent is busy, no sign-in) is tried again each minute for an hour, then it is closed as failed.
-// Left out: the interval and one-time schedules, webhooks, checks that run before a turn, the lease and restore-from-backup marks of the
+// One-time and interval schedules are "@once …" and "@every …" in the same field (core/cron.ts).
+// Left out: webhooks, checks that run before a turn, the lease and restore-from-backup marks of the
 // ledger (one process writes these files here), cloud runners.
 //
 // Where a routine lives: <project data folder>\routines.json, or <app data>\routines.json for one with no project. Writes go through
@@ -74,15 +75,15 @@ export interface RoutineDraft {
 const MODES: readonly RoutineTaskMode[] = ["none", "task", "task-result"];
 
 /** The timing as words or a cron expression → a checked expression, its zone and its sentence; a refusal is a Latvian sentence. */
-export function readTiming(when: string, tzIn?: string): { cron: string; tz: string; text: string; next: number[]; words?: string } {
+export function readTiming(when: string, tzIn?: string, now = Date.now()): { cron: string; tz: string; text: string; next: number[]; words?: string } {
 	const tz = tzIn?.trim() || DEFAULT_TZ;
 	if (!validTz(tz)) throw new Error(`Laika josla nav pazīstama: ${tz} (piem. Europe/Riga).`);
-	const w = cronFromWords(when);
+	const w = cronFromWords(when, now, tz);
 	if (!w.ok) throw new Error(w.error);
 	const p = parseCron(w.cron);
 	if (!p.ok) throw new Error(p.error);
-	const next = nextRuns(p.cron, tz, Date.now(), 3);
-	if (!next.length) throw new Error("Šī izteiksme nekad neiestājas (piem. 30. februāris).");
+	const next = nextRuns(p.cron, tz, now, 3);
+	if (!next.length) throw new Error(p.cron.once ? "Šis laiks jau ir pagājis." : "Šī izteiksme nekad neiestājas (piem. 30. februāris).");
 	const typed = when.trim().replace(/\s+/g, " ");
 	return { cron: w.cron, tz, text: describeCron(w.cron, tz), next, ...(typed !== w.cron ? { words: typed.slice(0, 200) } : {}) };
 }
@@ -94,7 +95,7 @@ export function newRoutine(d: RoutineDraft, by: string, known: readonly string[]
 	if (!known.includes(d.agent)) throw new Error(`Nav aģenta ${d.agent}.`);
 	const instruction = d.instruction.trim();
 	if (instruction.length < 5 || instruction.length > 4000) throw new Error("Norādījums: 5–4000 zīmes.");
-	const t = readTiming(d.when, d.tz);
+	const t = readTiming(d.when, d.tz, now);
 	const taskMode = d.taskMode ?? "none";
 	if (!MODES.includes(taskMode)) throw new Error("Uzdevuma režīms: none, task vai task-result.");
 	const agentMade = by !== "user";
@@ -118,7 +119,10 @@ export function newRoutine(d: RoutineDraft, by: string, known: readonly string[]
 
 /** Applies an edit of the user to a routine: the same checks as a new one, the cursor moved to now when the timing changed (the old time is not caught up). */
 export function editRoutine(r: Routine, d: RoutineDraft, known: readonly string[], now = Date.now()): Routine {
-	const fresh = newRoutine(d, "user", known, now);
+	// the timing box left as it was keeps the schedule: "rīt 9:00" is not read again against a new today, and a one-time run that is over can still be renamed
+	const same = d.when.trim() === (r.words ?? r.cron) && (d.tz?.trim() || DEFAULT_TZ) === r.tz;
+	const read = newRoutine(same ? { ...d, when: "0 0 * * *" } : d, "user", known, now);
+	const fresh = same ? { ...read, cron: r.cron, words: r.words } : read;
 	const timingChanged = fresh.cron !== r.cron || fresh.tz !== r.tz;
 	return { ...r, name: fresh.name, agent: fresh.agent, instruction: fresh.instruction, cron: fresh.cron, tz: fresh.tz, words: fresh.words, taskMode: fresh.taskMode, proposed: false, cursor: timingChanged ? new Date(now).toISOString() : r.cursor };
 }

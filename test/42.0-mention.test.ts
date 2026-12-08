@@ -92,3 +92,26 @@ test("a message that starts with a tag still goes to that agent; @lead is one", 
 	assert.deepEqual(parseMention("@lead kā iet", specs), { agent: "lead", text: "kā iet" });
 	assert.equal(parseMention("@inzeniertikli kā iet", specs), null);
 });
+
+test("slash: a command only where it may stand; the named skill's text is what the agent is given", async () => {
+	const { parseSlash, slashQueryAt } = await import("../src/shared/slash.ts");
+	const { slashNote } = await import("../src/agent/slash-skill.ts");
+	const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	assert.deepEqual(parseSlash("/revit-grids 1. stāvam"), { name: "revit-grids", rest: "1. stāvam" });
+	assert.deepEqual(parseSlash("@ar /skill revit-grids"), { name: "revit-grids", rest: "" });
+	assert.equal(parseSlash("ātrums m/s"), null);
+	assert.equal(parseSlash("/mnt/data/x"), null);
+	assert.deepEqual(slashQueryAt("/rev", 4), { start: 0, query: "rev" });
+	assert.equal(slashQueryAt("skaties /rev", 12), null);
+
+	const synced = mkdtempSync(join(tmpdir(), "skills-"));
+	mkdirSync(join(synced, "revit-grids"));
+	writeFileSync(join(synced, "revit-grids", "SKILL.md"), "---\nname: revit-grids\ndescription: asis\n---\nSOLIS-VIENS");
+	const hit = slashNote("/revit-grids uzliec asis", synced, join(synced, "none"));
+	assert.equal(hit?.name, "revit-grids");
+	assert.match(hit!.note, /SOLIS-VIENS/);
+	assert.equal(slashNote("/nav-tadas", synced, join(synced, "none")), null);
+	assert.match(slashNote("/learn par asīm", synced, join(synced, "none"))!.note, /draft_skill/);
+});

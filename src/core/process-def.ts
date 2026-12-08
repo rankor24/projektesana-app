@@ -137,7 +137,7 @@ export function stageCard(stage: Stage): string {
  *  to the lead, to other specialists or to a lane. The checks inside the tools stay the hard rule. */
 export const PROCESS_TOOLS_OF: Readonly<Record<string, readonly string[]>> = {
 	// agent_configure (tools/fleet.ts): BPV edits the fleet's settings, one agent per call, the user confirming the batch (level confirm: bpv needs maxLevel confirm)
-	bpv: ["process_request_gate", "process_skip_stage", "process_set_profile", "process_change_impact", "agent_configure"],
+	bpv: ["process_request_gate", "process_skip_stage", "process_set_profile", "process_change_impact", "agent_configure", "agent_create", "agent_delete"],
 	eks: ["process_request_gate", "process_review_done", "process_review_scope"],
 };
 export const PROCESS_OWN_TOOLS: ReadonlySet<string> = new Set(Object.values(PROCESS_TOOLS_OF).flat());

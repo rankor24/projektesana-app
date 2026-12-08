@@ -6,6 +6,8 @@ import type { AgentSpec } from "../shared/agent-types.js";
 import { estimateTextTokens } from "./context.js";
 import { mailDeclarations } from "./mail.js";
 import { taskDeclarations } from "./task-tools.js";
+import { waitDeclarations } from "./wait-tools.js";
+import { secondOpinionDeclarations } from "./second-opinion.js";
 import { BPV_ID } from "../shared/departments.js";
 import { PROCESS_OWN_TOOLS } from "../core/process-def.js";
 import { MAIN_TOOL_LEVELS, ownTools, subagentDeclarations } from "./subagents.js";
@@ -36,5 +38,5 @@ export function declarationTokens(spec: AgentSpec | null): number {
 	const levelOf = makeLevelOf(MAIN_TOOL_LEVELS, appLevels(), REVIT_LEVELS);
 	const mine = new Set(ownTools(offered(appDeclarations().map((d) => d.name), levelOf), levelOf, new Set(), spec));
 	// report_answer is every agent's; assign_task and escalate are BPV's (a department's lead has them too: counted when its settings are saved, not here)
-	return estimateTextTokens(JSON.stringify([...appDeclarations().filter((d) => mine.has(d.name)), ...mailDeclarations(), ...taskDeclarations(spec.id === BPV_ID)]));
+	return estimateTextTokens(JSON.stringify([...appDeclarations().filter((d) => mine.has(d.name)), ...mailDeclarations(), ...taskDeclarations(spec.id === BPV_ID), ...waitDeclarations(), ...secondOpinionDeclarations()]));
 }

@@ -221,11 +221,12 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		"doc": "Every thread of the project, newest first."
 	},
 	"threads.open": {
-		"sig": "(projectId: string | null, agent: string, title?: string) => Thread",
+		"sig": "(projectId: string | null, agent: string, title?: string, members?: string[]) => Thread",
 		"params": [
 			"projectId",
 			"agent",
-			"title"
+			"title",
+			"members"
 		],
 		"doc": "A new thread with an agent: \"lead\" or a specialist's id. The title defaults to the specialist's name."
 	},
@@ -1644,6 +1645,19 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 			"to"
 		],
 		"doc": "the days a project's routines (and the whole app's) run, from \"from\" to \"to\", for the calendar"
+	},
+	"routines.waits": {
+		"sig": "(projectId: string | null) => WaitRow[]",
+		"params": [
+			"projectId"
+		],
+		"doc": "the open waits of the agents (check_back), of this project and of conversations with no project"
+	},
+	"routines.cancelWait": {
+		"sig": "(waitId: string) => void",
+		"params": [
+			"waitId"
+		]
 	},
 	"asana.status": {
 		"sig": "() => AsanaStatus",

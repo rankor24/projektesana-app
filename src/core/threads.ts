@@ -47,7 +47,7 @@ function atomicWrite(file: string, body: string) {
 	renameSync(tmp, file);
 }
 
-type Patch = Partial<Pick<Thread, "state" | "title" | "wave" | "lastAt" | "runs" | "pinned">> & { seen?: true };
+type Patch = Partial<Pick<Thread, "state" | "title" | "wave" | "lastAt" | "runs" | "pinned" | "done">> & { seen?: true };
 type Filter = { agent?: string; open?: boolean };
 
 /** The threads as the files keep them: the old store, now the fallback and the source of the one-time copy into the database. */
@@ -253,9 +253,9 @@ export class ThreadStore {
 		this.mode = null;
 	}
 
-	create(i: { projectId: string | null; agent: string; title: string; topic?: string | null; startedBy: string }, seed?: (chatFile: string) => void): Thread {
+	create(i: { projectId: string | null; agent: string; title: string; topic?: string | null; startedBy: string; members?: string[] }, seed?: (chatFile: string) => void): Thread {
 		const now = new Date().toISOString();
-		const t: Thread = { id: newId("th"), projectId: i.projectId, agent: i.agent, title: i.title, topic: i.topic ?? null, state: "idle", startedBy: i.startedBy, wave: null, createdAt: now, lastAt: now, runs: 0 };
+		const t: Thread = { id: newId("th"), projectId: i.projectId, agent: i.agent, title: i.title, topic: i.topic ?? null, state: "idle", startedBy: i.startedBy, ...(i.members ? { members: i.members } : {}), wave: null, createdAt: now, lastAt: now, runs: 0 };
 		this.writer().insert(t, seed);
 		return t;
 	}

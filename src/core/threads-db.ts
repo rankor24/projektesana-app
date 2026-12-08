@@ -240,6 +240,12 @@ export function migrate(db: DatabaseSync): void {
 		db.exec("ALTER TABLE threads ADD COLUMN seen_msg INTEGER NOT NULL DEFAULT 0");
 		db.exec("UPDATE threads SET seen_msg = COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.thread_id = threads.id), 0)");
 	}
+	// looked for, not inferred from the number, like `pinned` above: closed by the app because its task was done
+	const hasDone = (db.prepare("PRAGMA table_info(threads)").all() as { name: string }[]).some((c) => c.name === "done");
+	if (!hasDone) db.exec("ALTER TABLE threads ADD COLUMN done INTEGER NOT NULL DEFAULT 0");
+	// a group room's members, as a JSON list; NULL for an ordinary conversation
+	const hasMembers = (db.prepare("PRAGMA table_info(threads)").all() as { name: string }[]).some((c) => c.name === "members");
+	if (!hasMembers) db.exec("ALTER TABLE threads ADD COLUMN members TEXT");
 	if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
@@ -315,10 +321,12 @@ interface ThreadRow {
 	last_at: string;
 	runs: number;
 	pinned?: number;
+	done?: number;
+	members?: string | null;
 	/** the assistant's messages after the seen mark (counted by the query, not stored) */
 	unread?: number;
 }
-const toThread = (r: ThreadRow): Thread => ({ id: r.id, projectId: r.project_id, agent: r.agent, title: r.title, topic: r.topic, state: r.state as Thread["state"], startedBy: r.started_by, wave: r.wave, createdAt: r.created_at, lastAt: r.last_at, runs: Number(r.runs), ...(Number(r.pinned) === 1 ? { pinned: true } : {}), ...(Number(r.unread) > 0 ? { unread: Number(r.unread) } : {}) });
+const toThread = (r: ThreadRow): Thread => ({ id: r.id, projectId: r.project_id, agent: r.agent, title: r.title, topic: r.topic, state: r.state as Thread["state"], startedBy: r.started_by, wave: r.wave, createdAt: r.created_at, lastAt: r.last_at, runs: Number(r.runs), ...(Number(r.pinned) === 1 ? { pinned: true } : {}), ...(Number(r.done) === 1 ? { done: true } : {}), ...(r.members ? { members: JSON.parse(r.members) as string[] } : {}), ...(Number(r.unread) > 0 ? { unread: Number(r.unread) } : {}) });
 
 /** The thread columns and the count of unread messages: what the assistant wrote after the message the user last had open (compaction notes and the user's own lines do not count). */
 const THREAD_SELECT = "SELECT t.*, (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.id > t.seen_msg AND m.role = 'assistant' AND m.kind = 'text') AS unread FROM threads t";
@@ -420,7 +428,7 @@ export class ThreadsDb {
 	// ---- the thread store's operations ----
 
 	private insertThreadRow(t: Thread): boolean {
-		const r = this.stmt("INSERT OR IGNORE INTO threads (id, project_id, agent, title, topic, state, started_by, wave, created_at, last_at, runs, pinned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(t.id, t.projectId, t.agent, t.title, t.topic, t.state, t.startedBy, t.wave, t.createdAt, t.lastAt, t.runs, t.pinned ? 1 : 0);
+		const r = this.stmt("INSERT OR IGNORE INTO threads (id, project_id, agent, title, topic, state, started_by, wave, created_at, last_at, runs, pinned, done, members) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(t.id, t.projectId, t.agent, t.title, t.topic, t.state, t.startedBy, t.wave, t.createdAt, t.lastAt, t.runs, t.pinned ? 1 : 0, t.done ? 1 : 0, t.members ? JSON.stringify(t.members) : null);
 		return Number(r.changes) > 0;
 	}
 
@@ -470,14 +478,14 @@ export class ThreadsDb {
 	}
 
 	/** `seen: true` moves the seen mark to the newest message (the user has the conversation open). */
-	patch(id: string, p: Partial<Pick<Thread, "state" | "title" | "wave" | "lastAt" | "runs" | "pinned">> & { seen?: true }): Thread | null {
+	patch(id: string, p: Partial<Pick<Thread, "state" | "title" | "wave" | "lastAt" | "runs" | "pinned" | "done">> & { seen?: true }): Thread | null {
 		const set: string[] = [];
 		const args: (string | number | null)[] = [];
-		const col = { state: "state", title: "title", wave: "wave", lastAt: "last_at", runs: "runs", pinned: "pinned" } as const;
+		const col = { state: "state", title: "title", wave: "wave", lastAt: "last_at", runs: "runs", pinned: "pinned", done: "done" } as const;
 		for (const k of Object.keys(col) as (keyof typeof col)[]) {
 			if (p[k] === undefined) continue;
 			set.push(`${col[k]} = ?`);
-			args.push(k === "pinned" ? (p.pinned ? 1 : 0) : (p[k] as string | number | null));
+			args.push(k === "pinned" || k === "done" ? (p[k] ? 1 : 0) : (p[k] as string | number | null));
 		}
 		if (set.length) this.db.prepare(`UPDATE threads SET ${set.join(", ")} WHERE id = ?`).run(...args, id);
 		if (p.seen) this.markSeen(id);

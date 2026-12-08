@@ -5,7 +5,7 @@
 // for the whole app. Ported in idea from OpenMausBot's Automations → Schedule (docs/routine-schedules.md): preview with the next three
 // dates, Pause, Run now, a log of runs with Missed rows.
 import { useEffect, useState } from "react";
-import type { RoutineInput, RoutinePreview, RoutineRow, RoutineRunRow, RoutineTaskMode } from "../../shared/routine-types";
+import type { RoutineInput, RoutinePreview, RoutineRow, RoutineRunRow, RoutineTaskMode, WaitRow } from "../../shared/routine-types";
 import { call, errText } from "../bridge";
 import { ui } from "../state";
 import { Badge, Empty, Err, useLoad } from "../ui";
@@ -28,6 +28,7 @@ export function Routines({ projectId }: { projectId: string | null }) {
 	const scope = wholeApp ? null : projectId;
 	const rows = useLoad<RoutineRow[]>(() => call("routines.list", scope), [scope]);
 	const agents = useLoad(() => call("agents.list"), []);
+	const waits = useLoad<WaitRow[]>(() => call("routines.waits", scope), [scope]);
 	const [form, setForm] = useState<RoutineInput | null>(null);
 	const [err, setErr] = useState<string | null>(null);
 	const act = (p: Promise<unknown>) => p.then(() => (setErr(null), rows.reload())).catch((e) => setErr(errText(e)));
@@ -53,6 +54,22 @@ export function Routines({ projectId }: { projectId: string | null }) {
 					onCancel={() => setForm(null)}
 					onSaved={() => (setForm(null), rows.reload())}
 				/>
+			)}
+			{(waits.data ?? []).length > 0 && (
+				<div className="text-page routine">
+					<b>⏳ {tr("Aģenti gaida")}</b>
+					<div className="dim small">{tr("Aģents pats ielika atgriezties savā sarunā. Atcelt vari tikai tu vai viņš.")}</div>
+					{(waits.data ?? []).map((w) => (
+						<div key={w.id} className="row small routine-run">
+							<Badge tone="info">{names.get(w.agent) ?? w.agent}</Badge>
+							<span>{w.what}</span>
+							{w.until && <span className="dim">{tr("gaida līdz {t}", { t: w.until })}</span>}
+							<span className="dim grow">{w.note}</span>
+							<button className="small ghost" onClick={() => ui.selectThread(w.threadId)}>{tr("sarunā")}</button>
+							<button className="small ghost danger" onClick={() => void call("routines.cancelWait", w.id).then(() => waits.reload()).catch((e) => setErr(errText(e)))}>{tr("Atcelt")}</button>
+						</div>
+					))}
+				</div>
 			)}
 			{!rows.loading && (rows.data ?? []).length === 0 && !form && <Empty title={tr("no data")}>{wholeApp ? tr("Visas lietotnes rutīnu vēl nav.") : tr("Šajā projektā rutīnu vēl nav.")}</Empty>}
 			{(rows.data ?? []).map((r) => (
@@ -153,7 +170,7 @@ function RoutineForm({ value, projectId, agents, onCancel, onSaved }: { value: R
 			</div>
 			<textarea rows={3} placeholder={tr("Ko aģentam darīt (viņš to saņem kā ziņu)")} value={v.instruction} onChange={(e) => setV({ ...v, instruction: e.target.value })} />
 			<div className="row">
-				<input className="grow" placeholder={tr("Kad: vārdiem («katru pirmdienu 9:00», «darba dienās 8:30», «katra mēneša 1. datumā 9:00») vai cron")} value={v.when} onChange={(e) => setV({ ...v, when: e.target.value })} />
+				<input className="grow" placeholder={tr("Kad: vārdiem («katru pirmdienu 9:00», «darba dienās 8:30», «rīt 9:00», «pēc 2 stundām», «ik pēc 3 dienām 9:00») vai cron")} value={v.when} onChange={(e) => setV({ ...v, when: e.target.value })} />
 				<input style={{ width: 150 }} placeholder="Europe/Riga" value={v.tz ?? ""} onChange={(e) => setV({ ...v, tz: e.target.value })} title={tr("Laika josla (IANA)")} />
 			</div>
 			{preview && (

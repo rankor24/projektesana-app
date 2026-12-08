@@ -12,6 +12,7 @@
 // Departments: BPV is in charge of every department but Kvalitāte (`bpvManages`); a department's `lead` (shared/departments.ts) is in charge of that department only.
 import { BPV_ID, KVALITATE_ID, bpvManages, departmentOf, type Department, type ReachSpec } from "../shared/departments.js";
 import type { Message } from "../shared/message-types.js";
+import { answered, pendingOf } from "./messages.js";
 import { EKS } from "./process-def.js";
 
 type Spec = Pick<ReachSpec, "id" | "department">;
@@ -85,9 +86,18 @@ export const threadPrefix = (stage: string, agentId: string): string => `${stage
 export const taskThreadTitle = (stage: string, agentId: string, taskId: string): string => `${threadPrefix(stage, agentId)}${taskId}`;
 
 /** The standing thread of this agent for this stage among `threads` (the agent's, not closed): the newest whose title starts with the prefix. */
-export function standingThread<T extends { id: string; agent: string; title: string; state: string }>(threads: readonly T[], stage: string, agentId: string): T | undefined {
+export function standingThread<T extends { id: string; agent: string; title: string; state: string; done?: boolean }>(threads: readonly T[], stage: string, agentId: string): T | undefined {
 	const prefix = threadPrefix(stage, agentId);
-	return threads.find((t) => t.agent === agentId && t.state !== "closed" && t.title.startsWith(prefix));
+	const mine = threads.filter((t) => t.agent === agentId && t.title.startsWith(prefix));
+	// an open one first; else one the app filed away when its task was done (one the user archived stays archived)
+	return mine.find((t) => t.state !== "closed") ?? mine.find((t) => t.done);
+}
+
+/** Is this a standing task thread whose work is over: a task was handed into it, none is open, and it waits for no answer of its own?
+ *  The app then archives it (OpenMausBot #8835). Never a pinned one, nor a conversation the user started. */
+export function finishedTaskThread(t: { id: string; title: string; startedBy: string; pinned?: boolean }, ms: readonly Message[]): boolean {
+	if (t.pinned || t.startedBy === "user" || !/^(S[1-7]|–) · \S+ · U-\d+$/.test(t.title)) return false;
+	return ms.some((m) => m.kind === "task" && m.toThread === t.id) && !openTaskIn(ms, t.id, answered) && pendingOf(t.id, ms).length === 0;
 }
 
 /** The next task id: U-1, U-2 … over the task ids the mailbox holds (an id another tool made is skipped, never reused). */

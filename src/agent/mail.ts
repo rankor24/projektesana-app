@@ -15,7 +15,7 @@ import type { Level } from "./tools/levels.js";
 import { mailTag } from "../shared/a2a.js";
 
 /** The two tools as the gate sees them. Sending mail changes nothing in the project; what the recipient then does goes through its own gate. */
-export const MAIL_TOOL_LEVELS: Record<string, Level> = { send_message: "run", close_topic: "run", report_answer: "run", assign_task: "run", escalate: "run", list_incidents: "read", retry_thread: "run" };
+export const MAIL_TOOL_LEVELS: Record<string, Level> = { send_message: "run", close_topic: "run", report_answer: "run", assign_task: "run", escalate: "run", list_incidents: "read", retry_thread: "run", check_back: "run", second_opinion: "run" };
 
 /** Three lines every agent's standing text carries (the lead's and a specialist's). */
 export const MAIL_RULES =
@@ -57,6 +57,8 @@ export interface MailDeps {
 	threadChanged?: (t: Thread) => void;
 	/** the open incidents of this run's project (core/incidents.ts); without it there are none to list */
 	incidents?: () => readonly IncidentView[];
+	/** where check_back keeps its waits (wait-tools.ts); without it the agent cannot wait */
+	waits?: { file: string; agentBusy: (projectId: string | null, agent: string) => boolean; changed: () => void };
 	/** the user's Retry, done by this run's agent: the same function (coordinator.retryIncident) with the same limits; throws the reason in Latvian when it is refused */
 	retryIncident?: (id: string) => { runId: string | null; queued: boolean };
 }

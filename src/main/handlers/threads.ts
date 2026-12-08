@@ -32,7 +32,7 @@ export async function titled(d: ThreadDeps, projectId: string | null, start: (on
 export function threadHandlers(d: ThreadDeps): Pick<Handlers, Extract<keyof Handlers, K>> {
 	return {
 		"threads.list": (projectId) => d.session.listThreads(projectId),
-		"threads.open": (projectId, agent, title) => d.session.openThread(projectId, agent, title),
+		"threads.open": (projectId, agent, title, members) => d.session.openThread(projectId, agent, title, members),
 		"threads.send": (threadId, projectId, text, focus, attachments) => titled(d, projectId, (onRunId) => d.session.sendToThread(threadId, projectId, text, focus, attachments ?? [], onRunId)),
 		// a message written while the agent answers: held by main, titled in the activity log only when it starts a run of its own (the coordinator asks for the title then)
 		"threads.hold": (threadId, projectId, text, focus, attachments) => d.session.holdTo(threadId, projectId, text, focus, attachments ?? []),

@@ -30,6 +30,8 @@ import { fixedTokens, knowledgeFor, standingFor } from "./agents.js";
 import { OfficeMemory } from "../core/office-memory.js";
 import { declarationTokens } from "./declarations.js";
 import { listSkills, officeSkillsDir } from "./skills.js";
+import { slashNote } from "./slash-skill.js";
+import { isGoal, roomPrompt } from "../shared/room.js";
 import { type FixRemark, readProcess, statusText } from "../core/process.js";
 import { EXPERT_META } from "../shared/expert-types.js";
 import { ProjectStore } from "../core/store.js";
@@ -56,6 +58,9 @@ import { autoFullText } from "./auto-full.js";
 import { agentMcpRun } from "./agent-mcp.js";
 import { EKS, LEADER, PROCESS_OWN_TOOLS, stageCard } from "../core/process-def.js";
 import { MAIL_TOOL_LEVELS, mailTools, type MailDeps } from "./mail.js";
+import { waitTools } from "./wait-tools.js";
+import { secondOpinionTool } from "./second-opinion.js";
+import { waitsFile } from "../core/waits.js";
 import { ASK_USER_RULE, NEXT_RULE, askUserTool } from "./ask-user.js";
 import { ASK_USER_TOOL, type AskQuestion } from "../shared/ask-question.js";
 import { chiefOf, taskTools } from "./task-tools.js";
@@ -185,7 +190,7 @@ export class ThreadRunner {
 	/** deferred toolset group IDs activated in each thread so later turns keep them active */
 	private activeToolsets = new Map<string, Set<string>>();
 
-	constructor(private d: SessionDeps & { threads: (projectId: string | null) => ThreadStore; locks: LockRegistry; mail?: (projectId: string | null) => Mailbox; failover?: Failover; /** the words a handoff to a paused agent is refused with (null = it may work) */ held?: (agent: string) => string | null; /** the open incidents of a project, and an agent's Retry of one (coordinator.ts) */ incidents?: (projectId: string | null) => IncidentView[]; retryIncident?: (id: string, by: { agent: string; projectId: string | null }) => { runId: string | null; queued: boolean } }) {}
+	constructor(private d: SessionDeps & { threads: (projectId: string | null) => ThreadStore; locks: LockRegistry; mail?: (projectId: string | null) => Mailbox; failover?: Failover; /** the words a handoff to a paused agent is refused with (null = it may work) */ held?: (agent: string) => string | null; /** the open incidents of a project, and an agent's Retry of one (coordinator.ts) */ incidents?: (projectId: string | null) => IncidentView[]; retryIncident?: (id: string, by: { agent: string; projectId: string | null }) => { runId: string | null; queued: boolean }; /** is this agent running or queued in this project (check_back's agent_idle) */ agentBusy?: (projectId: string | null, agent: string) => boolean }) {}
 
 	private store(thread: Thread): ThreadStore {
 		return this.d.threads(thread.projectId);
@@ -195,6 +200,8 @@ export class ThreadRunner {
 	 *  an empty assistant line would reach the model as an empty message when the conversation is seeded from the transcript. */
 	private remember(thread: Thread, role: "user" | "assistant", text: string, attachments?: ChatAttachmentRef[], more: { mail?: ChatMail[]; run?: RunRecord } = {}) {
 		const entry: ChatEntry = { role, text, at: new Date().toISOString(), ...(attachments?.length ? { attachments } : {}), ...(more.mail?.length ? { mail: more.mail } : {}), ...(more.run ? { run: more.run } : {}) };
+		// in a group room each answer says who gave it
+		if (thread.members && role === "assistant") entry.by = thread.agent;
 		if (text.trim() || attachments?.length) this.store(thread).append(thread.id, entry);
 	}
 
@@ -303,7 +310,17 @@ export class ThreadRunner {
 	}
 
 	/** The newest compaction summary in the transcript and the lines before the message being answered, for a conversation that is not in memory (restart, model change, a new session). */
+	private roomWords(thread: Thread, text: string, fromUser: boolean): string {
+		const all = this.store(thread).transcript(thread.id);
+		// the user's own message was just written: it is the words, not part of what was said before
+		const earlier = fromUser ? all.slice(0, -1) : all;
+		const asked = [...all].reverse().find((e) => e.role === "user");
+		return roomPrompt({ speaker: thread.agent, members: thread.members!, specs: this.d.agents?.() ?? DEFAULT_AGENTS, earlier, words: text.trim(), goal: isGoal(asked?.text ?? text) });
+	}
+
 	private transcriptSeed(thread: Thread): { summary: string | null; earlier: { role: string; text: string }[] } {
+		// a group room's history goes into the prompt, with the speakers' names (shared/room.ts)
+		if (thread.members) return { summary: null, earlier: [] };
 		return seedFromTranscript(this.store(thread).transcript(thread.id));
 	}
 
@@ -440,7 +457,8 @@ export class ThreadRunner {
 				const runDir = join(this.d.runsDir, runId);
 				mkdirSync(runDir, { recursive: true });
 				writeFileSync(join(runDir, "focus.json"), JSON.stringify(focus), "utf8");
-				this.remember(thread, "user", text, files.refs, { mail: i.mail });
+				// a room's follow-on turn has no words of the user's: nothing is written for it
+				if (!thread.members || i.fromUser) this.remember(thread, "user", text, files.refs, { mail: i.mail });
 				// agent mail is not the user's words: the chat shows it as a mail card above the run's card (also when the thread is on screen as the run starts)
 				if (i.mail?.length) emit({ type: "mail", text, mail: i.mail });
 
@@ -678,6 +696,8 @@ export class ThreadRunner {
 				};
 
 				// `let`: a fix turn after a check carries on from the conversation as the first turn left it
+				// a room's members do not share a model conversation: each turn starts from the transcript
+				if (thread.members) this.conversations.delete(thread.id);
 				let conv = this.conversations.get(thread.id);
 				const rt = await this.d.runtime();
 				// Where this run goes (Phase A). The agent's own provider and model (13.3) and its backup; eks, with no provider of its own, on a provider other than its authors';
@@ -711,11 +731,18 @@ export class ThreadRunner {
 				this.lastOn.set(thread.id, started.on);
 				// the plan lines the user changed belong to the lead: a specialist neither carries nor clears them
 				// this project's mailbox: the thread's open topics go into every prompt, and the mail tools write into it
-				const mailbox = this.d.mail?.(projectId);
+				// no mail from inside a room: its members talk in it, and a reply could not say which of them it wakes
+				const mailbox = thread.members ? undefined : this.d.mail?.(projectId);
 				const topics = mailbox ? topicsLine(openTopicsOf(thread, mailbox.topics(), mailbox.messages())) : "";
 				// whom the user "@" tagged, said before their words (shared/mention.ts); only where there is a mailbox to write to them with
 				const tagged = (words: string) => (mailbox ? mentionNote(words, this.d.agents?.() ?? DEFAULT_AGENTS, this.d.departments?.() ?? [], spec ? spec.id : LEAD_ID) : "");
-				let prompt = buildPrompt(this.pinsOf(projectId), focus, [i.fromUser ? tagged(text) : "", text.trim(), files.text].filter(Boolean).join("\n\n"), spec ? "" : this.planOf(projectId, true), topics);
+				// "/name" calls a skill: its text goes in before the user's words, and the chat says which
+				const called = (words: string): string => {
+					const hit = slashNote(words, this.d.ctx.skillsDir ?? "", officeSkillsDir(this.d.ctx.appDir));
+					if (hit) emit({ type: "notice", topic: "app", text: `Prasme: /${hit.name}` });
+					return hit?.note ?? "";
+				};
+				let prompt = buildPrompt(this.pinsOf(projectId), focus, [i.fromUser ? tagged(text) : "", i.fromUser ? called(text) : "", thread.members ? this.roomWords(thread, text, !!i.fromUser) : text.trim(), files.text].filter(Boolean).join("\n\n"), spec ? "" : this.planOf(projectId, true), topics);
 				let promptTokens = estimateTextTokens(prompt) + files.images.length * IMAGE_TOKENS;
 				// the images go with the first turn only (a fix turn after a check has none)
 				let turnImages = files.images;
@@ -774,6 +801,7 @@ ${autoFullText(claudeEngine)}` : "");
 							departments: () => this.d.departments?.() ?? [],
 							held: (agent) => this.d.held?.(agent) ?? null,
 							incidents: () => this.d.incidents?.(projectId) ?? [],
+							waits: { file: waitsFile(this.d.ctx.appDir), agentBusy: (p, a) => this.d.agentBusy?.(p, a) ?? false, changed: () => this.d.onWaits?.(projectId) },
 							retryIncident: (id) => {
 								if (!this.d.retryIncident) throw new Error("Atkārtošana šeit nav pieejama.");
 								return this.d.retryIncident(id, { agent: spec ? spec.id : LEAD_ID, projectId });
@@ -940,12 +968,13 @@ ${autoFullText(claudeEngine)}` : "");
 					}
 					const lanes = spec && !full ? [] : subagentTools(laneDeps);
 					// send_message and close_topic, and for every agent report_answer; BPV and a department's lead also assign_task and escalate
-					const mail = md ? [...mailTools(md), ...taskTools(md, { chief: chiefOf(md) })] : [];
+					const mail = md ? [...mailTools(md), ...taskTools(md, { chief: chiefOf(md) }), ...waitTools(md)] : [];
 					// the agent's own computer use on Revit's popups, for one still open after its call ended (the user's ruling of 2026-11-26; the rules say when, rule 10)
 					const popups = mcp["revit"] && kit ? agentPopupTools(kit, { act: popupAct }) : [];
 					// ask_user: only where the user is in the conversation (the coordinator leaves `question` out for agent mail and Asana runs)
 					const asks = i.question ? [askUserTool(i.question, () => signal.aborted)] : [];
-					const extraTools = [...lanes, ...mail, ...asks, ...(mcp["revit"] ? [dialogNoticesTool(notices)] : []), ...popups];
+					const second = md || thread.members ? [secondOpinionTool(() => laneDeps, async () => (fo ? fo.otherProvider(shape.target) : null), (p) => fo?.label(p) ?? p)] : [];
+					const extraTools = [...lanes, ...mail, ...second, ...asks, ...(mcp["revit"] ? [dialogNoticesTool(notices)] : []), ...popups];
 					const mode = isClaudeSub(provider) ? "tool_search" : isAntigravity(provider) ? "load_and_call" : "load_tools";
 					const offeredAll = new Set([...Object.values(mcp).flatMap((m) => [...m.allow]), ...extraTools.map((t) => t.name)]);
 					const initialActive = new Set(this.activeToolsets.get(thread.id) ?? []);
@@ -1004,7 +1033,7 @@ ${autoFullText(claudeEngine)}` : "");
 								i.onSteer?.(
 												h && {
 													push: (m, taken) =>
-														h.push({ text: buildPrompt([], m.focus, [tagged(m.text), m.text.trim(), m.files.text].filter(Boolean).join("\n\n")), images: m.files.images.length ? m.files.images : undefined }, () => {
+														h.push({ text: buildPrompt([], m.focus, [tagged(m.text), called(m.text), m.text.trim(), m.files.text].filter(Boolean).join("\n\n")), images: m.files.images.length ? m.files.images : undefined }, () => {
 															try {
 																this.remember(thread, "user", m.text, m.files.refs);
 															} catch {

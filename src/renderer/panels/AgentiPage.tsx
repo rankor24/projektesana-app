@@ -1,4 +1,4 @@
-// The Agents page, in three tabs like the app's other pages (Grafiks, Faili): «Aģenti» is the list with the chosen agent's settings beside it (AgentBrowser.tsx: BIM Crew's agents
+// The Agents page, in tabs like the app's other pages (Grafiks, Faili): «Aģenti» is the list with the chosen agent's settings beside it (AgentBrowser.tsx: BIM Crew's agents
 // page with OpenMausBot's bot panel), «Nodaļas» the team by department (Agenti.tsx TeamEditor: drag, lead, order, the BD team import), «Noteikumi» the rules every agent gets, how
 // many helpers work at once, the Skills shortcut and the limits on how far agents may talk to each other. «Labot» or «+ aģents» in Nodaļas opens that agent in the Aģenti tab.
 // The tab and the agent on screen are remembered while the app runs, as Settings remembers its tab.
@@ -9,9 +9,10 @@ import { Err, useLoad } from "../ui";
 import { windows } from "../windows";
 import { AgentBrowser } from "./AgentBrowser";
 import { ParallelHelpers, SharedRules, TeamEditor, type AgentOpen } from "./Agenti";
+import { TeamMap } from "./TeamMap";
 import { tr } from "../i18n";
 
-type Tab = "agenti" | "nodalas" | "noteikumi";
+type Tab = "agenti" | "nodalas" | "karte" | "noteikumi";
 let lastTab: Tab = "agenti";
 let lastAgent: AgentOpen | null = null;
 
@@ -49,6 +50,7 @@ export function AgentiPage() {
 	const tabs: [Tab, string][] = [
 		["agenti", tr("Aģenti")],
 		["nodalas", tr("Nodaļas")],
+		["karte", tr("Karte")],
 		["noteikumi", tr("Noteikumi")],
 	];
 	return (
@@ -74,6 +76,14 @@ export function AgentiPage() {
 						}}
 					/>
 				</div>
+			)}
+			{tab === "karte" && (
+				<TeamMap
+					onOpen={(o) => {
+						setAgent(o);
+						setTab("agenti");
+					}}
+				/>
 			)}
 			{tab === "noteikumi" && (
 				<div className="page-scroll">

@@ -18,10 +18,11 @@ import type { RunRevitInfo } from "../shared/agent-log.js";
 import { answered, inboxOf, limitsOf, pendingOf, runDepth, shouldWake, deliveryText, type Mailbox, type Message } from "../core/messages.js";
 import { EKS } from "../core/process-def.js";
 import { Holds, handoffText, refusalText, type HeldBy } from "../core/holds.js";
-import { IncidentStore, STALL_MS, isStalled } from "../core/incidents.js";
-import { levelOfMessages, mayHandleIncidentOf, type Level } from "../core/chief.js";
+import { IncidentStore, PROBLEMS_TITLE, STALL_MS, incidentReport, isStalled, reportsPrompt } from "../core/incidents.js";
+import { finishedTaskThread, levelOfMessages, mayHandleIncidentOf, type Level } from "../core/chief.js";
 import { BPV_ID, departmentOf, DEFAULT_DEPARTMENTS, type Department } from "../shared/departments.js";
 import type { ThreadStore } from "../core/threads.js";
+import { GOAL_TURNS, handOvers, isGoal, ROOM_TURNS, speakersFor } from "../shared/room.js";
 import { loadQueue, pickNext, saveQueue, waitReason, waveCheck, type QueueItem, type Running, type WaitReason } from "../core/queue.js";
 import type { PreparedAttachments } from "./attachments.js";
 import { autoMayApprove, type ConfirmRequest } from "./tools/levels.js";
@@ -43,6 +44,8 @@ export interface CoordinatorDeps {
 	onData?: (projectId: string | null, what: string[]) => void;
 	/** where the queue is saved on every change and loaded from by `restore()` */
 	queueFile: string;
+	/** a thread that is not to be filed away yet: its agent waits to come back to it (core/waits.ts) */
+	keepOpen?: (threadId: string) => boolean;
 	/** the specialists that exist now, read at every start: a thread of any other agent than the lead runs only while its specialist is in the list.
 	 *  Without it every thread runs as the lead (the coordinator's own tests). */
 	specs?: () => readonly AgentSpec[];
@@ -185,6 +188,10 @@ export class Coordinator {
 	/** what the user paused; saved by the holds object itself */
 	private readonly holds: Holds;
 	private watchTimer: ReturnType<typeof setInterval> | null = null;
+	/** incident reports for the Chief that wait until his last ones are answered, by project */
+	private reports = new Map<string, string[]>();
+	/** the round going on in a group room: who is still to speak, how many turns it has had and may have */
+	private rooms = new Map<string, { queue: string[]; turns: number; max: number; goal: boolean }>();
 
 	constructor(private d: CoordinatorDeps) {
 		this.holds = d.holds ?? new Holds();
@@ -425,18 +432,26 @@ export class Coordinator {
 		if (!found) throw new Error(`Saruna ${i.threadId} nav atrasta.`);
 		// the user's own messages never pile up unseen; a message from another agent may wait behind the run
 		if (i.cause.by !== "message" && this.threadBusy(i.threadId)) throw new Error(BUSY);
+		// a group room: the user's message picks who answers, in order (shared/room.ts); the rest of the order waits here
+		let as = i.as;
+		if (found.members && !as && i.cause.by === "user") {
+			const order = speakersFor(i.text, found.members, this.d.specs?.() ?? []);
+			as = order[0];
+			this.openRoom(found.id, order.slice(1), isGoal(i.text));
+		}
 		// a paused agent takes no new work from the user either: the refusal says who is paused and how to resume
 		if (i.cause.by !== "message") {
-			const by = this.heldNow(found.agent);
-			if (by) throw new Error(this.refusal(found.agent, by));
+			const who = as ?? found.agent;
+			const by = this.heldNow(who);
+			if (by) throw new Error(this.refusal(who, by));
 		}
 		const id = `q${Date.now().toString(36)}${++this.n}`;
 		const wave = i.wave ?? this.newWave();
 		this.waveOf(wave, i.projectId);
 		this.queue.push({
-			id, threadId: i.threadId, agent: found.agent, projectId: i.projectId, wave, at: this.now(), state: "queued",
+			id, threadId: i.threadId, agent: as ?? found.agent, projectId: i.projectId, wave, at: this.now(), state: "queued",
 			...(i.files && (i.files.images.length || i.files.text || i.files.refs.length) ? { hadFiles: true } : {}),
-			input: { text: i.text, focus: i.focus, cause: i.cause },
+			input: { text: i.text, focus: i.focus, cause: i.cause, ...(as ? { as } : {}) },
 		});
 		this.prepared.set(id, { files: i.files, runId: i.runId, ...(i.steered ? { steered: true } : {}) });
 		const { started, failed } = this.pump(id);
@@ -459,9 +474,10 @@ export class Coordinator {
 		if (!found) throw new Error(`Saruna ${item.threadId} nav atrasta.`);
 		// the specialist is looked up before anything is written: one that was removed in the settings stops this item, the thread stays as it was
 		let spec: AgentSpec | null = null;
-		if (this.d.specs && found.agent !== LEAD_ID) {
-			spec = this.d.specs().find((s) => s.id === found.agent) ?? null;
-			if (!spec) throw new Error(`Nav speciālista: ${found.agent}.`);
+		const speaker = item.input.as ?? found.agent;
+		if (this.d.specs && speaker !== LEAD_ID) {
+			spec = this.d.specs().find((s) => s.id === speaker) ?? null;
+			if (!spec) throw new Error(`Nav speciālista: ${speaker}.`);
 		}
 		const runId = extra?.runId ?? this.newRunId();
 		const wave = item.wave;
@@ -470,7 +486,7 @@ export class Coordinator {
 		const mail = this.d.mail?.(item.projectId);
 		const depth = mail && ids.length ? runDepth(ids, mail.messages()) : 0;
 		// the ceiling the work came with (the Chief's level flows down) and who handed it out (pausing them stops it)
-		let levelCap: Level | undefined;
+		let levelCap: Level | undefined = item.input.cause.by === "app" ? item.input.cause.level : undefined;
 		let askedBy: string[] = [];
 		// the messages as the transcript keeps them: the chat shows them as agent mail with a way to the sender's thread, not as the user's words
 		let chatMail: ChatMail[] = [];
@@ -492,6 +508,8 @@ export class Coordinator {
 			this.mark(found, { state: "idle" });
 			throw e;
 		}
+		// a group room runs as the member whose turn it is; the stored conversation keeps its own agent
+		if (found.members) thread = { ...thread, agent: speaker };
 		// the run is going: the messages it reads are delivered
 		this.setMail(item.projectId, ids, "delivered", runId);
 		// eks has begun: the "start eks" card of Gaida tevi (R48) is out of date now, not at the next unrelated change
@@ -590,13 +608,16 @@ export class Coordinator {
 			} catch {
 				// lock cleanup must never block wrapUp
 			}
+			// a woken run (check_back) owes the answers of the tasks still open in this thread, as the run a message started owes its own
+			const owed = ids.length ? ids : item.input.cause.by === "app" ? this.openInto(thread.projectId, thread.id) : [];
 			// a run a message started that did not finish its work: the senders are told, so none waits for ever (a closing app keeps it all for the next start)
-			if (!this.closing && ids.length && (abort.signal.aborted || !ok)) {
+			if (!this.closing && owed.length && (abort.signal.aborted || !ok)) {
 				const why = live.stalled ? "darbs 20 minūtes nerādīja nekādu aktivitāti un tika apturēts." : abort.signal.aborted ? "darbs tika apturēts." : `gājiens beidzās ar kļūdu: ${lastError ?? "nezināma kļūda"}`;
-				this.blockMessages(thread.projectId, ids, `Aģents «${thread.agent}» nevarēja izpildīt: ${why}`, live.silent ? "stopped" : "queued");
+				this.blockMessages(thread.projectId, owed, `Aģents «${thread.agent}» nevarēja izpildīt: ${why}`, live.silent ? "stopped" : "queued");
 			}
 			// a run a message started that ended well but sent nothing back: its final answer goes to the sender, so the sender does not wait for ever
-			else if (!this.closing && ids.length) this.autoReply(thread.projectId, ids, answer);
+			// (not while the agent waits to come back: the task is still being worked on)
+			else if (!this.closing && owed.length && !this.d.keepOpen?.(thread.id)) this.autoReply(thread.projectId, owed, answer);
 			// a run cut by the app closing is not finished: its thread stays `interrupted`, so the next start asks the user and tells the senders (I1)
 			if (this.closing && abort.signal.aborted && !ok && !live.silent) this.mark(thread, { state: "interrupted" });
 			else this.settle(thread.projectId, thread.id);
@@ -608,8 +629,12 @@ export class Coordinator {
 				if (!live.stalled && !ok && !abort.signal.aborted) this.noteIncident(thread.projectId, thread.id, thread.agent, "failed", lastError ?? "gājiens beidzās bez rezultāta", item.input.text);
 				else if (ok && this.d.incidents?.settled(thread.id)) this.waitingChanged();
 			}
+			// a task thread whose work is over goes to the archive (only after a good run a message started: a failed one stays in sight)
+			if (!this.closing && ok && !abort.signal.aborted && (ids.length || item.input.cause.by === "app")) this.fileAway(thread);
 			if (!this.closing) this.wake(thread.projectId);
 			this.pump();
+			this.sendReports(thread.projectId);
+			this.nextInRoom(thread, ok && !abort.signal.aborted, answer);
 		};
 		live.say = emit;
 		live.wrapUp = wrapUp;
@@ -897,9 +922,44 @@ export class Coordinator {
 
 	private noteIncident(projectId: string | null, threadId: string, agent: string, kind: "failed" | "stalled" | "not-started", detail: string, request: string): void {
 		try {
-			if (this.d.incidents?.add({ projectId, threadId, agent, what: kind, detail, request }, this.now())) this.waitingChanged();
+			const view = this.d.incidents?.add({ projectId, threadId, agent, what: kind, detail, request }, this.now());
+			if (view) {
+				this.waitingChanged();
+				this.tellChief(view);
+			}
 		} catch {
 			// the list is a help to the user; it never gets in the way of the run's own end
+		}
+	}
+
+	/** A broken run reaches the Chief as a turn (OpenMausBot docs/team-incidents.md), in one "Problēmas" conversation per project. Not for the Chief's own
+	 *  failures (they stay the user's, so there is no loop), and not while the Chief is paused: the row in "Gaida tevi" is there either way. */
+	private tellChief(v: IncidentView): void {
+		if (v.agent === BPV_ID || this.closing || !this.d.specs?.().some((s) => s.id === BPV_ID)) return;
+		const key = v.projectId ?? "_";
+		this.reports.set(key, [...(this.reports.get(key) ?? []), incidentReport(v)]);
+		queueMicrotask(() => this.sendReports(v.projectId));
+	}
+
+	/** Starts the Chief on the reports that wait for him; while he is still on the previous ones they wait for its end. */
+	private sendReports(projectId: string | null): void {
+		const key = projectId ?? "_";
+		const waiting = this.reports.get(key);
+		if (!waiting?.length || this.closing) return;
+		try {
+			if (this.handoffRefusal(BPV_ID)) {
+				this.reports.delete(key);
+				return;
+			}
+			const store = this.d.threads(projectId);
+			const t = store.list({ agent: BPV_ID, open: true }).find((x) => x.title === PROBLEMS_TITLE) ?? store.create({ projectId, agent: BPV_ID, title: PROBLEMS_TITLE, startedBy: "app" });
+			if (this.threadBusy(t.id)) return;
+			this.reports.delete(key);
+			this.d.onThread?.(t);
+			// a refused start leaves nothing more to do: the incident is already in the user's list
+			void this.start({ threadId: t.id, projectId, text: reportsPrompt(waiting), focus: [], cause: { by: "app" } }).catch(() => undefined);
+		} catch {
+			this.reports.delete(key);
 		}
 	}
 
@@ -1063,6 +1123,18 @@ export class Coordinator {
 		if (t.state !== next) this.mark(t, { state: next });
 	}
 
+	/** Archives a standing task thread whose task is answered; the next task to the agent opens it again (core/chief.ts standingThread). */
+	private fileAway(thread: Thread): void {
+		try {
+			const t = this.d.threads(thread.projectId).get(thread.id);
+			const mb = this.d.mail?.(thread.projectId);
+			if (!t || !mb || t.state !== "idle" || this.threadBusy(t.id) || this.steering.has(t.id) || this.d.keepOpen?.(t.id)) return;
+			if (finishedTaskThread(t, mb.messages())) this.setState(t, { state: "closed", done: true });
+		} catch {
+			// filing away is tidying: it never gets in the way of the end of a run
+		}
+	}
+
 	/** Tells the senders of these messages (tasks and asks only) that the work will not happen: a `reply` from the recipient with status "bloķēts" and the reason,
 	 *  written straight into the mailbox (no send rules, not an exchange), so each sender wakes. `stopped` writes them already stopped: the sender is told in
 	 *  the books but not woken. Messages of these ids that were never delivered are closed as failed. */
@@ -1095,6 +1167,53 @@ export class Coordinator {
 		// Not after a failed write either: the messages are still queued, so the wake would come straight back here, every microtask, while the file stays locked.
 		// The next run end or message wakes the project again.
 		if (state === "queued" && written) queueMicrotask(() => this.wake(projectId));
+	}
+
+	/** The user wrote into a group room: who still has to answer after the first, and how long the members may go on handing over (shared/room.ts). */
+	private openRoom(threadId: string, queue: string[], goal: boolean): void {
+		this.rooms.set(threadId, { queue: [...queue], turns: 0, max: goal ? GOAL_TURNS : Math.max(ROOM_TURNS, queue.length + 1), goal });
+	}
+
+	/** A member's turn ended: the next one of the order, or the one it tagged, speaks. A stopped or failed turn ends the round. */
+	private nextInRoom(thread: Thread, ok: boolean, answer: string): void {
+		const room = this.rooms.get(thread.id);
+		if (!thread.members || !room) return;
+		if (!ok || this.closing) {
+			this.rooms.delete(thread.id);
+			return;
+		}
+		room.turns++;
+		for (const id of handOvers(answer, thread.agent, thread.members, this.d.specs?.() ?? [])) if (!room.queue.includes(id)) room.queue.push(id);
+		while (room.queue.length && room.turns < room.max) {
+			const next = room.queue.shift()!;
+			try {
+				// the user's own next message may have taken the thread meanwhile: then the round is over
+				this.submit({ threadId: thread.id, projectId: thread.projectId, text: "", focus: [], cause: { by: "app" }, as: next, wave: thread.wave ?? undefined });
+				return;
+			} catch {
+				// a paused or removed member is passed over
+			}
+		}
+		this.rooms.delete(thread.id);
+	}
+
+	/** The delivered tasks and asks into this thread that nobody has answered. */
+	private openInto(projectId: string | null, threadId: string): string[] {
+		try {
+			const all = this.d.mail?.(projectId)?.messages() ?? [];
+			return all.filter((m) => m.toThread === threadId && m.kind !== "reply" && m.state === "delivered" && !answered(m, all)).map((m) => m.id);
+		} catch {
+			return [];
+		}
+	}
+
+	/** A wait that ended without waking anyone: the senders of the work this thread still owes are told. */
+	dropWait(projectId: string | null, threadId: string, why: string): void {
+		if (this.d.keepOpen?.(threadId) || this.threadBusy(threadId)) return;
+		const ids = this.openInto(projectId, threadId);
+		if (!ids.length) return;
+		this.blockMessages(projectId, ids, `Darbs netiks turpināts: ${why}`, "queued");
+		this.wake(projectId);
 	}
 
 	/** The tasks and asks that started a run which ended without answering them: a `reply` "daļēji" from the recipient, its text the run's final answer (cut at 2000),

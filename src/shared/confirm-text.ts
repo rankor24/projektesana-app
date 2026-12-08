@@ -31,6 +31,11 @@ export function confirmNotes(batchJson: string): ConfirmNote[] {
 		const args = (b?.args ?? {}) as Record<string, unknown>;
 		if (tool === "agent_configure") {
 			out.push({ text: "Maina aģenta {agent} iestatījumus, tiesības vai lomas tekstu. Iemesls: {reason}", vars: { agent: short(args.agent, 40) || "?", reason: short(args.reason) || "—" } });
+		} else if (tool === "agent_create") {
+			const agents = Array.isArray(args.agents) ? (args.agents as { id?: unknown; name?: unknown }[]) : [];
+			out.push({ text: "Izveido jaunus aģentus: {agents}. Iemesls: {reason}", vars: { agents: short(agents.map((x) => `${String(x?.name ?? "?")} (${String(x?.id ?? "?")})`).join(", "), 200) || "?", reason: short(args.reason) || "—" } });
+		} else if (tool === "agent_delete") {
+			out.push({ text: "Noņem aģentu {agent} no komandas (lomas teksts, atmiņa un sarunas paliek diskā). Iemesls: {reason}", vars: { agent: short(args.agent, 40) || "?", reason: short(args.reason) || "—" } });
 		} else if (tool === "app_confirm" && typeof args.call === "string" && AUTO_STILL_ASKS_CALLS.has(args.call)) {
 			const text = CALL_TEXT[args.call];
 			out.push(text ? { text, vars: {} } : { text: AGENT_CALL, vars: { call: args.call } });

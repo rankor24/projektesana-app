@@ -261,6 +261,8 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"routines.remove": "confirm",
 	"routines.runNow": "confirm",
 	"routines.occurrences": "read",
+	"routines.waits": "read",
+	"routines.cancelWait": "never",
 	// Asana (main/asana-worker.ts): keys, identity, the requester rule and "let this one run" are the user's alone; an agent reads, looks now, and a click covers the rest
 	"asana.status": "read",
 	"asana.testBot": "never",

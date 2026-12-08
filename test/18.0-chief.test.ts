@@ -10,7 +10,7 @@ import { taskTools } from "../src/agent/task-tools.ts";
 import { chiefOf } from "../src/agent/task-tools.ts";
 import type { MailDeps } from "../src/agent/mail.ts";
 import { afterCheck, checkBrief, CHECK_ROUNDS, fixBrief, readVerdict, roundsOf, worthChecking } from "../src/core/check-work.ts";
-import { holdsChiefTools, levelOfMessages, mayAssign, mayHandleIncidentOf, minLevel, nextIteration, nextTaskId, standingThread, taskThreadTitle } from "../src/core/chief.ts";
+import { finishedTaskThread, holdsChiefTools, levelOfMessages, mayAssign, mayHandleIncidentOf, minLevel, nextIteration, nextTaskId, standingThread, taskThreadTitle } from "../src/core/chief.ts";
 import { Holds, applyPause, handoffText, heldBy, refusalText } from "../src/core/holds.ts";
 import { INCIDENT_HARD_LIMIT, IncidentLedger, IncidentStore, STALL_MS, isStalled } from "../src/core/incidents.ts";
 import { DEFAULT_LIMITS, Mailbox, answered, canSend, type Message } from "../src/core/messages.ts";
@@ -258,7 +258,7 @@ test("pause state: an agent, a department, everything; resuming everything leave
 
 // ---- the coordinator: a paused agent starts nothing; a silent run is a stall -------------------------------------------------------------------
 
-function rig(o: { incidents?: IncidentStore } = {}) {
+function rig(o: { incidents?: IncidentStore; mail?: Mailbox; keepOpen?: (id: string) => boolean } = {}) {
 	const dir = tmp("coord-");
 	const stores = new Map<string | null, ThreadStore>();
 	const threads = (p: string | null) => stores.get(p) ?? (stores.set(p, new ThreadStore(join(dir, `threads-${p ?? "_"}`))), stores.get(p)!);
@@ -281,7 +281,7 @@ function rig(o: { incidents?: IncidentStore } = {}) {
 	const holds = new Holds();
 	const incidents = o.incidents ?? new IncidentStore();
 	const waiting: number[] = [];
-	const c = new Coordinator({ runner: runner as never, threads, settings: () => ({ ...DEFAULT_SETTINGS, maxParallelAgents: 4 }), emit: () => undefined, queueFile: join(dir, "queue.json"), specs: () => specs, holds, incidents, departments: () => DEPTS, onWaiting: (w) => void waiting.push(w.length) });
+	const c = new Coordinator({ runner: runner as never, threads, settings: () => ({ ...DEFAULT_SETTINGS, maxParallelAgents: 4 }), emit: () => undefined, queueFile: join(dir, "queue.json"), specs: () => specs, holds, incidents, ...(o.mail ? { mail: () => o.mail } : {}), ...(o.keepOpen ? { keepOpen: o.keepOpen } : {}), departments: () => DEPTS, onWaiting: (w) => void waiting.push(w.length) });
 	const open = (agent: string) => threads("P1").create({ projectId: "P1", agent, title: agent, startedBy: "user" });
 	return { c, open, started, incidents, holds, threads };
 }
@@ -356,6 +356,9 @@ test("incidents: a failed run is listed with its request; a run the user stopped
 	assert.match(list[0].request, /Pārbaudi sienas/);
 	assert.equal(list[0].agent, "ar");
 	assert.equal(r.c.waiting().filter((w) => w.kind === "incident").length, 1, "it shows in Gaida tevi");
+	// BPV was woken by it (the test below); his turn ends before the rest
+	r.started[1].finish(true);
+	await new Promise((res) => setTimeout(res, 20));
 
 	// the user's own Stop is no incident
 	const t = r.open("bk");
@@ -777,4 +780,94 @@ test("retry_thread: an incident of another project is refused; the Chief's tools
 	const bpvText = standingFor(TEAM[0], { appDir: tmp("st-"), userName: "B", specs: TEAM, skills: [], knowledge: "", chief: true });
 	assert.match(bpvText, /list_incidents, vienreiz retry_thread, ja atkal neizdodas, escalate/);
 	assert.doesNotMatch(standingFor(TEAM[1], { appDir: tmp("st-"), userName: "B", specs: TEAM, skills: [], knowledge: "" }), /retry_thread/);
+});
+
+test("standing thread: filed away once its task is answered, and the next task to the agent takes it again", () => {
+	const t = { id: "th", title: taskThreadTitle("S4", "ar", "U-12"), startedBy: "bpv" };
+	const task = { id: "m1", kind: "task", from: "bpv", to: "ar", toThread: "th", fromThread: "lead", topic: "t", text: "x", at: "2026-12-08T10:00:00Z", state: "delivered", depth: 1, task: { id: "U-12", goal: "g", context: [], expects: "e", iteration: 1 } } as unknown as Message;
+	const reply = { id: "m2", kind: "reply", from: "ar", to: "bpv", toThread: "lead", fromThread: "th", topic: "t", text: "done", at: "2026-12-08T10:05:00Z", state: "delivered", depth: 2, answer: { task: "U-12", status: "pabeigts" } } as unknown as Message;
+	assert.equal(finishedTaskThread(t, [task]), false, "the task is open");
+	assert.equal(finishedTaskThread(t, [task, reply]), true, "answered");
+	assert.equal(finishedTaskThread({ ...t, title: taskThreadTitle("", "ar", "U-12") }, [task, reply]), true, "a task without a stage");
+	assert.equal(finishedTaskThread({ ...t, startedBy: "user" }, [task, reply]), false);
+	assert.equal(finishedTaskThread({ ...t, pinned: true }, [task, reply]), false);
+	const row = { id: "th", agent: "ar", title: t.title, state: "closed" };
+	assert.equal(standingThread([{ ...row, done: true }], "S4", "ar")?.id, "th", "filed away by the app: reused");
+	assert.equal(standingThread([row], "S4", "ar"), undefined, "archived by the user: left alone");
+});
+
+test("coordinator: the run that answers a task files its standing thread away; a failed run leaves it open", async () => {
+	for (const ok of [true, false]) {
+		const mail = new Mailbox(join(tmp("mail-"), "mail"));
+		const r = rig({ mail });
+		const lead = r.open("bpv");
+		const mine = r.threads("P1").create({ projectId: "P1", agent: "ar", title: taskThreadTitle("S4", "ar", "U-1"), startedBy: "bpv" });
+		const topic = mail.openTopic({ title: "U-1", parties: ["bpv", "ar"], openedBy: "bpv", wave: "w" } as never);
+		mail.add({ topic: topic.id, from: "bpv", to: "ar", fromThread: lead.id, toThread: mine.id, kind: "task", text: "x", depth: 1, wave: "w", task: { id: "U-1", stage: "S4", goal: "g", context: [], expects: "e", iteration: 1 } } as never);
+		r.c.wake("P1");
+		await new Promise((res) => setTimeout(res, 20));
+		assert.equal(r.started.length, 1);
+		mail.add({ topic: topic.id, from: "ar", to: "bpv", fromThread: mine.id, toThread: lead.id, kind: "reply", text: "gatavs", depth: 2, wave: "w" } as never);
+		r.started[0].finish(ok, ok ? undefined : "kļūda");
+		await new Promise((res) => setTimeout(res, 20));
+		const t = r.threads("P1").get(mine.id)!;
+		assert.equal(t.state === "closed", ok, ok ? "archived" : "stays in sight");
+		for (const s of r.started.slice(1)) s.finish(true);
+	}
+});
+
+test("coordinator: a task whose agent waits to come back stays open; the woken run answers it, and a cancelled wait tells the sender", async () => {
+	for (const how of ["woken", "cancelled"]) {
+		const mail = new Mailbox(join(tmp("mail-"), "mail"));
+		const waiting = new Set<string>();
+		const r = rig({ mail, keepOpen: (id) => waiting.has(id) });
+		const lead = r.open("bpv");
+		const mine = r.threads("P1").create({ projectId: "P1", agent: "ar", title: taskThreadTitle("S4", "ar", "U-1"), startedBy: "bpv" });
+		const topic = mail.openTopic({ title: "U-1", parties: ["bpv", "ar"], openedBy: "bpv", wave: "w" } as never);
+		mail.add({ topic: topic.id, from: "bpv", to: "ar", fromThread: lead.id, toThread: mine.id, kind: "task", text: "x", depth: 1, wave: "w", task: { id: "U-1", stage: "S4", goal: "g", context: [], expects: "e", iteration: 1 } } as never);
+		const replies = () => mail.messages().filter((m) => m.kind === "reply" && m.toThread === lead.id);
+		r.c.wake("P1");
+		await new Promise((res) => setTimeout(res, 20));
+		waiting.add(mine.id);
+		r.started[0].finish(true);
+		await new Promise((res) => setTimeout(res, 20));
+		assert.equal(replies().length, 0, "no automatic answer while it waits");
+		assert.notEqual(r.threads("P1").get(mine.id)!.state, "closed");
+		waiting.clear();
+		if (how === "woken") {
+			await r.c.start({ threadId: mine.id, projectId: "P1", text: "atgriešanās", focus: [], cause: { by: "app" } });
+			r.started.at(-1)!.finish(true);
+		} else r.c.dropWait("P1", mine.id, "lietotājs atcēla gaidīšanu.");
+		await new Promise((res) => setTimeout(res, 20));
+		assert.equal(replies().length, 1, how);
+		assert.equal(replies()[0].reply?.status, how === "woken" ? "daļēji" : "bloķēts");
+		for (const s of r.started.slice(1)) s.finish(true);
+	}
+});
+
+test("coordinator: a failed run reaches BPV as one turn in its Problēmas conversation; BPV's own failure and a paused BPV do not", async () => {
+	const settle = () => new Promise((res) => setTimeout(res, 20));
+	const r = rig();
+	await start(r, "ar");
+	r.started[0].finish(false, "tīkla kļūda");
+	await settle();
+	assert.deepEqual(r.started.map((x) => x.agent), ["ar", "bpv"]);
+	assert.match(r.started[1].text, /tīkla kļūda/);
+	await start(r, "bk");
+	r.started[2].finish(false, "cita kļūda");
+	await settle();
+	assert.equal(r.started.length, 3, "BPV is busy: the report waits");
+	r.started[1].finish(true);
+	await settle();
+	assert.equal(r.started.length, 4);
+	assert.match(r.started[3].text, /cita kļūda/);
+	assert.equal(r.threads("P1").list({ agent: "bpv" }).length, 1, "the same conversation");
+	r.started[3].finish(false, "arī BPV");
+	await settle();
+	assert.equal(r.started.length, 4, "no report about the Chief to the Chief");
+	r.c.setHold({ kind: "agent", id: "bpv" }, true);
+	await start(r, "ar");
+	r.started[4].finish(false, "x");
+	await settle();
+	assert.equal(r.started.length, 5);
 });

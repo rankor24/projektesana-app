@@ -42,7 +42,7 @@ export const routineTools: ToolDef[] = [
 		name: "routine_create",
 		level: "propose",
 		description:
-			"Propose a routine (an agent runs an instruction on a schedule). when = 5-field cron from the user's words: '0 9 * * 1' Mondays 9:00, '0 9 1 * *' 1st of month, L last day, MON#2 second Monday. The user starts it; the next 3 runs come back. taskMode task = a task per run, task-result = and the answer in its note.",
+			"Propose a routine (an agent runs an instruction on a schedule). when = 5-field cron from the user's words: '0 9 * * 1' Mondays 9:00, '0 9 1 * *' 1st of month, L last day, MON#2 second Monday. ONE time: '@once 2026-12-09T09:00' (local wall time) or words ('rīt 9:00', 'pēc 2 stundām'). Every N: words ('ik pēc 90 minūtēm', 'ik pēc 3 dienām 9:00'). The user starts it; the next 3 runs come back. taskMode task = a task per run, task-result = and the answer in its note.",
 		input: {
 			name: z.string(),
 			agent: z.string(),

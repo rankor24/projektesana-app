@@ -122,7 +122,7 @@ export function taskTools(d: MailDeps, o: { chief: boolean }): AgentTool<any>[] 
 			if (!p.goal.trim() || !p.expects.trim()) return result("Uzdevumam vajag mērķi un gaidāmo izeju.", true);
 			const all = d.mailbox.messages();
 			const limits = d.limits();
-			const standing = standingThread(d.threads.list({ agent: p.to, open: true }), stage, p.to);
+			const standing = standingThread(d.threads.list({ agent: p.to }), stage, p.to);
 			const iteration = standing ? nextIteration(all, standing.id, stage, !!p.rework) : 1;
 			const id = nextTaskId(all);
 			const check = canSend({ from: d.self.agent, to: p.to, kind: "task", topic: null, depth: d.self.depth + 1, iteration, stage: stage || undefined }, { agents, limits, messages: all, process, departments });
@@ -141,7 +141,7 @@ export function taskTools(d: MailDeps, o: { chief: boolean }): AgentTool<any>[] 
 			const title = taskThreadTitle(stage, p.to, id);
 			let thread = standing;
 			if (thread) {
-				thread = d.threads.patch(thread.id, { title });
+				thread = d.threads.patch(thread.id, { title, ...(thread.done ? { state: "idle" as const, done: false } : {}) });
 			} else thread = d.threads.create({ projectId: d.self.projectId, agent: p.to, title, startedBy: d.self.agent });
 			d.threadChanged?.(thread);
 			const topic = d.mailbox.openTopic({ title: topicTitle(id, p.goal), parties: [d.self.agent, p.to], parent: null });

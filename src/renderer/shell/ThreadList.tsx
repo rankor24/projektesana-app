@@ -6,6 +6,7 @@
 // the sum of its agents (OpenMausBot src/components/SidebarThreadRow.tsx marks an unread thread with a bold title and a dot, SidebarSections.tsx the agent and section roll-ups).
 // The count is main's (threads-db.ts counts it, the seen mark is set by the chat when the thread is on screen); here it is only drawn.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ROOM_MAX, ROOM_MIN } from "../../shared/room";
 import type { MentionChoice } from "../../shared/mention";
 import type { AgentSpec } from "../../shared/agent-types";
 import { DEPARTMENT_NAME_MAX, departmentOf, type Department } from "../../shared/departments";
@@ -689,6 +690,7 @@ export function ThreadsWindow() {
 	return (
 		<div className="threads-win">
 			{err && <div className="err small">{err}</div>}
+			<NewRoom specs={T.specs} onMake={(members) => void T.open(members[0], members).catch((e) => setErr(errText(e)))} />
 			{D.list && (
 				<ThreadList
 					threads={T.threads}
@@ -747,6 +749,63 @@ export function MentionPop({ options, active, unmatched, onPick, onActive }: { o
 						<span className="dim">{o.kind === "everyone" ? tr("Visi — nonāk pie BPV") : o.kind === "department" ? `${o.name} · ${o.members!.join(", ")}` : o.id === LEAD_ID ? tr("Vadošais aģents") : o.name}</span>
 					</button>
 				</Fragment>
+			))}
+		</div>
+	);
+}
+
+/** "+ Grupa": tick the members, in the order they should stand (the first is the room's lead). */
+function NewRoom({ specs, onMake }: { specs: readonly { id: string; name: string }[]; onMake: (members: string[]) => void }) {
+	const [open, setOpen] = useState(false);
+	const [picked, setPicked] = useState<string[]>([]);
+	const close = () => {
+		setOpen(false);
+		setPicked([]);
+	};
+	if (!open)
+		return (
+			<button className="ghost small" onClick={() => setOpen(true)} title={tr("Viena saruna ar vairākiem aģentiem")}>
+				+ {tr("Grupa")}
+			</button>
+		);
+	return (
+		<div className="confirm">
+			<div className="small dim">{tr("Atzīmē {min}–{max} aģentus. Pirmais ir grupas vadītājs: viņš atbild, ja nevienu nepiemini.", { min: ROOM_MIN, max: ROOM_MAX })}</div>
+			<div style={{ maxHeight: 220, overflow: "auto" }}>
+				{specs.map((s) => {
+					const at = picked.indexOf(s.id);
+					return (
+						<label key={s.id} className="row small">
+							<input type="checkbox" checked={at >= 0} disabled={at < 0 && picked.length >= ROOM_MAX} onChange={() => setPicked(at >= 0 ? picked.filter((x) => x !== s.id) : [...picked, s.id])} />
+							<span className="grow">{s.name}</span>
+							{at === 0 && <span className="badge">{tr("vadītājs")}</span>}
+						</label>
+					);
+				})}
+			</div>
+			<div className="row">
+				<span className="grow" />
+				<button className="ghost small" onClick={close}>{tr("Atcelt")}</button>
+				<button className="primary small" disabled={picked.length < ROOM_MIN} onClick={() => (onMake(picked), close())}>{tr("Izveidot grupu")}</button>
+			</div>
+		</div>
+	);
+}
+
+/** The list "/" opens: the ready skills, drawn like the "@" list. */
+export function SlashPop({ options, active, onPick, onActive }: { options: { name: string; description: string }[]; active: number; onPick: (name: string) => void; onActive: (i: number) => void }) {
+	const list = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		list.current?.querySelector(`[data-slash="${active}"]`)?.scrollIntoView({ block: "nearest" });
+	}, [active, options.length]);
+	if (options.length === 0) return null;
+	return (
+		<div className="mention-pop" role="listbox" ref={list}>
+			<div className="mention-head small dim" role="presentation">{tr("Prasmes")}</div>
+			{options.map((o, i) => (
+				<button key={o.name} data-slash={i} role="option" aria-selected={i === active} className={`ghost ${i === active ? "on" : ""}`} title={o.description} onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => onActive(i)} onClick={() => onPick(o.name)}>
+					<b>/{o.name}</b> <span className="dim">{o.description.slice(0, 80)}</span>
+				</button>
 			))}
 		</div>
 	);

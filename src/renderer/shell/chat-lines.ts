@@ -15,7 +15,7 @@ export type Line =
 	| { kind: "pastRun"; run: RunRecord }
 	/** `notes`: what the agent wrote earlier in a live run, one entry per message (each burst of text ends at the run's next step: a tool call, a thought, an app notice), in
 	 *  order. `text` is the message being written now, the one that is copied and branched; after a reload the saved answer has no notes. */
-	| { kind: "assistant"; text: string; thinking?: string; at?: string; notes?: string[] }
+	| { kind: "assistant"; text: string; thinking?: string; at?: string; notes?: string[]; /** a group room: the member who said it */ by?: string }
 	/** the run card of one run: its steps come from the activity feed */
 	| { kind: "run"; runId: string; queued?: boolean }
 	| { kind: "compact"; phase: "start" | "done" | "failed" | "past"; text: string; summary?: string; /** the stored original of the conversation this line replaced (threads.archive) */ archive?: number }
@@ -129,7 +129,7 @@ export function placeSteered(ls: Line[], runId: string, e: Extract<RunEvent, { t
 export function historyLines(m: ChatEntry): Line[] {
 	if (m.kind === "compaction") return [{ kind: "compact", phase: "past", text: `Saruna saspiesta: ${fmtTokens(m.tokens?.before ?? 0)} → ${fmtTokens(m.tokens?.after ?? 0)} tokeni`, summary: m.text, archive: m.archive }];
 	if (m.role === "user") return [{ kind: "user", text: m.text, ...(m.attachments?.length ? { attachments: m.attachments } : {}), ...(m.mail?.length ? { mail: m.mail } : {}), ...(m.at ? { at: m.at } : {}) }];
-	return [...(m.run ? [{ kind: "pastRun" as const, run: m.run }] : []), { kind: "assistant", text: m.text, ...(m.at ? { at: m.at } : {}) }];
+	return [...(m.run ? [{ kind: "pastRun" as const, run: m.run }] : []), { kind: "assistant", text: m.text, ...(m.at ? { at: m.at } : {}), ...(m.by ? { by: m.by } : {}) }];
 }
 
 /** Messages that streamed in live have no time yet: they get the moment they first showed (the same list comes back when nothing was new). */

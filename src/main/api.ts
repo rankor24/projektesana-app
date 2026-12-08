@@ -27,6 +27,7 @@ import { agentLogHandlers, type AgentLogDeps } from "./handlers/agent-log.js";
 import { processHandlers } from "./handlers/process.js";
 import { routineHandlers } from "./handlers/routines.js";
 import type { RoutineService } from "./routines-scheduler.js";
+import type { WaitService } from "./waits-scheduler.js";
 import { searchHandlers, type SearchDeps } from "./handlers/search.js";
 import { voiceHandlers, type VoiceHandlerDeps } from "./handlers/voice.js";
 import { FIRST_SCAN_TASK } from "../agent/tasks.js";
@@ -37,7 +38,7 @@ import { asanaHandlers } from "./handlers/asana.js";
 import type { AsanaWorkerService } from "./asana-worker.js";
 import { appSettingsHandlers, createAppSettingsHost, type AppSettingsHost } from "./app-settings/handlers.js";
 
-export type AppDeps = CoreDeps & AgentLogDeps & Omit<ProjectDeps, "emit" | "openPath" | "afterChange"> & { engine: ProjectEngine; revit: RevitSessionClient; bimcraftApp: string; /** the open models the user allowed (revit/open-model.ts); made in revitHandlers when absent (tests) */ openModels?: OpenModelLeases; popouts?: PopoutManager; /** the synced skills folder, for the settings page's measure of an agent's standing text */ skillsDir?: string; /** the agent settings tool's host, shared with the agent bridge (main.ts); made here when absent (tests) */ appSettings?: AppSettingsHost; /** the routine scheduler main also starts as the timer */ routines?: RoutineService; /** the office folder for app problem reports; only main names it (handlers/routines.ts) */ issuesFolder?: () => string; /** the Asana worker main also runs as the timer; made here when absent (tests) */ asana?: AsanaWorkerService; /** old Office files made viewable (.doc/.rtf → PDF, .xls → xlsx); absent in tests: those views say Office is not available */ officeConvert?: OfficeConvert } & Pick<LibraryDeps, "fetchPage"> & SearchDeps & VoiceHandlerDeps;
+export type AppDeps = CoreDeps & AgentLogDeps & Omit<ProjectDeps, "emit" | "openPath" | "afterChange"> & { engine: ProjectEngine; revit: RevitSessionClient; bimcraftApp: string; /** the open models the user allowed (revit/open-model.ts); made in revitHandlers when absent (tests) */ openModels?: OpenModelLeases; popouts?: PopoutManager; /** the synced skills folder, for the settings page's measure of an agent's standing text */ skillsDir?: string; /** the agent settings tool's host, shared with the agent bridge (main.ts); made here when absent (tests) */ appSettings?: AppSettingsHost; /** the routine scheduler main also starts as the timer */ routines?: RoutineService; /** the agents' waits, with main's timer */ waits?: WaitService; /** the office folder for app problem reports; only main names it (handlers/routines.ts) */ issuesFolder?: () => string; /** the Asana worker main also runs as the timer; made here when absent (tests) */ asana?: AsanaWorkerService; /** old Office files made viewable (.doc/.rtf → PDF, .xls → xlsx); absent in tests: those views say Office is not available */ officeConvert?: OfficeConvert } & Pick<LibraryDeps, "fetchPage"> & SearchDeps & VoiceHandlerDeps;
 
 export function createHandlers(d: AppDeps): Handlers {
 	const afterChange = (store: Parameters<ProjectEngine["afterChange"]>[0], what: string) => d.engine.afterChange(store, what).then(() => undefined);

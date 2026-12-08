@@ -3,6 +3,8 @@
 // No Electron imports: the runtime, the settings and the event sink are injected.
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { join } from "node:path";
+import { readWaits, waitsFile } from "../core/waits.js";
+import { memberName, ROOM_MAX, ROOM_MIN } from "../shared/room.js";
 import type { AgentStatus, ChatAttachment, ChatEntry, ContextInfo, ConversationArchive, FileCost, FocusItem } from "../shared/api.js";
 import type { Activity } from "../shared/activity.js";
 import { measureAttachment, prepareAttachments, type PreparedAttachments } from "./attachments.js";
@@ -96,6 +98,8 @@ export interface SessionDeps {
 	emit: (runId: string, event: RunEvent, meta: RunMeta) => void;
 	/** a thread's stored state changed (running, waiting-confirm, idle) */
 	onThread?: (t: Thread) => void;
+	/** an agent made or dropped a wait (check_back): the Rutīnas tab reads them again */
+	onWaits?: (projectId: string | null) => void;
 	/** the run table or the queue changed */
 	onQueue?: (v: QueueView) => void;
 	/** what waits for the user changed (Gaida tevi) */
@@ -164,8 +168,8 @@ export class AgentSession {
 			log: (line) => console.warn(line),
 		});
 		const locks = new LockRegistry();
-		this.runner = new ThreadRunner({ ...d, threads: (projectId) => this.threads(projectId), locks, mail: (projectId) => this.mailbox(projectId), failover: this.failover, held: (agent) => this.coordinator.handoffRefusal(agent), incidents: (projectId) => this.coordinator.listIncidents(projectId), retryIncident: (id, by) => this.coordinator.retryIncident(id, by) });
-		this.coordinator = new Coordinator({ runner: this.runner, threads: (projectId) => this.threads(projectId), settings: d.settings, emit: (runId, e, meta) => d.emit(runId, e, meta), onThread: d.onThread, onQueue: d.onQueue, onWaiting: d.onWaiting, onData: d.onData, onRunEnded: (runId) => locks.releaseOwner(`run:${runId}`), queueFile: join(d.ctx.appDir, "queue.json"), specs: () => this.specs(), projects: () => knownProjects(d.ctx.appDir, d.ctx.projectsDir), mail: (projectId) => this.mailbox(projectId), eksAnswered: (projectId, topic) => this.eksAnswered(projectId, topic), questions: () => waitingQuestions(d.ctx.projectsDir), gates: () => waitingGates(d.ctx.projectsDir), escalations: () => waitingEscalations(d.ctx.projectsDir), eksStarts: () => waitingEksStarts(d.ctx.projectsDir, (projectId) => eksLastRun(this.threads(projectId).list({ agent: EKS }))), holds: new Holds(join(d.ctx.appDir, "paused.json")), incidents: new IncidentStore(join(d.ctx.appDir, "incidents.json")), departments: () => d.departments?.() ?? DEFAULT_DEPARTMENTS, titleRun: d.titleRun, autoFor: d.autoFor });
+		this.runner = new ThreadRunner({ ...d, threads: (projectId) => this.threads(projectId), locks, mail: (projectId) => this.mailbox(projectId), failover: this.failover, agentBusy: (projectId, agent) => { const q = this.coordinator.view(); return [...q.running, ...q.queued].some((x) => x.agent === agent && x.projectId === projectId); }, held: (agent) => this.coordinator.handoffRefusal(agent), incidents: (projectId) => this.coordinator.listIncidents(projectId), retryIncident: (id, by) => this.coordinator.retryIncident(id, by) });
+		this.coordinator = new Coordinator({ keepOpen: (threadId) => readWaits(waitsFile(d.ctx.appDir)).waits.some((w) => w.threadId === threadId), runner: this.runner, threads: (projectId) => this.threads(projectId), settings: d.settings, emit: (runId, e, meta) => d.emit(runId, e, meta), onThread: d.onThread, onQueue: d.onQueue, onWaiting: d.onWaiting, onData: d.onData, onRunEnded: (runId) => locks.releaseOwner(`run:${runId}`), queueFile: join(d.ctx.appDir, "queue.json"), specs: () => this.specs(), projects: () => knownProjects(d.ctx.appDir, d.ctx.projectsDir), mail: (projectId) => this.mailbox(projectId), eksAnswered: (projectId, topic) => this.eksAnswered(projectId, topic), questions: () => waitingQuestions(d.ctx.projectsDir), gates: () => waitingGates(d.ctx.projectsDir), escalations: () => waitingEscalations(d.ctx.projectsDir), eksStarts: () => waitingEksStarts(d.ctx.projectsDir, (projectId) => eksLastRun(this.threads(projectId).list({ agent: EKS }))), holds: new Holds(join(d.ctx.appDir, "paused.json")), incidents: new IncidentStore(join(d.ctx.appDir, "incidents.json")), departments: () => d.departments?.() ?? DEFAULT_DEPARTMENTS, titleRun: d.titleRun, autoFor: d.autoFor });
 		// the stall watchdog: a run silent for 20 minutes is stopped and listed (core/incidents.ts)
 		this.coordinator.watch();
 	}
@@ -207,6 +211,16 @@ export class AgentSession {
 	/** The specialists as they are now (the settings page may change them between two runs). */
 	private specs(): AgentSpec[] {
 		return this.d.agents?.() ?? DEFAULT_AGENTS;
+	}
+
+	/** For the waits' timer: the conversation, or null when it is gone. */
+	findThread(threadId: string, projectId: string | null): Thread | null {
+		const t = this.threads(projectId).get(threadId);
+		return t && t.projectId === projectId ? t : null;
+	}
+
+	waitDropped(projectId: string | null, threadId: string, why: string): void {
+		this.coordinator.dropWait(projectId, threadId, why);
 	}
 
 	/** The thread of this project, or a refusal. The id is looked up in this project's folder only, and the thread must say it belongs here. */
@@ -319,10 +333,14 @@ export class AgentSession {
 	}
 
 	/** A new thread with `agent`: "lead" or a specialist (by id or name). The title defaults to the specialist's name. */
-	openThread(projectId: string | null, agent: string, title?: string): Thread {
+	openThread(projectId: string | null, agent: string, title?: string, members?: string[]): Thread {
 		const name = title?.trim();
 		let t: Thread;
-		if (agent === LEAD_ID) t = this.threads(projectId).create({ projectId, agent: LEAD_ID, title: name || "Saruna", startedBy: "user" });
+		if (members?.length) {
+			const ids = [...new Set(members.map((m) => (m === LEAD_ID ? LEAD_ID : (findSpec(this.specs(), m)?.id ?? "")))) ];
+			if (ids.includes("") || ids.length < ROOM_MIN || ids.length > ROOM_MAX) throw new Error(`Grupā ir ${ROOM_MIN} līdz ${ROOM_MAX} esoši aģenti.`);
+			t = this.threads(projectId).create({ projectId, agent: ids[0], title: name || `Grupa: ${ids.map((i) => memberName(i, this.specs())).join(", ")}`.slice(0, 80), startedBy: "user", members: ids });
+		} else if (agent === LEAD_ID) t = this.threads(projectId).create({ projectId, agent: LEAD_ID, title: name || "Saruna", startedBy: "user" });
 		else {
 			const spec = findSpec(this.specs(), agent);
 			if (!spec) throw new Error(`Nav speciālista: ${agent}.`);
@@ -336,7 +354,7 @@ export class AgentSession {
 	closeThread(threadId: string, projectId: string | null): Thread {
 		const t = this.threadOf(threadId, projectId);
 		if (this.coordinator.threadBusy(t.id)) throw new Error(BUSY);
-		const next = this.threads(projectId).patch(t.id, { state: "closed" });
+		const next = this.threads(projectId).patch(t.id, { state: "closed", done: false });
 		this.d.onThread?.(next);
 		return next;
 	}
@@ -373,7 +391,7 @@ export class AgentSession {
 		const t = this.threadOf(threadId, projectId);
 		if (t.state !== "closed") throw new Error("Šī saruna nav arhivēta.");
 		if (t.agent !== LEAD_ID && !this.specs().some((s) => s.id === t.agent)) throw new Error(`Nav speciālista: ${t.agent}. Saruni neatjauno.`);
-		const next = this.threads(projectId).patch(t.id, { state: "idle" });
+		const next = this.threads(projectId).patch(t.id, { state: "idle", done: false });
 		this.d.onThread?.(next);
 		return next;
 	}
@@ -411,7 +429,7 @@ export class AgentSession {
 			if (at >= 0) cut = at;
 		}
 		const name = (title ?? `${t.title} · zars`).replace(/\s+/g, " ").trim().slice(0, 80) || "Saruna";
-		const next = store.create({ projectId, agent: t.agent, title: name, startedBy: "user" });
+		const next = store.create({ projectId, agent: t.agent, title: name, startedBy: "user", ...(t.members ? { members: t.members } : {}) });
 		for (const e of entries.slice(0, cut)) store.append(next.id, e);
 		this.d.onThread?.(next);
 		return next;
@@ -508,13 +526,13 @@ export class AgentSession {
 
 	/** A message to one thread (task 11.4). Refused for a closed thread, one whose specialist no longer exists, and one that is running or queued. */
 	/** `by: "app"`: a routine or an Asana task sends it for the user (StartInput.cause). */
-	async sendToThread(threadId: string, projectId: string | null, text: string, focus: FocusItem[], attachments: ChatAttachment[] = [], onRunId?: (runId: string, sent: string) => void, by: "user" | "app" = "user"): Promise<{ runId: string | null; queued: boolean }> {
-		return this.sendTo(this.threadOf(threadId, projectId), text, focus, attachments, onRunId, by);
+	async sendToThread(threadId: string, projectId: string | null, text: string, focus: FocusItem[], attachments: ChatAttachment[] = [], onRunId?: (runId: string, sent: string) => void, by: "user" | "app" = "user", level?: "run" | "confirm"): Promise<{ runId: string | null; queued: boolean }> {
+		return this.sendTo(this.threadOf(threadId, projectId), text, focus, attachments, onRunId, by, level);
 	}
 
 	/** Starts a run; events arrive through `emit`. Runs now, or waits in the queue when the cap is reached; refuses while this chat's own run is going or queued. Attachments are read and checked
 	 *  first, so a file the model cannot take is refused here (the window keeps it in the strip) and no run starts. */
-	private async sendTo(thread: Thread, text: string, focus: FocusItem[], attachments: ChatAttachment[], onRunId?: (runId: string, sent: string) => void, by: "user" | "app" = "user"): Promise<{ runId: string | null; queued: boolean }> {
+	private async sendTo(thread: Thread, text: string, focus: FocusItem[], attachments: ChatAttachment[], onRunId?: (runId: string, sent: string) => void, by: "user" | "app" = "user", level?: "run" | "confirm"): Promise<{ runId: string | null; queued: boolean }> {
 		const projectId = thread.projectId;
 		if (thread.state === "closed") throw new Error("Saruna ir slēgta.");
 		if (thread.agent !== LEAD_ID && !this.specs().some((s) => s.id === thread.agent)) throw new Error(`Nav speciālista: ${thread.agent}.`);
@@ -538,7 +556,7 @@ export class AgentSession {
 		// the files are already prepared (above), so the coordinator is handed them and does not read `attachments` itself
 		// the caller learns the run's id before it starts (a queued start keeps this id when it begins)
 		onRunId?.(runId, text);
-		const r = await this.coordinator.start({ threadId: thread.id, projectId, text, focus, cause: { by }, files, runId });
+		const r = await this.coordinator.start({ threadId: thread.id, projectId, text, focus, cause: by === "app" && level ? { by, level } : { by }, files, runId });
 		return { runId, queued: r.queued };
 	}
 

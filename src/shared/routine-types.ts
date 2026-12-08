@@ -82,3 +82,16 @@ export interface RoutineOccurrence {
 	paused: boolean;
 	proposed: boolean;
 }
+
+/** One open wait of an agent as the Rutīnas tab shows it (core/waits.ts). */
+export interface WaitRow {
+	id: string;
+	projectId: string | null;
+	threadId: string;
+	agent: string;
+	note: string;
+	/** when it fires: a time, or "kad parādās fails …" */
+	what: string;
+	/** a condition is given up at this time */
+	until?: string;
+}

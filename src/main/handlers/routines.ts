@@ -1,6 +1,7 @@
 // The IPC calls of Grafiks → Rutīnas, Atmiņa → Aģentu atmiņa, the agents' own changes and the app problem log. Routines go through the
 // RoutineService (main/routines-scheduler.ts) that main also starts as the timer; the rest are the plain functions of agent/*.
 import { RoutineService } from "../routines-scheduler.js";
+import type { WaitService } from "../waits-scheduler.js";
 import { hostname, userInfo } from "node:os";
 import { listIssues, setIssueStatus } from "../../agent/app-issues.js";
 import { readOfficeReports, readStatus, sendPending, withOffice, writeDecision, type Sender } from "../../agent/app-issues-office.js";
@@ -13,7 +14,7 @@ import type { EventName, EventSpec, Handlers } from "../../shared/api.js";
 import { LEAD_ID } from "../../shared/thread-types.js";
 import type { AppSettings } from "../settings.js";
 
-type K = "routines.list" | "routines.preview" | "routines.save" | "routines.setPaused" | "routines.remove" | "routines.runNow" | "routines.occurrences" | "memoryMd.list" | "memoryMd.read" | "memoryMd.write" | "selfChanges.list" | "selfChanges.undo" | "appIssues.list" | "appIssues.setStatus" | "appIssues.office" | "appIssues.decide";
+type K = "routines.list" | "routines.preview" | "routines.save" | "routines.setPaused" | "routines.remove" | "routines.runNow" | "routines.occurrences" | "routines.waits" | "routines.cancelWait" | "memoryMd.list" | "memoryMd.read" | "memoryMd.write" | "selfChanges.list" | "selfChanges.undo" | "appIssues.list" | "appIssues.setStatus" | "appIssues.office" | "appIssues.decide";
 
 export interface RoutineHandlerDeps {
 	registry: Registry;
@@ -23,6 +24,8 @@ export interface RoutineHandlerDeps {
 	skillsDir?: string;
 	/** the one service main also runs as the timer; tests and the contract test build their own */
 	routines?: RoutineService;
+	/** the timer of the agents' waits; without it (tests) the list is empty */
+	waits?: WaitService;
 	/** the app version, written into each problem report sent to the office folder */
 	version?: string;
 	/** the office folder for problem reports (agent/app-issues-office.ts); only main names it, so tests and other callers never reach the file server */
@@ -83,6 +86,8 @@ export function routineHandlers(d: RoutineHandlerDeps): Pick<Handlers, K> {
 		"routines.remove": (projectId, id) => svc.remove(projectId, id),
 		"routines.runNow": (projectId, id) => svc.runNow(projectId, id),
 		"routines.occurrences": (projectId, from, to) => svc.occurrences(projectId, from, to),
+		"routines.waits": (projectId) => d.waits?.list(projectId) ?? [],
+		"routines.cancelWait": (id) => d.waits?.cancel(id),
 		"memoryMd.list": () => listMemoryFiles(app(), agents()),
 		"memoryMd.read": (kind, id) => readMemoryFile(app(), { kind, id }),
 		"memoryMd.write": (kind, id, text, expectedHash) => {

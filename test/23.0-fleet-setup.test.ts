@@ -279,3 +279,39 @@ Izdomāta loma.
 	assert.ok(!get("ud").tools.includes("delete_element"), "UD marks and colours, it does not delete");
 	assert.equal(setupFleet({ settings }), null, "once");
 });
+
+test("agent_create and agent_delete through the bridge: roles first, then the list; BPV cannot be removed and nothing points at a removed agent", async () => {
+	const { fleetTools } = await import("../src/agent/tools/fleet.ts");
+	const toolOf = (n: string) => fleetTools.find((x) => x.name === n)!;
+	const dir = tmp();
+	const have = [{ ...spec("ar"), tools: ["create_level"], mayMessage: ["bk"] }, spec("bk"), spec("bpv")];
+	writeFileSync(join(dir, "agents.json"), JSON.stringify(have));
+	const calls: { name: string; args: any[] }[] = [];
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async (_url: string, init: { body: string }) => {
+		const b = JSON.parse(init.body) as { name: string; args: unknown[] };
+		calls.push(b);
+		const result = b.name === "agents.list" ? { specs: have } : b.name === "departments.list" ? { departments: [] } : null;
+		return { ok: true, json: async () => ({ result }) };
+	}) as unknown as typeof fetch;
+	try {
+		const ctx = { projectsDir: dir, projectId: null, dataDir: dir, appDir: dir, runDir: null, agent: "bpv", thread: null, bridge: { url: "http://x", token: "t" } };
+		const role = "Pārbauda ugunsdrošības risinājumus pret LBN un raksta atzinumu ar punktu atsaucēm; modeli nemaina, jautā arhitektam.";
+		await toolOf("agent_create").run(ctx, { agents: [{ id: "ud", name: "Ugunsdrošība", description: "UD pārbaudes", role, like: "ar", department: "ud-nodala" }], department: { id: "ud-nodala", name: "Ugunsdrošība" }, reason: "vajag UD" });
+		assert.deepEqual(calls.map((c) => c.name), ["agents.list", "departments.list", "departments.save", "agents.role.set", "agents.save"]);
+		const saved = calls.at(-1)!.args[0] as AgentSpec[];
+		assert.deepEqual(saved.at(-1)!.tools, ["create_level"], "copied from `like`");
+		assert.equal(saved.at(-1)!.roleFile, true);
+		await assert.rejects(toolOf("agent_create").run(ctx, { agents: [{ id: "ar", name: "x", description: "x", role }], reason: "double" }), /jau ir/);
+
+		await toolOf("agent_delete").run(ctx, { agent: "bk", reason: "not needed" });
+		const rest = calls.at(-1)!.args[0] as AgentSpec[];
+		assert.deepEqual(rest.map((s) => s.id), ["ar", "bpv"]);
+		assert.deepEqual(rest[0]!.mayMessage, []);
+		await assert.rejects(toolOf("agent_delete").run(ctx, { agent: "bpv", reason: "never" }), /noņemt nevar/);
+	} finally {
+		globalThis.fetch = realFetch;
+	}
+	assert.equal(levelOf("agent_create"), "confirm");
+	assert.equal(levelOf("agent_delete"), "confirm");
+});

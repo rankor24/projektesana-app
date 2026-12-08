@@ -32,7 +32,7 @@ import type { PlanDoc } from "../core/model.js";
 import type { ProcessState } from "../core/process.js";
 import type { Depth, DocType, Stage } from "../core/process-def.js";
 import type { AppIssue, AppIssueStatus, AppIssuesOffice, MemoryFileInfo, OfficeDecision, MemoryFileText, MemoryKind, SelfChange } from "./memory-types.js";
-import type { RoutineInput, RoutineOccurrence, RoutinePreview, RoutineRow } from "./routine-types.js";
+import type { RoutineInput, RoutineOccurrence, RoutinePreview, RoutineRow, WaitRow } from "./routine-types.js";
 import type { AsanaBotTest, AsanaPersonalTask, AsanaQueueRow, AsanaSettingsPatch, AsanaStatus } from "./asana-types.js";
 
 /** An Asana project the bot sees, and the BD project it is matched to (a mapping by hand, else the BD code in its name; null = none). */
@@ -124,6 +124,8 @@ export interface ChatEntry {
 	at: string;
 	attachments?: ChatAttachmentRef[];
 	kind?: "compaction";
+	/** an assistant line of a group room: the member who said it */
+	by?: string;
 	/** compaction: estimated context before and after */
 	tokens?: { before: number; after: number };
 	/** compaction: the id of the stored original (the whole conversation as it was before it was summarized), readable with `threads.archive` */
@@ -576,7 +578,7 @@ export interface ApiSpec {
 	/** Every thread of the project, newest first. */
 	"threads.list": (projectId: string | null) => Thread[];
 	/** A new thread with an agent: "lead" or a specialist's id. The title defaults to the specialist's name. */
-	"threads.open": (projectId: string | null, agent: string, title?: string) => Thread;
+	"threads.open": (projectId: string | null, agent: string, title?: string, members?: string[]) => Thread;
 	/** A message to one thread. Refused for a closed thread, a removed specialist, and a thread that is running or queued. */
 	"threads.send": (threadId: string, projectId: string | null, text: string, focus: FocusItem[], attachments?: ChatAttachment[]) => { runId: string | null; queued: boolean };
 	/** A message written while this thread's agent is answering (steering): held, shown in the chat, read by the agent after its current step, else sent as a new run when this one ends. Null when the agent is not working in the thread (nothing is held: the window sends the message the normal way). */
@@ -883,6 +885,9 @@ export interface ApiSpec {
 	"routines.runNow": (projectId: string | null, routineId: string) => { thread: string };
 	/** the days a project's routines (and the whole app's) run, from "from" to "to", for the calendar */
 	"routines.occurrences": (projectId: string | null, from: string, to: string) => RoutineOccurrence[];
+	/** the open waits of the agents (check_back), of this project and of conversations with no project */
+	"routines.waits": (projectId: string | null) => WaitRow[];
+	"routines.cancelWait": (waitId: string) => void;
 	/** the Asana worker: keys present (never their values), the identity, the last and next look, the counts */
 	"asana.status": () => AsanaStatus;
 	/** Pārbaudīt: a pasted bot key (saved only when it passes) or the saved one; who it is, its workspaces, how many projects it sees */
@@ -1196,6 +1201,8 @@ export const API_NAMES = [
 	"routines.remove",
 	"routines.runNow",
 	"routines.occurrences",
+	"routines.waits",
+	"routines.cancelWait",
 	"asana.status",
 	"asana.testBot",
 	"asana.saveConfig",

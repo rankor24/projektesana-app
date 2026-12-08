@@ -225,9 +225,9 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 	/** the lead's current thread is the null selection, so a click on it is the same as today's chat */
 	const select = useCallback((id: string) => ui.selectThread(id === lead?.id ? null : id), [lead?.id]);
 	const open = useCallback(
-		async (agent: string) => {
+		async (agent: string, members?: string[]) => {
 			const p = projectId;
-			const t = await call("threads.open", p, agent);
+			const t = await call("threads.open", p, agent, undefined, members);
 			// the user went to another project meanwhile: the thread is made, but this list and this chat are not its
 			if (current.current !== p) return;
 			add(t);

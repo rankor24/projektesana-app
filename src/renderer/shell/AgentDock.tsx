@@ -2,7 +2,7 @@
 // Events stream from main (agent.event); a `confirm` event shows the batch with Atļaut / Noraidīt.
 // What the agent does between the question and the answer (thinking, tool calls, sources, facts) is the run card,
 // drawn from the activity feed (main/activity.ts), not from the raw events.
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { Source } from "../../core/model";
 import { addActivity, groupRuns, isRunning, type Activity } from "../../shared/activity";
 import { useActivity } from "../activity";
@@ -36,7 +36,9 @@ import { BPV_ID } from "../../shared/departments";
 import { LaneHead, LaneRows, whyText } from "./Lane";
 import { ProcessStrip } from "./ProcessStrip";
 import { followMouse } from "./drag";
-import { MentionPop, SentNotice, ThreadPanel } from "./ThreadList";
+import { MentionPop, SentNotice, SlashPop, ThreadPanel } from "./ThreadList";
+import { LEARN, slashQueryAt } from "../../shared/slash";
+import { GOAL, memberName } from "../../shared/room";
 import { currentWave } from "../../shared/wave";
 import { agentName, useThreads } from "./useThreads";
 import { Waiting } from "./Waiting";
@@ -290,6 +292,13 @@ export function AgentDock() {
 		[],
 	);
 
+	// a group room: whose run is on screen, so its answer carries the name as it arrives
+	const speakerRef = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		const going = T.queue.running.find((r) => r.runId === runId);
+		if (going) speakerRef.current = viewThread?.members ? going.agent : undefined;
+	}, [T.queue.running, runId, viewThread]);
+
 	// a run of this thread that is still going (the window reloaded, the thread was opened again mid-run, or a lane was clicked):
 	// show its card and follow its events, so the answer arrives and Apturēt works. Only the live feed's runs: a saved run with no end
 	// line was cut off (the app closed mid-run) and is not going.
@@ -314,6 +323,12 @@ export function AgentDock() {
 				// a run started to deliver a held message: its card is here already, the message goes above it
 				// a message that streamed in gets the time it first showed (the hover); saved ones carry their own
 				setLines((ls) => stamp(startsRun(event) ? placeSteered(ls, id, event) : apply(ls, event)));
+				const by = speakerRef.current;
+				if (by && event.type === "done")
+					setLines((ls) => {
+						const at = ls.findLastIndex((l) => l.kind === "assistant" && !l.by);
+						return at < 0 ? ls : ls.map((l, i) => (i === at ? { ...l, by } : l));
+					});
 				if (event.type === "tool_result" && event.ok) runUi(readUi(event.output));
 				if (event.type === "done" || event.type === "error") {
 					runRef.current = null;
@@ -510,8 +525,9 @@ export function AgentDock() {
 			}
 			// "@ar …" names an agent: for another agent than this thread's, main routes it (`agent.send`) and the answer shows in that agent's thread
 			// "@visi …" (a line to everyone) goes to BPV alone, always through main (it adds BPV's instruction)
-			const everyone = parseEveryone(t);
-			const m = everyone ? { agent: BPV_ID, text: everyone.text } : parseMention(t, T.specs);
+			const room = !!viewThread?.members;
+			const everyone = room ? null : parseEveryone(t);
+			const m = room ? null : everyone ? { agent: BPV_ID, text: everyone.text } : parseMention(t, T.specs);
 			const here = !everyone && m && m.agent === (viewThread?.agent ?? "lead") ? m : null;
 			if (m && !here) {
 				await call("agent.send", projectId, t, focus, atts);
@@ -670,6 +686,25 @@ export function AgentDock() {
 	const options = asked ? mentionChoices(T.specs, T.departments, asked.query, { self: viewThread?.agent ?? "lead", atStart: !text.slice(0, asked.start).trim() }) : [];
 	// a typed word that names nobody says so; a space ends it
 	const unmatched = asked && !options.length && T.specs.length && /^[\p{L}\p{N}_-]+$/u.test(asked.query) && !mentionRanges(`@${asked.query}`, T.specs, T.departments).length ? asked.query : null;
+	// "/" at the start lists the ready skills; picking one writes "/name "
+	const slash = slashQueryAt(text, caret);
+	const skills = useLoad(() => call("skills.list"), [!!slash]);
+	const commands =
+		slash && slash.start !== dismissed
+			? [...(viewThread?.members ? [{ name: GOAL, description: tr("Grupa strādā, nododot gājienu viens otram, līdz mērķis sasniegts") }] : []), { name: LEARN, description: tr("Sagatavot prasmes melnrakstu no šīs sarunas") }, ...(skills.data ?? []).filter((s) => s.state === "ready")].filter((s) => s.name.toLowerCase().includes(slash.query.toLowerCase())).slice(0, 30)
+			: [];
+	const chooseSkill = (name: string) => {
+		if (!slash) return;
+		const after = text.slice(caret);
+		const next = `${text.slice(0, slash.start)}/${name}${/^\s/.test(after) ? "" : " "}${after}`;
+		const at = slash.start + name.length + 2;
+		setText(next);
+		setCaret(at);
+		requestAnimationFrame(() => {
+			inputRef.current?.focus();
+			inputRef.current?.setSelectionRange(at, at);
+		});
+	};
 	const choose = (id: string) => {
 		if (!mention) return;
 		const after = text.slice(caret);
@@ -768,6 +803,7 @@ export function AgentDock() {
 				copy: true,
 				...(idle ? { branch: () => void branch(usersBefore[i] + 1) } : {}),
 				...(idle && i === retryAt ? { retry: () => void retry() } : {}),
+				...(idle && i === lastAnswer && i > lastUser ? { second: () => fillComposer(tr("Dabū otru viedokli no cita modeļa par savu pēdējo atbildi.")) } : {}),
 				...(idle && i === lastAnswer && i > lastUser && next.length ? { next, onNext: fillComposer } : {}),
 			};
 		}
@@ -937,7 +973,10 @@ export function AgentDock() {
 						<RunCard key={`past-${l.run.runId}-${i}`} lines={endedRun(runs.get(l.run.runId)!, l.run)} />
 					) : workHidden.hidden.has(i) ? null : l.kind === "confirm" && !l.answered && T.pending(l.id) ? null : (
 						// a card that waits for an answer shows once, in Gaida tevi above the chat; it joins the chat when answered
-						<ChatLine key={i} line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} tools={toolsFor(l, i)} assistantParts={assistantParts[i] ?? undefined} showNotes={dockMode !== "work"} resolveSource={resolveSource} index={i} onCite={goToCitation} />
+						<Fragment key={i}>
+						{l.kind === "assistant" && l.by && <div className="small dim msg-by"><b>{memberName(l.by, T.specs)}</b></div>}
+						<ChatLine line={l.kind === "confirm" && !l.answered && T.settled(l.id) ? { ...l, answered: true } : l} onAnswer={answer} thread={viewId ?? undefined} projectId={projectId} a2a={a2a} tools={toolsFor(l, i)} assistantParts={assistantParts[i] ?? undefined} showNotes={dockMode !== "work"} resolveSource={resolveSource} index={i} onCite={goToCitation} />
+						</Fragment>
 					),
 				)}
 				{held && viewId && (
@@ -985,6 +1024,7 @@ export function AgentDock() {
 					</div>
 				)}
 				{blind && <div className="attach-warn small">{tr("Modelis {model} neredz attēlus — Iestatījumos izvēlies citu modeli vai noņem attēlu.", { model: st?.model })}</div>}
+				<SlashPop options={commands} active={Math.min(pick, commands.length - 1)} onPick={chooseSkill} onActive={setPick} />
 				<MentionPop options={options} active={Math.min(pick, options.length - 1)} unmatched={unmatched} onPick={choose} onActive={setPick} />
 				<div className="composer">
 					<PlanBlock projectId={projectId} aside={jobsHead} />
@@ -1031,7 +1071,7 @@ export function AgentDock() {
 							onChange={(e) => {
 								setText(e.target.value);
 								setCaret(e.target.selectionStart);
-								if (mentionQueryAt(e.target.value, e.target.selectionStart)?.start !== dismissed) setDismissed(null);
+								if ((mentionQueryAt(e.target.value, e.target.selectionStart) ?? slashQueryAt(e.target.value, e.target.selectionStart))?.start !== dismissed) setDismissed(null);
 								setPick(0);
 							}}
 							onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
@@ -1043,15 +1083,21 @@ export function AgentDock() {
 									e.preventDefault();
 									return setDismissed(asked.start);
 								}
+								if (e.key === "Escape" && slash && commands.length) {
+									e.preventDefault();
+									return setDismissed(slash.start);
+								}
 								if (e.key === "Escape" && editing) return cancelEdit();
-								if (options.length === 0) return;
-								const at = Math.min(pick, options.length - 1);
+								const count = options.length || commands.length;
+								if (count === 0) return;
+								const at = Math.min(pick, count - 1);
 								if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 									e.preventDefault();
-									setPick((at + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
+									setPick((at + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
 								} else if (e.key === "Tab" || e.key === "Enter") {
 									e.preventDefault();
-									choose(options[at].id);
+									if (options.length) choose(options[at].id);
+									else chooseSkill(commands[at].name);
 								}
 							}}
 						/>
@@ -1113,7 +1159,7 @@ export function AgentDock() {
 }
 
 /** What a chat line offers on hover (2.37.0): its time, Kopēt, Labot, Atkārtot, Atzarot, and the follow-up chips under the last answer. */
-type LineTools = { at?: string; copy?: boolean; edit?: () => void; retry?: () => void; branch?: () => void; next?: string[]; onNext?: (s: string) => void };
+type LineTools = { at?: string; copy?: boolean; edit?: () => void; retry?: () => void; branch?: () => void; second?: () => void; next?: string[]; onNext?: (s: string) => void };
 
 /** The row under a message: shown on hover (always for the newest answer's chips). Kopēt copies the answer as written, without the hidden follow-up line. */
 function MsgTools({ tools: t, text }: { tools: LineTools; text?: string }) {
@@ -1147,6 +1193,11 @@ function MsgTools({ tools: t, text }: { tools: LineTools; text?: string }) {
 			{t.retry && (
 				<button className="icon-btn" onClick={t.retry} title={tr("Atkārtot: tava pēdējā ziņa tiek sūtīta vēlreiz jaunā zarā")} aria-label={tr("Atkārtot atbildi")}>
 					<Icon name="retry" size={13} />
+				</button>
+			)}
+			{t.second && (
+				<button className="icon-btn" onClick={t.second} title={tr("Otrs viedoklis: cits modelis pārbauda šo atbildi (ziņa tiek ielikta laukā, nosūti pats)")} aria-label={tr("Otrs viedoklis")}>
+					<Icon name="messages" size={13} />
 				</button>
 			)}
 			{t.branch && (
