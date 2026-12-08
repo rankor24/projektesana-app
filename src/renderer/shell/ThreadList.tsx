@@ -5,7 +5,8 @@
 // Unread: a thread with messages the user has not had open shows its title in bold with a small count, its agent a badge with the sum beside the dot, and a folded department
 // the sum of its agents (OpenMausBot src/components/SidebarThreadRow.tsx marks an unread thread with a bold title and a dot, SidebarSections.tsx the agent and section roll-ups).
 // The count is main's (threads-db.ts counts it, the seen mark is set by the chat when the thread is on screen); here it is only drawn.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MentionChoice } from "../../shared/mention";
 import type { AgentSpec } from "../../shared/agent-types";
 import { DEPARTMENT_NAME_MAX, departmentOf, type Department } from "../../shared/departments";
 import { markaPill, markasOf } from "../../shared/markas";
@@ -726,15 +727,26 @@ export function ThreadsWindow() {
 	);
 }
 
-/** "@" at the start of the message: the agents that fit what is typed. */
-export function MentionPop({ options, active, onPick }: { options: AgentSpec[]; active: number; onPick: (id: string) => void }) {
-	if (options.length === 0) return null;
+/** The "@" list above the message box (OpenMausBot MentionMenu): agents, then departments, then everyone, each under its heading once there is more than one kind.
+ *  `unmatched`: the name typed when nothing fits it. */
+export function MentionPop({ options, active, unmatched, onPick, onActive }: { options: MentionChoice[]; active: number; unmatched: string | null; onPick: (id: string) => void; onActive: (i: number) => void }) {
+	const list = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		list.current?.querySelector(`[data-mention="${active}"]`)?.scrollIntoView({ block: "nearest" });
+	}, [active, options.length]);
+	if (options.length === 0) return unmatched ? <div className="mention-pop mention-none small dim" role="status">{tr("Nav aģenta «{name}».", { name: unmatched })}</div> : null;
+	const headed = new Set(options.map((o) => o.kind)).size > 1;
+	const heading = { agent: tr("Aģenti"), department: tr("Nodaļas"), everyone: tr("Visiem") };
 	return (
-		<div className="mention-pop" role="listbox">
+		<div className="mention-pop" role="listbox" ref={list}>
 			{options.map((o, i) => (
-				<button key={o.id} role="option" aria-selected={i === active} className={`ghost ${i === active ? "on" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(o.id)} title={o.description}>
-					<b>@{o.id}</b> <span className="dim">{o.name}</span>
-				</button>
+				<Fragment key={`${o.kind}:${o.id}`}>
+					{headed && o.kind !== options[i - 1]?.kind && <div className="mention-head small dim" role="presentation">{heading[o.kind]}</div>}
+					<button data-mention={i} role="option" aria-selected={i === active} className={`ghost ${i === active ? "on" : ""}`} onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => onActive(i)} onClick={() => onPick(o.id)} title={o.kind === "everyone" ? tr("Rinda visiem nonāk pie BPV vienīgā: viņš izlemj, kam to nodot.") : o.description}>
+						<b>@{o.id}</b>{" "}
+						<span className="dim">{o.kind === "everyone" ? tr("Visi — nonāk pie BPV") : o.kind === "department" ? `${o.name} · ${o.members!.join(", ")}` : o.id === LEAD_ID ? tr("Vadošais aģents") : o.name}</span>
+					</button>
+				</Fragment>
 			))}
 		</div>
 	);

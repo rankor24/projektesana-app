@@ -886,6 +886,14 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .mention-pop { display: flex; flex-direction: column; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--elev); max-height: 160px; overflow: auto; }
 .mention-pop button { text-align: left; border-radius: 0; }
 .mention-pop button.on { background: var(--elev2); }
+.mention-pop button { flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mention-head { flex: none; padding: 4px 10px 1px; }
+.mention-none { padding: 6px 10px; }
+.mention-tag { color: var(--accent); font-weight: 600; }
+/* the tags in the message box: a tint behind the textarea's own text, in a copy of its layout (OpenMausBot MentionTextarea) */
+.mention-mirror { position: absolute; top: 0; left: 0; bottom: 0; overflow: hidden; pointer-events: none; padding: 10px 12px 4px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; }
+.mention-mirror .mention-tag { color: transparent; font-weight: inherit; border-radius: 3px; background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.composer-field textarea { position: relative; }
 .notice { padding: 2px 10px; border-top: 1px solid var(--border); }
 /* process mode (task 14.8): the strip in the chat, the block on Pārskats, the gate card */
 .pstrip { display: flex; flex-direction: column; gap: 3px; padding: 4px 10px; border-bottom: 1px solid var(--border); }

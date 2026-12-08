@@ -1,10 +1,9 @@
 // What the chat window knows about threads: the project's threads, the run table and queue, Gaida tevi, the agents, and the last step of each running thread.
 // Everything is pushed by main (threads.changed, queue.changed, waiting.changed, agent.event); the first read only fills what has not been pushed yet.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { normRef, type AgentSpec } from "../../shared/agent-types";
+import type { AgentSpec } from "../../shared/agent-types";
 import { LEAD_ID, type IncidentView, type PauseTarget, type QueueView, type Thread, type ThreadState, type WaitingItem, type WaitReason } from "../../shared/thread-types";
-import { EVERYONE_WORDS } from "../../shared/everyone";
-import { BPV_ID } from "../../shared/departments";
+import type { Department } from "../../shared/departments";
 import type { RunEvent } from "../../shared/types";
 import { call, on } from "../bridge";
 import { ui, useUi } from "../state";
@@ -15,17 +14,6 @@ const NO_QUEUE: QueueView = { running: [], queued: [], why: {}, paused: false, w
 /** "Vadošais" for the lead, the specialist's name, or the bare id of one that was removed in Iestatījumi. */
 export function agentName(id: string, specs: readonly AgentSpec[]): string {
 	return id === LEAD_ID ? tr("Vadošais aģents") : (specs.find((s) => s.id === id)?.name ?? id);
-}
-
-/** The specialists "@" at the start of the message offers: those whose id or name starts with what is typed so far. Empty once a space follows the word. */
-export function mentionOptions(text: string, specs: readonly AgentSpec[]): AgentSpec[] {
-	const m = /^\s*@(\S*)$/.exec(text);
-	if (!m) return [];
-	const q = normRef(m[1]);
-	const own = specs.filter((s) => !q || normRef(s.id).startsWith(q) || normRef(s.name).startsWith(q));
-	// "@visi": a line to everyone goes to BPV alone (shared/everyone.ts), so it is offered when BPV is there
-	const everyone = specs.some((s) => s.id === BPV_ID) && (!q || EVERYONE_WORDS.some((w) => w.startsWith(q))) ? [{ id: "visi", name: tr("Visi — nonāk pie BPV"), description: tr("Rinda visiem nonāk pie BPV vienīgā: viņš izlemj, kam to nodot."), prompt: "", tools: [] } as AgentSpec] : [];
-	return [...own, ...everyone];
 }
 
 /** Newest first, the order main lists them in. */
@@ -79,6 +67,7 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 	const [queue, setQueue] = useState<QueueView>(NO_QUEUE);
 	const [waiting, setWaiting] = useState<WaitingItem[]>([]);
 	const [specs, setSpecs] = useState<AgentSpec[]>([]);
+	const [departments, setDepartments] = useState<Department[]>([]);
 	const [steps, setSteps] = useState<Record<string, string>>({});
 	/** every confirmation id that has been in the list: one that was and is gone has been answered (ids carry their run, so they never repeat) */
 	const seen = useRef(new Set<string>());
@@ -136,6 +125,9 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 		call("agents.list")
 			.then((v) => live && setSpecs(v.specs))
 			.catch(() => undefined);
+		call("departments.list")
+			.then((v) => live && setDepartments(v.departments))
+			.catch(() => undefined);
 		return () => {
 			live = false;
 		};
@@ -144,10 +136,14 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 	// the agents may have been changed in another window (Iestatījumi → Aģenti, a drag in the conversations window): read them again when this one gets focus
 	useEffect(() => {
 		let live = true;
-		const reread = () =>
+		const reread = () => {
 			call("agents.list")
 				.then((v) => live && setSpecs(v.specs))
 				.catch(() => undefined);
+			call("departments.list")
+				.then((v) => live && setDepartments(v.departments))
+				.catch(() => undefined);
+		};
 		window.addEventListener("focus", reread);
 		return () => {
 			live = false;
@@ -279,5 +275,5 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 	const retry = useCallback((id: string) => call("incidents.retry", id), []);
 	const dismiss = useCallback((id: string) => call("incidents.dismiss", id), []);
 
-	return { threads, queue, waiting, specs, lead, lanes, elsewhere, settled, pending, confirm, reload, selId, viewId, viewThread, leadPath, viewKey: `${projectId}|${selId}`, select, open, close, rename, pin, reopen, pause, incidents, retry, dismiss };
+	return { threads, queue, waiting, specs, departments, lead, lanes, elsewhere, settled, pending, confirm, reload, selId, viewId, viewThread, leadPath, viewKey: `${projectId}|${selId}`, select, open, close, rename, pin, reopen, pause, incidents, retry, dismiss };
 }

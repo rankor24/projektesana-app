@@ -4,6 +4,7 @@
 import { useState } from "react";
 import type { ChatMail } from "../../shared/api";
 import type { AgentSpec } from "../../shared/agent-types";
+import type { Department } from "../../shared/departments";
 import { hopOf, splitHandoffs, type AnswerPart, type HopState } from "../../shared/a2a";
 import type { QueueView } from "../../shared/thread-types";
 import { tr } from "../i18n";
@@ -15,6 +16,7 @@ import { agentName } from "./useThreads";
 export interface A2ACtx {
 	projectId: string | null;
 	specs: readonly AgentSpec[];
+	departments?: readonly Department[];
 	queue: QueueView;
 	/** the agent whose thread is on screen (the receiver of mail shown in it) */
 	here: string | null;

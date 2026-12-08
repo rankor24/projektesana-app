@@ -396,4 +396,6 @@ export const part7: Record<string, string> = {
 	"Lielākā platība, m²": "Largest area, m²",
 	"Atlasīt visas redzamās": "Select all shown",
 	" · redzamas {n}": " · {n} shown",
+	"Nav aģenta «{name}».": "No agent called «{name}».",
+	"Visiem": "Everyone",
 };

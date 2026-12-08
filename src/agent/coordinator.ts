@@ -624,7 +624,7 @@ export class Coordinator {
 			}
 		};
 		live.done = this.d.runner
-			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, ...(mayAsk ? { question } : {}), depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), ...(chatMail.length ? { mail: chatMail } : {}), wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer, onRevit })
+			.run({ runId, thread, spec, text, focus: item.input.focus, files: extra?.files ?? { images: [], text: "", refs: [] }, wave, signal: abort.signal, emit, ask, ...(mayAsk ? { question } : {}), depth, peer: ids.length > 0, ...(levelCap ? { levelCap } : {}), ...(chatMail.length ? { mail: chatMail } : {}), ...(item.input.cause.by === "user" ? { fromUser: true } : {}), wake: () => this.wake(thread.projectId), notesChanged: () => this.waitingChanged(), dataChanged: (what) => this.d.onData?.(thread.projectId, what), onSteer, onRevit })
 			.then(
 				(r) => {
 					ok = r.ok;

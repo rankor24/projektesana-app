@@ -25,6 +25,7 @@ import { lookupAgentModel } from "./agent-model.js";
 import { ANTIGRAVITY_NOT_CONNECTED, isAntigravity } from "./antigravity/provider.js";
 import { backupFor, classifyFailure, targetFor, type Failover, type Target } from "./failover/index.js";
 import { buildPrompt, withEarlier } from "./prompt.js";
+import { mentionNote } from "../shared/mention.js";
 import { fixedTokens, knowledgeFor, standingFor } from "./agents.js";
 import { OfficeMemory } from "../core/office-memory.js";
 import { declarationTokens } from "./declarations.js";
@@ -154,6 +155,8 @@ export interface RunInput {
 	dataChanged?: (what: string[]) => void;
 	/** steering: called with a handle while the engine can take a message mid-run, and with null when it cannot any more. The Claude subscription engine never offers one. */
 	onSteer?: (h: RunSteer | null) => void;
+	/** the user wrote this request themselves (not agent mail, a routine or Asana): the agents they "@" tagged in it are named to the agent */
+	fromUser?: boolean;
 	/** the run was started by other agents' mail: the transcript stamps the request line with it, and the chat shows it as agent mail, not as the user's words */
 	mail?: ChatMail[];
 	/** called when this run binds to (or switches) a Revit session PID, for queue / Activity UI observability */
@@ -710,7 +713,9 @@ export class ThreadRunner {
 				// this project's mailbox: the thread's open topics go into every prompt, and the mail tools write into it
 				const mailbox = this.d.mail?.(projectId);
 				const topics = mailbox ? topicsLine(openTopicsOf(thread, mailbox.topics(), mailbox.messages())) : "";
-				let prompt = buildPrompt(this.pinsOf(projectId), focus, [text.trim(), files.text].filter(Boolean).join("\n\n"), spec ? "" : this.planOf(projectId, true), topics);
+				// whom the user "@" tagged, said before their words (shared/mention.ts); only where there is a mailbox to write to them with
+				const tagged = (words: string) => (mailbox ? mentionNote(words, this.d.agents?.() ?? DEFAULT_AGENTS, this.d.departments?.() ?? [], spec ? spec.id : LEAD_ID) : "");
+				let prompt = buildPrompt(this.pinsOf(projectId), focus, [i.fromUser ? tagged(text) : "", text.trim(), files.text].filter(Boolean).join("\n\n"), spec ? "" : this.planOf(projectId, true), topics);
 				let promptTokens = estimateTextTokens(prompt) + files.images.length * IMAGE_TOKENS;
 				// the images go with the first turn only (a fix turn after a check has none)
 				let turnImages = files.images;
@@ -999,7 +1004,7 @@ ${autoFullText(claudeEngine)}` : "");
 								i.onSteer?.(
 												h && {
 													push: (m, taken) =>
-														h.push({ text: buildPrompt([], m.focus, [m.text.trim(), m.files.text].filter(Boolean).join("\n\n")), images: m.files.images.length ? m.files.images : undefined }, () => {
+														h.push({ text: buildPrompt([], m.focus, [tagged(m.text), m.text.trim(), m.files.text].filter(Boolean).join("\n\n")), images: m.files.images.length ? m.files.images : undefined }, () => {
 															try {
 																this.remember(thread, "user", m.text, m.files.refs);
 															} catch {

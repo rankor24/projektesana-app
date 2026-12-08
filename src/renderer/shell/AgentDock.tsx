@@ -29,7 +29,8 @@ import { windows, type PanelId } from "../windows";
 import { readUi } from "../../shared/ui-instruction";
 import { runUi } from "../run-ui";
 import { bimcraft } from "../preview/IfcView";
-import { parseMention } from "../../shared/mention";
+import { mentionChoices, mentionQueryAt, mentionRanges, parseMention } from "../../shared/mention";
+import { MentionMirror, MentionText } from "./MentionText";
 import { parseEveryone } from "../../shared/everyone";
 import { BPV_ID } from "../../shared/departments";
 import { LaneHead, LaneRows, whyText } from "./Lane";
@@ -37,7 +38,7 @@ import { ProcessStrip } from "./ProcessStrip";
 import { followMouse } from "./drag";
 import { MentionPop, SentNotice, ThreadPanel } from "./ThreadList";
 import { currentWave } from "../../shared/wave";
-import { agentName, mentionOptions, useThreads } from "./useThreads";
+import { agentName, useThreads } from "./useThreads";
 import { Waiting } from "./Waiting";
 import { TeamOffer } from "./TeamOffer";
 import { tr } from "../i18n";
@@ -150,6 +151,10 @@ export function AgentDock() {
 	/** a message went to another agent's thread: where it is, one click away */
 	const [notice, setNotice] = useState<{ agent: string } | null>(null);
 	const [pick, setPick] = useState(0);
+	/** where the cursor is in the message box: the "@" list is for the word under it */
+	const [caret, setCaret] = useState(0);
+	/** the "@" whose list Esc closed */
+	const [dismissed, setDismissed] = useState<number | null>(null);
 	/** Saruna = the thread on screen; Telpa = what the agents say to each other */
 	const sending = useRef(false);
 
@@ -507,7 +512,7 @@ export function AgentDock() {
 			// "@visi …" (a line to everyone) goes to BPV alone, always through main (it adds BPV's instruction)
 			const everyone = parseEveryone(t);
 			const m = everyone ? { agent: BPV_ID, text: everyone.text } : parseMention(t, T.specs);
-			const here = !everyone && m && viewThread && m.agent === viewThread.agent ? m : null;
+			const here = !everyone && m && m.agent === (viewThread?.agent ?? "lead") ? m : null;
 			if (m && !here) {
 				await call("agent.send", projectId, t, focus, atts);
 				setText("");
@@ -659,11 +664,23 @@ export function AgentDock() {
 			setErr(errText(e));
 		}
 	};
-	// "@" at the very start offers the agents; picking one writes "@id "
-	const options = mentionOptions(text, T.specs);
+	// "@" anywhere offers the agents and departments; picking one writes "@id " where the cursor is (OpenMausBot Composer pickMention)
+	const mention = mentionQueryAt(text, caret);
+	const asked = mention && mention.start !== dismissed ? mention : null;
+	const options = asked ? mentionChoices(T.specs, T.departments, asked.query, { self: viewThread?.agent ?? "lead", atStart: !text.slice(0, asked.start).trim() }) : [];
+	// a typed word that names nobody says so; a space ends it
+	const unmatched = asked && !options.length && T.specs.length && /^[\p{L}\p{N}_-]+$/u.test(asked.query) && !mentionRanges(`@${asked.query}`, T.specs, T.departments).length ? asked.query : null;
 	const choose = (id: string) => {
-		setText((x) => x.replace(/^(\s*)@\S*$/, `$1@${id} `));
-		inputRef.current?.focus();
+		if (!mention) return;
+		const after = text.slice(caret);
+		const next = `${text.slice(0, mention.start)}@${id}${/^\s/.test(after) ? "" : " "}${after}`;
+		const at = mention.start + id.length + 2;
+		setText(next);
+		setCaret(at);
+		requestAnimationFrame(() => {
+			inputRef.current?.focus();
+			inputRef.current?.setSelectionRange(at, at);
+		});
 	};
 
 	const st = status.data;
@@ -686,7 +703,7 @@ export function AgentDock() {
 	// why the conversation on screen waits (its own lane carries the reason); null reads as plain "queued"
 	const queuedWhy = T.lanes.find((l) => l.threadId === viewId && l.state === "queued")?.why ?? null;
 	// what the chat needs to show agent mail and handoffs: names, the queue (a chip's "working"), and a way to open a thread
-	const a2a: A2ACtx = { projectId, specs: T.specs, queue: T.queue, here: viewThread?.agent ?? "lead", open: T.select };
+	const a2a: A2ACtx = { projectId, specs: T.specs, departments: T.departments, queue: T.queue, here: viewThread?.agent ?? "lead", open: T.select };
 	const lastRun = [...lines].reverse().find((l): l is Extract<Line, { kind: "run" }> => l.kind === "run")?.runId ?? null;
 	// which lines get which message tools: Edit on the user's last message, Retry on what came after it (an answer or an error), chips under the last answer.
 	// The transcript counts every user line (agent mail too) when a branch is cut, so the count here does the same.
@@ -968,7 +985,7 @@ export function AgentDock() {
 					</div>
 				)}
 				{blind && <div className="attach-warn small">{tr("Modelis {model} neredz attēlus — Iestatījumos izvēlies citu modeli vai noņem attēlu.", { model: st?.model })}</div>}
-				<MentionPop options={options} active={Math.min(pick, options.length - 1)} onPick={choose} />
+				<MentionPop options={options} active={Math.min(pick, options.length - 1)} unmatched={unmatched} onPick={choose} onActive={setPick} />
 				<div className="composer">
 					<PlanBlock projectId={projectId} aside={jobsHead} />
 					{editing && (
@@ -1004,6 +1021,7 @@ export function AgentDock() {
 							onMouseDown={startInputResize}
 							onDoubleClick={() => saveInputH(null)}
 						/>
+						<MentionMirror text={text} ranges={mentionRanges(text, T.specs, T.departments)} inputRef={inputRef} />
 						<textarea
 							ref={inputRef}
 							rows={2}
@@ -1012,10 +1030,19 @@ export function AgentDock() {
 							placeholder={closedView ? tr("Saruna ir slēgta") : st && !st.signedIn ? tr("nav pieslēgts — atver Iestatījumi") : workingHere ? tr("Aģents strādā — raksti tālāk, ziņa nonāks pie viņa pēc tekošā soļa (Ctrl+Enter)") : tr("Raksti aģentam… @ izvēlas speciālistu (Ctrl+Enter) · Ctrl+V ielīmē ekrānuzņēmumu")}
 							onChange={(e) => {
 								setText(e.target.value);
+								setCaret(e.target.selectionStart);
+								if (mentionQueryAt(e.target.value, e.target.selectionStart)?.start !== dismissed) setDismissed(null);
 								setPick(0);
 							}}
+							onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
 							onKeyDown={(e) => {
 								if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) return void send();
+								// an input method's own Enter and arrows pick its candidates, not a tag
+								if (e.nativeEvent.isComposing) return;
+								if (e.key === "Escape" && asked && (options.length || unmatched)) {
+									e.preventDefault();
+									return setDismissed(asked.start);
+								}
 								if (e.key === "Escape" && editing) return cancelEdit();
 								if (options.length === 0) return;
 								const at = Math.min(pick, options.length - 1);
@@ -1193,7 +1220,7 @@ function ChatLine({
 						)}
 					</div>
 				) : null}
-				<UserText text={l.text} citeId={citeId} thread={thread} onCite={onCite} />
+				<UserText text={l.text} citeId={citeId} thread={thread} onCite={onCite} tags={a2a} />
 				{tools && <MsgTools tools={tools} />}
 			</div>
 		);
@@ -1257,7 +1284,8 @@ function ChatLine({
 
 /** A user's message: the user's own words (citable, like an answer), then each citation it carries with the user's answer to it (OpenMausBot).
  *  Pill → Uz avotu scrolls to the cited words and lights them up. A message from 2.37.0 starts with plain "> " quotes: those stay quote cards. */
-function UserText({ text, citeId, thread, onCite }: { text: string; citeId: string; thread?: string; onCite?: (c: CitationAttachment) => Promise<boolean> }) {
+function UserText({ text, citeId, thread, onCite, tags }: { text: string; citeId: string; thread?: string; onCite?: (c: CitationAttachment) => Promise<boolean>; tags: A2ACtx }) {
+	const words = (s: string) => <MentionText text={s} ranges={mentionRanges(s, tags.specs, tags.departments ?? [])} />;
 	const cited = splitTranscriptCitations(text);
 	const { head, quotes, rest } = splitQuotes(cited.display);
 	return (
@@ -1276,10 +1304,10 @@ function UserText({ text, citeId, thread, onCite }: { text: string; citeId: stri
 								{q}
 							</blockquote>
 						))}
-						{rest}
+						{words(rest)}
 					</>
 				) : (
-					cited.display
+					words(cited.display)
 				)}
 			</div>
 			<SentCitations citations={cited.citations} onNavigate={onCite} />

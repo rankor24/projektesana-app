@@ -501,6 +501,7 @@ export class AgentSession {
 		if (!m) return this.sendTo(this.leadOf(projectId), text, focus, attachments, onRunId);
 		// refused before a thread is opened for it
 		if (!m.text.trim() && !attachments.length) throw new Error("Tukšs ziņojums.");
+		if (m.agent === LEAD_ID) return this.sendTo(this.leadOf(projectId), m.text, focus, attachments, onRunId);
 		const open = this.threads(projectId).list({ agent: m.agent, open: true })[0];
 		return this.sendTo(open ?? this.openThread(projectId, m.agent), m.text, focus, attachments, onRunId);
 	}
