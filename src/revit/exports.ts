@@ -71,7 +71,7 @@ o.FileVersion = (string)parameters[2] == "IFC2x3" ? IFCVersion.IFC2x3CV2 : IFCVe
 return document.Export((string)parameters[0], (string)parameters[1], o);`,
 	// parameters: [full path of the working copy]; SaveAs re-points the open document to the copy: the original file is not
 	// written again by anything the agent does afterwards
-	saveAsWork: `document.SaveAs((string)parameters[0], new SaveAsOptions { OverwriteExistingFile = false });
+	saveAsWork: `document.SaveAs((string)parameters[0], new SaveAsOptions { OverwriteExistingFile = false, MaximumBackups = 1, Compact = true });
 return document.PathName;`,
 } as const;
 

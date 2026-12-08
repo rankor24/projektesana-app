@@ -32,7 +32,7 @@ import { AppSettings } from "./settings.js";
 import { PopoutManager } from "./windows.js";
 import { popTitle } from "../shared/popout.js";
 import { Registry } from "../core/registry.js";
-import { snapshotAppData } from "../core/safe-file.js";
+import { compressIfc, snapshotAppData, trimRevitBackups } from "../core/safe-file.js";
 import { ProjectEngine } from "./engine.js";
 import { RevitClientPool, defaultServerJs, launchSpec, localAppDataDir, resolveRevitLaunch, setBundledRevitDir, bundledRevitDir } from "../revit/client.js";
 import { syncAddins } from "../revit/addin-install.js";
@@ -82,6 +82,9 @@ if (process.platform === "win32") app.setAppUserModelId("lv.buvdizains.projektes
 const settings = new AppSettings(appDir, crypto);
 // before anything reads or writes: a copy of settings, project list, layout and the key files (see core/safe-file.ts)
 snapshotAppData(appDir);
+// disk space on C: old Revit backups of the working copies go, IFC files are compressed in place
+trimRevitBackups(join(appDir, "projects"));
+compressIfc(join(appDir, "projects"));
 
 mkdirSync(settings.logsDir(), { recursive: true });
 const logFile = join(settings.logsDir(), "app.log");

@@ -8,7 +8,7 @@
 //   an agent's own file       → work\agent\
 // A version is recorded only when its bytes differ from the series' latest, and its bytes are COPIED to output-blobs\<sha>.<ext>, so the
 // file can be overwritten, moved or removed later and the version stays. A copy, not a hard link: write_file overwrites in place, and
-// a hard-linked "frozen" copy would change with it. output-blobs\ is backed up (unlike blobs\, which a scan of the office folder rebuilds).
+// a hard-linked "frozen" copy would change with it. output-blobs\ is not in the backup zip (core/safe-file.ts): it lives in the project's data folder only.
 // outputs.json is a meta file: each change of it is also kept under versions\ like the rest of the app's data.
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
