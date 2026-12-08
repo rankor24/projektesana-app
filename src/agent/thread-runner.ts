@@ -31,6 +31,7 @@ import { OfficeMemory } from "../core/office-memory.js";
 import { declarationTokens } from "./declarations.js";
 import { listSkills, officeSkillsDir } from "./skills.js";
 import { slashNote } from "./slash-skill.js";
+import { BURST, parseSlash } from "../shared/slash.js";
 import { isGoal, roomPrompt } from "../shared/room.js";
 import { type FixRemark, readProcess, statusText } from "../core/process.js";
 import { EXPERT_META } from "../shared/expert-types.js";
@@ -454,6 +455,8 @@ export class ThreadRunner {
 				// an Asana run carries its own Auto setting (SessionDeps.autoFor); every other thread follows the button
 				// the ekspertīze agent is not widened by Auto (shared/auto-mode.ts AUTO_EXEMPT_AGENTS): its own list, its helpers' too, and no Claude Code tools
 				const full = autoPowers(thread.agent, this.d.autoFor?.(thread.id, i.wave) ?? s.autoApprove === true);
+				// "/burst" gives a specialist without Auto the read-only helpers for this one run (the lead and Auto have them anyway)
+				const burst = !!i.fromUser && parseSlash(text)?.name === BURST;
 				const runDir = join(this.d.runsDir, runId);
 				mkdirSync(runDir, { recursive: true });
 				writeFileSync(join(runDir, "focus.json"), JSON.stringify(focus), "utf8");
@@ -573,7 +576,7 @@ export class ThreadRunner {
 				}
 
 				// a specialist's own thread in Auto mode also has run_subagent and delegate (`extraTools` below)
-				const gate = new Gate(own ? (n) => (own.has(n) || n === LOAD_TOOLS_NAME || n === CALL_TOOL_NAME || n === DIALOG_NOTICES_TOOL || n === ASK_USER_TOOL || POPUP_TOOLS.includes(n) || Object.hasOwn(MAIL_TOOL_LEVELS, n) || (full && MAIN_TOOLS.has(n)) ? levelOf(n) : "never") : (n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
+				const gate = new Gate(own ? (n) => (own.has(n) || n === LOAD_TOOLS_NAME || n === CALL_TOOL_NAME || n === DIALOG_NOTICES_TOOL || n === ASK_USER_TOOL || POPUP_TOOLS.includes(n) || Object.hasOwn(MAIL_TOOL_LEVELS, n) || (full && MAIN_TOOLS.has(n)) || (burst && n === "run_subagent") ? levelOf(n) : "never") : (n) => (PROCESS_OWN_TOOLS.has(n) ? "never" : levelOf(n)), async (req: ConfirmRequest) => {
 					if (signal.aborted) return false;
 					const hasRevit = req.batch.some((b) => revitTools.has(b.tool) || b.tool.startsWith("revit_"));
 					// a batch that changes the Revit model runs only on this project's working copy (never the office file)
@@ -966,7 +969,7 @@ ${autoFullText(claudeEngine)}` : "");
 							onDrain: (fn) => (drainAddin = fn),
 						});
 					}
-					const lanes = spec && !full ? [] : subagentTools(laneDeps);
+					const lanes = spec && !full ? subagentTools(laneDeps).filter((t) => burst && t.name === "run_subagent") : subagentTools(laneDeps);
 					// send_message and close_topic, and for every agent report_answer; BPV and a department's lead also assign_task and escalate
 					const mail = md ? [...mailTools(md), ...taskTools(md, { chief: chiefOf(md) }), ...waitTools(md)] : [];
 					// the agent's own computer use on Revit's popups, for one still open after its call ended (the user's ruling of 2026-11-26; the rules say when, rule 10)

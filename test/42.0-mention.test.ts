@@ -114,4 +114,6 @@ test("slash: a command only where it may stand; the named skill's text is what t
 	assert.match(hit!.note, /SOLIS-VIENS/);
 	assert.equal(slashNote("/nav-tadas", synced, join(synced, "none")), null);
 	assert.match(slashNote("/learn par asīm", synced, join(synced, "none"))!.note, /draft_skill/);
+	assert.match(slashNote("/setup", synced, join(synced, "none"))!.note, /edit_own_role/);
+	assert.match(slashNote("@ar /burst pārbaudi visas daļas", synced, join(synced, "none"))!.note, /run_subagent/);
 });

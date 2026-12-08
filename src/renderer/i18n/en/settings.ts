@@ -553,6 +553,8 @@ export const settings: Record<string, string> = {
 	"gaida līdz {t}": "waits until {t}",
 	"Otrs viedoklis": "Second opinion",
 	"Sagatavot prasmes melnrakstu no šīs sarunas": "Draft a skill from this conversation",
+	"Aģents iztaujā tevi un iekārto sevi šim darbam": "The agent interviews you and sets itself up for the job",
+	"Sadalīt darbu daļās un darīt tās vienlaikus": "Split the job into parts and run them at once",
 	"Karte": "Map",
 	"Komandas karte": "Team map",
 	"Atver projektu, lai redzētu, kurš ar kuru tajā sarakstījies.": "Open a project to see who has written to whom in it.",

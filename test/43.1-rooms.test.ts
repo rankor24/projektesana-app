@@ -56,3 +56,33 @@ test("room: one conversation, two speakers; the second sees what the first said;
 	assert.equal(s.findThread(room.id, null)?.agent, "ar", "the room keeps its lead");
 	await s.shutdown?.();
 });
+
+test("/burst gives a specialist the read-only helpers for that one message, and the gate lets them run", async () => {
+	const dir = tmp("burst-");
+	mkdirSync(join(dir, "chat"), { recursive: true });
+	const rt = createPiRuntime({ path: join(dir, "pi.json"), apiKey: () => null });
+	const seen: { tools: string[]; allowed: boolean }[] = [];
+	const s = new AgentSession({
+		runtime: async () => rt,
+		settings: () => ({ ...DEFAULT_SETTINGS }),
+		toolsServer: () => ({ command: "node", args: [], env: {} }),
+		revit: () => null,
+		ctx: { projectsDir: dir, dataDir: dir, appDir: dir },
+		agents: () => TEAM,
+		runsDir: join(dir, "runs"),
+		chatDir: join(dir, "chat"),
+		emit: () => {},
+		runAgent: (async (o: { extraTools?: { name: string }[]; beforeToolCall: (c: unknown) => Promise<unknown>; onEvent: (e: unknown) => void }) => {
+			const call = { toolCall: { name: "run_subagent", arguments: {} }, args: {}, assistantMessage: { content: [] } };
+			seen.push({ tools: (o.extraTools ?? []).map((t) => t.name), allowed: (await o.beforeToolCall(call)) === undefined });
+			o.onEvent({ type: "done", text: "Labi." });
+		}) as never,
+	});
+	const thread = s.openThread(null, "ar");
+	for (const [n, words] of ["/burst pārbaudi visas daļas", "pārbaudi visas daļas"].entries()) {
+		await s.sendToThread(thread.id, null, words, []);
+		for (let i = 0; i < 100 && s.threadHistory(thread.id, null).length < 2 * (n + 1); i++) await new Promise((r) => setTimeout(r, 30));
+	}
+	assert.deepEqual(seen.map((x) => [x.tools.includes("run_subagent"), x.tools.includes("delegate"), x.allowed]), [[true, false, true], [false, false, false]]);
+	await s.shutdown?.();
+});
