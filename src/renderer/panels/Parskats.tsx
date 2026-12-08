@@ -385,6 +385,9 @@ export function Parskats() {
 								{inc.mayRetry && (
 									<button className="small primary" onClick={() => void call("incidents.retry", inc.id)}>{tr("Atkārtot")}</button>
 								)}
+								{inc.agent !== "bpv" && (
+									<button className="small" onClick={() => void call("incidents.ask", inc.id).then((r) => T.select(r.threadId))}>{tr("Pajautāt BPV")}</button>
+								)}
 								<button className="small ghost" onClick={() => void call("incidents.dismiss", inc.id)}>{tr("Noņemt")}</button>
 							</div>
 						))}

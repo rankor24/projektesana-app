@@ -495,6 +495,10 @@ export class AgentSession {
 		return this.coordinator.retryIncident(id);
 	}
 
+	askIncident(id: string): { threadId: string } {
+		return this.coordinator.askChief(id);
+	}
+
 	dismissIncident(id: string): void {
 		this.coordinator.dismissIncident(id);
 	}

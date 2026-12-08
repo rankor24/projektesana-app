@@ -82,6 +82,7 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"pause.set": "confirm",
 	"incidents.retry": "confirm",
 	"incidents.dismiss": "confirm",
+	"incidents.ask": "confirm",
 	"activity.recent": "read",
 	// the agent log is the user's debug view: whole prompts and tool answers, large and not for the agent's own context
 	"agentlog.runs": "never",

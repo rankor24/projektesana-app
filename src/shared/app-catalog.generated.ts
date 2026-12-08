@@ -404,6 +404,13 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		],
 		"doc": "Drop an incident from the list without retrying it."
 	},
+	"incidents.ask": {
+		"sig": "(id: string) => { threadId: string }",
+		"params": [
+			"id"
+		],
+		"doc": "«Pajautāt BPV»: his advice on one incident, in the project's Problēmas conversation"
+	},
 	"agent.confirm": {
 		"sig": "(confirmId: string, allow: boolean) => void",
 		"params": [

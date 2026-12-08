@@ -620,6 +620,8 @@ export interface ApiSpec {
 	"incidents.retry": (id: string) => { runId: string | null; queued: boolean };
 	/** Drop an incident from the list without retrying it. */
 	"incidents.dismiss": (id: string) => void;
+	/** «Pajautāt BPV»: his advice on one incident, in the project's Problēmas conversation */
+	"incidents.ask": (id: string) => { threadId: string };
 	"agent.confirm": (confirmId: string, allow: boolean) => void;
 	/** The user's answer to an agent's question card (`ask_user`): one list per question (picked labels and own words); null closes it unanswered. */
 	"agent.answer": (questionId: string, answers: string[][] | null) => void;
@@ -1030,6 +1032,7 @@ export const API_NAMES = [
 	"pause.set",
 	"incidents.retry",
 	"incidents.dismiss",
+	"incidents.ask",
 	"agent.confirm",
 	"agent.answer",
 	"threads.fork",

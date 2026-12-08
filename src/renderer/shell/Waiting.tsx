@@ -10,6 +10,7 @@ import type { ExpertRemark } from "../../shared/expert-types";
 import { gateStage } from "../../shared/process-view";
 import { parseEscalation } from "../../shared/escalation";
 import type { WaitingItem } from "../../shared/waiting";
+import { BPV_ID } from "../../shared/departments";
 import { call, errText } from "../bridge";
 import { agentName } from "./useThreads";
 import { tr } from "../i18n";
@@ -208,8 +209,26 @@ const INCIDENT_WORD ={ failed: tr("neizdevās"), stalled: tr("pārstāja darboti
 
 /** One incident: which agent, what happened, what the run said and what it was asked, and Retry / Dismiss. Used in Gaida tevi and in the conversations panel (core/incidents.ts has the rules:
  *  a thread is retried at most twice an hour, the third time the cause has to be fixed). Retry is main's (`incidents.retry`); the row goes when main says the list changed. */
+/** What the app can tell by itself about a failure only the user can mend. */
+const CAUSE_HINT: Record<string, () => string> = {
+	limit: () => tr("Beidzies AI limits vai kredīti: sagaidi vai nomaini modeli."),
+	signed_out: () => tr("AI pierakstīšanās vairs neder: pieraksties no jauna."),
+	connection: () => tr("Savienojuma kļūda: atkārto; ja atkārtojas, pārstartē lietotni."),
+	setup: () => tr("Vispirms salabo to, ko saka kļūda, tad atkārto."),
+	steps: () => tr("Darbs bija par lielu vienam gājienam: sadali to mazākos."),
+};
+
 export function IncidentRow({ i, specs, projectId, onOpen, onRetry, onDismiss }: { i: Extract<WaitingItem, { kind: "incident" }>; specs: AgentSpec[]; projectId: string | null; onOpen: (threadId: string) => void; onRetry: (id: string) => void; onDismiss: (id: string) => void }) {
 	const here = i.projectId === projectId;
+	const [asked, setAsked] = useState("");
+	const hint = i.cause ? CAUSE_HINT[i.cause]?.() : undefined;
+	const ask = () => {
+		setAsked(tr("Pajautāts: padoms būs BPV sarunā «Problēmas»."));
+		call("incidents.ask", i.id).then(
+			(r) => here && onOpen(r.threadId),
+			(e) => setAsked(errText(e)),
+		);
+	};
 	return (
 		<div className="confirm incident">
 			<div className="row small">
@@ -224,6 +243,7 @@ export function IncidentRow({ i, specs, projectId, onOpen, onRetry, onDismiss }:
 				)}
 			</div>
 			<div className="small incident-detail">{i.detail}</div>
+			{hint && <div className="small">{hint}</div>}
 			{i.request && (
 				<div className="dim small incident-request" title={i.request}>
 					{tr("Prasība: {request}", { request: i.request })}
@@ -233,11 +253,17 @@ export function IncidentRow({ i, specs, projectId, onOpen, onRetry, onDismiss }:
 				<button className="primary small" disabled={!i.mayRetry} onClick={() => onRetry(i.id)} title={i.mayRetry ? tr("Saruna turpina no vietas, kur apstājās") : tr("Šī saruna jau ir atkārtota divreiz stundas laikā: izlabo cēloni")}>
 					{tr("Atkārtot")}
 				</button>
+				{i.agent !== BPV_ID && (
+					<button className="small" disabled={!!asked} onClick={ask}>
+						{tr("Pajautāt BPV")}
+					</button>
+				)}
 				<button className="small" onClick={() => onDismiss(i.id)} title={tr("Noņem no saraksta, neatkārtojot")}>
 					{tr("Noņemt")}
 				</button>
 				{i.retries > 0 && <span className="dim small">{tr("jau mēģināts: {n}", { n: i.retries })}</span>}
 				{i.retriedBy && <span className="dim small">{tr("{who} atkārtoja", { who: i.retriedBy })}</span>}
+				{asked && <span className="dim small">{asked}</span>}
 			</div>
 		</div>
 	);

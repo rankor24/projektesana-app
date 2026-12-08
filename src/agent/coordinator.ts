@@ -18,7 +18,8 @@ import type { RunRevitInfo } from "../shared/agent-log.js";
 import { answered, inboxOf, limitsOf, pendingOf, runDepth, shouldWake, deliveryText, type Mailbox, type Message } from "../core/messages.js";
 import { EKS } from "../core/process-def.js";
 import { Holds, handoffText, refusalText, type HeldBy } from "../core/holds.js";
-import { IncidentStore, PROBLEMS_TITLE, STALL_MS, incidentReport, isStalled, reportsPrompt } from "../core/incidents.js";
+import { IncidentStore, PROBLEMS_TITLE, STALL_MS, incidentReport, isStalled, reportsPrompt, wantsAdvice } from "../core/incidents.js";
+import { causeOf } from "./incident-cause.js";
 import { finishedTaskThread, levelOfMessages, mayHandleIncidentOf, type Level } from "../core/chief.js";
 import { BPV_ID, departmentOf, DEFAULT_DEPARTMENTS, type Department } from "../shared/departments.js";
 import type { ThreadStore } from "../core/threads.js";
@@ -98,6 +99,8 @@ interface Live {
 	askedBy: string[];
 	/** what it was asked, for the incident's "request" line */
 	request: string;
+	/** a message handed this work over: its sender hears of a failure, so BPV is not woken too */
+	handed: boolean;
 	/** the way into the agent while an attempt of the engine is going (steering); null when the engine has none or the attempt is over */
 	steer: RunSteer | null;
 	/** Stop was pressed: the run is no longer shown as running and holds no slot, though its engine may still be winding down (closing a tool server, a provider that answers a cancel late) */
@@ -394,7 +397,7 @@ export class Coordinator {
 				if (item.id === own) failed.set(item.id, err);
 				else {
 					// nobody was looking at this start (a woken thread, a restored item): it goes into the incidents list
-					this.noteIncident(item.projectId, item.threadId, item.agent, "not-started", err.message, item.input.text);
+					this.noteIncident(item.projectId, item.threadId, item.agent, "not-started", err.message, item.input.text, item.input.cause.by === "message");
 					this.surface(item, files?.runId, err);
 				}
 				// a run that a message should have started: its senders hear that it cannot happen
@@ -540,7 +543,7 @@ export class Coordinator {
 			}
 			this.d.emit(runId, e, meta);
 		};
-		const live: Live = { runId, thread, wave, abort, done: Promise.resolve(), lastActive: Date.now(), askedBy, request: item.input.text, steer: null };
+		const live: Live = { runId, thread, wave, abort, done: Promise.resolve(), lastActive: Date.now(), askedBy, request: item.input.text, handed: ids.length > 0, steer: null };
 		const ask = (req: ConfirmRequest) =>
 			new Promise<boolean>((resolve) => {
 				// Auto mode (Settings.autoApprove, the button in the chat): the card is not shown. This is asked only after every refusal that no click lifts has been made
@@ -626,7 +629,7 @@ export class Coordinator {
 			// what the user must be able to see and retry: a run that failed or stalled; a run the user stopped (or a pause did) is not one, and a run that worked clears the thread's
 			if (!this.closing) {
 				// a stall was recorded by the watchdog the moment it stopped the run (an engine that ignores its signal never gets here)
-				if (!live.stalled && !ok && !abort.signal.aborted) this.noteIncident(thread.projectId, thread.id, thread.agent, "failed", lastError ?? "gājiens beidzās bez rezultāta", item.input.text);
+				if (!live.stalled && !ok && !abort.signal.aborted) this.noteIncident(thread.projectId, thread.id, thread.agent, "failed", lastError ?? "gājiens beidzās bez rezultāta", item.input.text, owed.length > 0);
 				else if (ok && this.d.incidents?.settled(thread.id)) this.waitingChanged();
 			}
 			// a task thread whose work is over goes to the archive (only after a good run a message started: a failed one stays in sight)
@@ -920,19 +923,37 @@ export class Coordinator {
 
 	// ---- incidents ------------------------------------------------------------------------------------------------------------------
 
-	private noteIncident(projectId: string | null, threadId: string, agent: string, kind: "failed" | "stalled" | "not-started", detail: string, request: string): void {
+	private noteIncident(projectId: string | null, threadId: string, agent: string, kind: "failed" | "stalled" | "not-started", detail: string, request: string, handed: boolean): void {
 		try {
-			const view = this.d.incidents?.add({ projectId, threadId, agent, what: kind, detail, request }, this.now());
+			const view = this.d.incidents?.add({ projectId, threadId, agent, what: kind, cause: causeOf(detail), detail, request }, this.now());
 			if (view) {
 				this.waitingChanged();
-				this.tellChief(view);
+				if (!handed && wantsAdvice(view)) this.tellChief(view);
 			}
 		} catch {
 			// the list is a help to the user; it never gets in the way of the run's own end
 		}
 	}
 
-	/** A broken run reaches the Chief as a turn (OpenMausBot docs/team-incidents.md), in one "Problēmas" conversation per project. Not for the Chief's own
+	/** The user's «Pajautāt BPV» on any incident, whatever its cause. Returns the conversation the advice will be in. */
+	askChief(id: string): { threadId: string } {
+		const inc = this.d.incidents?.get(id);
+		if (!inc) throw new Error("Šis incidents vairs nav sarakstā.");
+		if (inc.agent === BPV_ID) throw new Error("Neizdevās paša BPV darbs: par to viņam nejautā.");
+		if (!this.d.specs?.().some((s) => s.id === BPV_ID)) throw new Error("Komandā nav BPV.");
+		const refused = this.handoffRefusal(BPV_ID);
+		if (refused) throw new Error(refused);
+		const thread = this.problemsThread(inc.projectId);
+		this.tellChief(inc);
+		return { threadId: thread.id };
+	}
+
+	private problemsThread(projectId: string | null): Thread {
+		const store = this.d.threads(projectId);
+		return store.list({ agent: BPV_ID, open: true }).find((x) => x.title === PROBLEMS_TITLE) ?? store.create({ projectId, agent: BPV_ID, title: PROBLEMS_TITLE, startedBy: "app" });
+	}
+
+	/** A report reaches the Chief as a turn (OpenMausBot docs/team-incidents.md), in one "Problēmas" conversation per project. Not for the Chief's own
 	 *  failures (they stay the user's, so there is no loop), and not while the Chief is paused: the row in "Gaida tevi" is there either way. */
 	private tellChief(v: IncidentView): void {
 		if (v.agent === BPV_ID || this.closing || !this.d.specs?.().some((s) => s.id === BPV_ID)) return;
@@ -951,8 +972,7 @@ export class Coordinator {
 				this.reports.delete(key);
 				return;
 			}
-			const store = this.d.threads(projectId);
-			const t = store.list({ agent: BPV_ID, open: true }).find((x) => x.title === PROBLEMS_TITLE) ?? store.create({ projectId, agent: BPV_ID, title: PROBLEMS_TITLE, startedBy: "app" });
+			const t = this.problemsThread(projectId);
 			if (this.threadBusy(t.id)) return;
 			this.reports.delete(key);
 			this.d.onThread?.(t);
@@ -971,7 +991,7 @@ export class Coordinator {
 			if (l.stalled || l.abort.signal.aborted || !isStalled(l.lastActive, nowMs, parked.has(l), limitMs)) continue;
 			l.stalled = true;
 			l.abort.abort();
-			this.noteIncident(l.thread.projectId, l.thread.id, l.thread.agent, "stalled", `Nav aktivitātes ${Math.round(limitMs / 60_000)} minūtes; darbs apturēts.`, l.request);
+			this.noteIncident(l.thread.projectId, l.thread.id, l.thread.agent, "stalled", `Nav aktivitātes ${Math.round(limitMs / 60_000)} minūtes; darbs apturēts.`, l.request, l.handed);
 			n++;
 		}
 		return n;

@@ -141,6 +141,8 @@ export interface IncidentView {
 	threadId: string;
 	agent: string;
 	what: "failed" | "stalled" | "not-started";
+	/** who can act on it, as the app reads the error (agent/incident-cause.ts); absent in lists kept from before */
+	cause?: "limit" | "signed_out" | "connection" | "setup" | "steps" | "other";
 	/** what the run said when it stopped */
 	detail: string;
 	/** the request the run was working on */

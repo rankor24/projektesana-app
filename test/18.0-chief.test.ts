@@ -356,9 +356,7 @@ test("incidents: a failed run is listed with its request; a run the user stopped
 	assert.match(list[0].request, /Pārbaudi sienas/);
 	assert.equal(list[0].agent, "ar");
 	assert.equal(r.c.waiting().filter((w) => w.kind === "incident").length, 1, "it shows in Gaida tevi");
-	// BPV was woken by it (the test below); his turn ends before the rest
-	r.started[1].finish(true);
-	await new Promise((res) => setTimeout(res, 20));
+	assert.equal(r.started.length, 1, "a first unknown error does not wake BPV (the test below says what does)");
 
 	// the user's own Stop is no incident
 	const t = r.open("bk");
@@ -845,29 +843,59 @@ test("coordinator: a task whose agent waits to come back stays open; the woken r
 	}
 });
 
-test("coordinator: a failed run reaches BPV as one turn in its Problēmas conversation; BPV's own failure and a paused BPV do not", async () => {
+test("coordinator: BPV advises only where advice can help; the user's causes wait on the row; asking him works for any of them", async () => {
 	const settle = () => new Promise((res) => setTimeout(res, 20));
 	const r = rig();
+	// the office's own past failures: none of these is a question for him
+	for (const [n, error] of ['Unknown model "gemini-4-neon" for provider "google"', "MCP connection closed", "Two tool servers offer the same tool: get_schedule", "Partija noraidīta: aktīvais Revit dokuments nav šī projekta darba kopija."].entries()) {
+		await start(r, "ar");
+		r.started[n].finish(false, error);
+		await settle();
+		assert.equal(r.started.length, n + 1, error);
+	}
+	assert.deepEqual(new Set(r.incidents.list().map((i) => i.cause)), new Set(["setup", "connection"]));
+	// the step limit is one: advice, in one conversation, with no retry of his own asked for
 	await start(r, "ar");
-	r.started[0].finish(false, "tīkla kļūda");
+	r.started[4].finish(false, "Sasniegts soļu limits (80).");
 	await settle();
-	assert.deepEqual(r.started.map((x) => x.agent), ["ar", "bpv"]);
-	assert.match(r.started[1].text, /tīkla kļūda/);
+	assert.deepEqual(r.started.slice(5).map((x) => x.agent), ["bpv"]);
+	assert.match(r.started[5].text, /soļu limits[\s\S]*padomdevējs/);
 	await start(r, "bk");
-	r.started[2].finish(false, "cita kļūda");
+	r.started[6].finish(false, "Sasniegts soļu limits (80).");
 	await settle();
-	assert.equal(r.started.length, 3, "BPV is busy: the report waits");
-	r.started[1].finish(true);
+	assert.equal(r.started.length, 7, "BPV is busy: the report waits");
+	r.started[5].finish(true);
 	await settle();
-	assert.equal(r.started.length, 4);
-	assert.match(r.started[3].text, /cita kļūda/);
+	assert.equal(r.started.length, 8);
 	assert.equal(r.threads("P1").list({ agent: "bpv" }).length, 1, "the same conversation");
-	r.started[3].finish(false, "arī BPV");
+	r.started[7].finish(false, "Sasniegts soļu limits (80).");
 	await settle();
-	assert.equal(r.started.length, 4, "no report about the Chief to the Chief");
-	r.c.setHold({ kind: "agent", id: "bpv" }, true);
+	assert.equal(r.started.length, 8, "no report about the Chief to the Chief");
+	// the user asks about one the app did not send
+	const lost = r.incidents.list().find((i) => i.cause === "connection")!;
+	const asked = r.c.askChief(lost.id);
+	await settle();
+	assert.equal(r.started.length, 9);
+	assert.match(r.started[8].text, /Two tool servers|MCP connection/);
+	assert.equal(r.threads("P1").get(asked.threadId)?.agent, "bpv");
+	r.started[8].finish(true);
+	await settle();
+	// a failed hand-off is its sender's to handle: BPV is not woken too
+	const t = r.threads("P1").create({ projectId: "P1", agent: "uk", title: "uzdevums", startedBy: "app" });
+	await r.c.start({ threadId: t.id, projectId: "P1", text: "x", focus: [], cause: { by: "message", ids: ["m1"] } });
+	r.started[9].finish(false, "Sasniegts soļu limits (80).");
+	await settle();
+	assert.equal(r.started.length, 10);
+	// an unknown error: nothing the first time, advice when it comes back in the same conversation
 	await start(r, "ar");
-	r.started[4].finish(false, "x");
+	r.started[10].finish(false, "kaut kas dīvains");
 	await settle();
-	assert.equal(r.started.length, 5);
+	assert.equal(r.started.length, 11);
+	r.c.retryIncident(r.incidents.list().find((i) => i.detail === "kaut kas dīvains")!.id);
+	r.started[11].finish(false, "kaut kas dīvains");
+	await settle();
+	assert.equal(r.started[12]?.agent, "bpv");
+	r.started[12].finish(true);
+	r.c.setHold({ kind: "agent", id: "bpv" }, true);
+	assert.throws(() => r.c.askChief(lost.id));
 });
