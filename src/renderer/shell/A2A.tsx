@@ -9,6 +9,8 @@ import { hopOf, splitHandoffs, type AnswerPart, type HopState } from "../../shar
 import type { QueueView } from "../../shared/thread-types";
 import { tr } from "../i18n";
 import { Markdown } from "./Markdown";
+import { MentionText } from "./MentionText";
+import { mentionRanges } from "../../shared/mention";
 import { useMailbox } from "./useMailbox";
 import { agentName } from "./useThreads";
 
@@ -52,6 +54,8 @@ export function MailCard({ text, mail, ctx }: { text: string; mail: ChatMail[]; 
 	// one text per message when the heads line up with the mail; else the whole text under all the headers
 	const per = blocks.length === mail.length;
 	const body = per ? "" : bodyOf(text);
+	// agents write each other as "@id" (MAIL_RULES): drawn as the agent's coloured code, like in answers (2.45.0)
+	const tags = (s: string) => <MentionText text={s} ranges={mentionRanges(s, ctx.specs, []).filter((r) => r.kind === "agent")} team={{ specs: ctx.specs, departments: ctx.departments ?? [] }} />;
 	const all = per ? blocks.join("\n") : body;
 	const long = all.length > 420 || all.split("\n").length > 8;
 	const [open, setOpen] = useState(!long);
@@ -78,12 +82,12 @@ export function MailCard({ text, mail, ctx }: { text: string; mail: ChatMail[]; 
 						{tr("Sūtītāja saruna")} ↗
 					</button>
 				</div>
-				{per && blocks[i] && <div className={`mail-body ${open ? "" : "folded"}`}>{blocks[i]}</div>}
+				{per && blocks[i] && <div className={`mail-body ${open ? "" : "folded"}`}>{tags(blocks[i]!)}</div>}
 				</div>
 			))}
 			{body && (
 				<div className={`mail-body ${open ? "" : "folded"}`}>
-					{body}
+					{tags(body)}
 				</div>
 			)}
 			{long && (
@@ -139,10 +143,10 @@ export function HandoffChip({ part, ctx }: { part: Extract<AnswerPart, { kind: "
 /** An answer of the agent: its words as Markdown, its handoff notes as chips in place. */
 export function AnswerText({ text, ctx }: { text: string; ctx: A2ACtx }) {
 	const parts = splitHandoffs(text);
-	if (parts.length === 1 && parts[0]!.kind === "text") return <Markdown text={text} />;
+	if (parts.length === 1 && parts[0]!.kind === "text") return <Markdown text={text} tags={ctx} />;
 	return (
 		<>
-			{parts.map((p, i) => (p.kind === "text" ? <Markdown key={i} text={p.text} /> : <HandoffChip key={i} part={p} ctx={ctx} />))}
+			{parts.map((p, i) => (p.kind === "text" ? <Markdown key={i} text={p.text} tags={ctx} /> : <HandoffChip key={i} part={p} ctx={ctx} />))}
 		</>
 	);
 }

@@ -1025,7 +1025,7 @@ export function AgentDock() {
 				)}
 				{blind && <div className="attach-warn small">{tr("Modelis {model} neredz attēlus — Iestatījumos izvēlies citu modeli vai noņem attēlu.", { model: st?.model })}</div>}
 				<SlashPop options={commands} active={Math.min(pick, commands.length - 1)} onPick={chooseSkill} onActive={setPick} />
-				<MentionPop options={options} active={Math.min(pick, options.length - 1)} unmatched={unmatched} onPick={choose} onActive={setPick} />
+				<MentionPop options={options} active={Math.min(pick, options.length - 1)} unmatched={unmatched} onPick={choose} onActive={setPick} specs={T.specs} departments={T.departments} />
 				<div className="composer">
 					<PlanBlock projectId={projectId} aside={jobsHead} />
 					{editing && (
@@ -1336,7 +1336,7 @@ function ChatLine({
 /** A user's message: the user's own words (citable, like an answer), then each citation it carries with the user's answer to it (OpenMausBot).
  *  Pill → Uz avotu scrolls to the cited words and lights them up. A message from 2.37.0 starts with plain "> " quotes: those stay quote cards. */
 function UserText({ text, citeId, thread, onCite, tags }: { text: string; citeId: string; thread?: string; onCite?: (c: CitationAttachment) => Promise<boolean>; tags: A2ACtx }) {
-	const words = (s: string) => <MentionText text={s} ranges={mentionRanges(s, tags.specs, tags.departments ?? [])} />;
+	const words = (s: string) => <MentionText text={s} ranges={mentionRanges(s, tags.specs, tags.departments ?? [])} team={{ specs: tags.specs, departments: tags.departments ?? [] }} />;
 	const cited = splitTranscriptCitations(text);
 	const { head, quotes, rest } = splitQuotes(cited.display);
 	return (

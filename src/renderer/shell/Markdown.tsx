@@ -8,6 +8,35 @@ import type { Source } from "../../core/model";
 import { call, on } from "../bridge";
 import { ui, useUi } from "../state";
 import { useLoad } from "../ui";
+import type { AgentSpec } from "../../shared/agent-types";
+import type { Department } from "../../shared/departments";
+import { mentionRanges } from "../../shared/mention";
+import { AgentTag } from "./MentionText";
+
+/** The team, for drawing "@ar" in an answer as the agent's coloured code (2.45.0). Without it the text stays as written. */
+export interface AgentTags {
+	specs: readonly AgentSpec[];
+	departments?: readonly Department[];
+}
+
+/** Each "@agent" in the plain pieces of a line drawn as the agent's tag; links and other pieces pass through. */
+function tagged(nodes: ReactNode[], tags: AgentTags | undefined, key: string): ReactNode[] {
+	if (!tags?.specs.length) return nodes;
+	return nodes.flatMap((n, i) => {
+		if (typeof n !== "string" || !n.includes("@")) return [n];
+		const ranges = mentionRanges(n, tags.specs, []).filter((r) => r.kind === "agent");
+		if (!ranges.length) return [n];
+		const out: ReactNode[] = [];
+		let end = 0;
+		for (const r of ranges) {
+			if (r.start > end) out.push(n.slice(end, r.start));
+			out.push(<AgentTag key={`${key}-${i}-${r.start}`} id={r.id} specs={tags.specs} departments={tags.departments ?? []} />);
+			end = r.end;
+		}
+		if (end < n.length) out.push(n.slice(end));
+		return out;
+	});
+}
 
 const LINK = /\[([^\]]+)\]\(([^)\s]+)\)|\b(s_[0-9a-f]{8,16})\b/g;
 
@@ -42,11 +71,11 @@ function linked(text: string, titles: Map<string, string>, key: string): ReactNo
 	return out;
 }
 
-function Inline({ text, titles }: { text: string; titles: Map<string, string> }) {
+function Inline({ text, titles, tags }: { text: string; titles: Map<string, string>; tags?: AgentTags }) {
 	return (
 		<>
 			{inlineRuns(text).map((r, i) => {
-				const body = linked(r.text, titles, String(i));
+				const body = tagged(linked(r.text, titles, String(i)), tags, String(i));
 				if (r.code) return <code key={i}>{r.text}</code>;
 				const el = r.i ? <em>{body}</em> : <>{body}</>;
 				return r.b ? <strong key={i}>{el}</strong> : <Fragment key={i}>{el}</Fragment>;
@@ -78,7 +107,7 @@ function useSourceTitles(): Map<string, string> {
 	return s.data ?? NONE;
 }
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, tags }: { text: string; tags?: AgentTags }) {
 	const titles = useSourceTitles();
 	return (
 		<div className="md">
@@ -87,14 +116,14 @@ export function Markdown({ text }: { text: string }) {
 					const H = (["h3", "h4", "h5", "h6"] as const)[Math.min(b.level, 4) - 1];
 					return (
 						<H key={i}>
-							<Inline text={b.text} titles={titles} />
+							<Inline text={b.text} titles={titles} tags={tags} />
 						</H>
 					);
 				}
 				if (b.k === "p")
 					return (
 						<p key={i}>
-							<Inline text={b.text} titles={titles} />
+							<Inline text={b.text} titles={titles} tags={tags} />
 						</p>
 					);
 				if (b.k === "ul" || b.k === "ol") {
@@ -103,7 +132,7 @@ export function Markdown({ text }: { text: string }) {
 						<L key={i}>
 							{b.items.map((t, j) => (
 								<li key={j}>
-									<Inline text={t} titles={titles} />
+									<Inline text={t} titles={titles} tags={tags} />
 								</li>
 							))}
 						</L>
@@ -117,7 +146,7 @@ export function Markdown({ text }: { text: string }) {
 									<tr>
 										{b.rows[0]!.map((c, j) => (
 											<th key={j}>
-												<Inline text={c} titles={titles} />
+												<Inline text={c} titles={titles} tags={tags} />
 											</th>
 										))}
 									</tr>
@@ -127,7 +156,7 @@ export function Markdown({ text }: { text: string }) {
 										<tr key={j}>
 											{r.map((c, k) => (
 												<td key={k}>
-													<Inline text={c} titles={titles} />
+													<Inline text={c} titles={titles} tags={tags} />
 												</td>
 											))}
 										</tr>

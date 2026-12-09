@@ -899,6 +899,8 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .mention-head { flex: none; padding: 4px 10px 1px; }
 .mention-none { padding: 6px 10px; }
 .mention-tag { color: var(--accent); font-weight: 600; }
+/* an agent in the "@" list and in messages: its code in its department's colour on a faint tint of the same (2.45.0, the colour is inline) */
+.agent-tag { display: inline-block; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, currentColor 14%, transparent); font-weight: 700; letter-spacing: 0.02em; line-height: 1.35; white-space: nowrap; }
 /* the tags in the message box: a tint behind the textarea's own text, in a copy of its layout (OpenMausBot MentionTextarea) */
 .mention-mirror { position: absolute; top: 0; left: 0; bottom: 0; overflow: hidden; pointer-events: none; padding: 10px 12px 4px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; }
 .mention-mirror .mention-tag { color: transparent; font-weight: inherit; border-radius: 3px; background: color-mix(in srgb, var(--accent) 28%, transparent); }

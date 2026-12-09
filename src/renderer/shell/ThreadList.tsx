@@ -13,8 +13,9 @@ import { DEPARTMENT_NAME_MAX, departmentOf, type Department } from "../../shared
 import { markaPill, markasOf } from "../../shared/markas";
 import { LEAD_ID, type HeldView, type PauseTarget, type QueueView, type Thread, type ThreadState, type WaitingItem } from "../../shared/thread-types";
 import { agentName, liveState, useThreads } from "./useThreads";
-import { AGENT_DRAG_TYPE, DEPARTMENT_DRAG_TYPE, NO_DEPARTMENT, activityGroups, agentCode, buildTree, dropPlace, interactive, matches, moveDepartment, placeDepartment, planAgentDrop, sameDrop, shortTitle, shortWhen, stepAgent, unusedName, type ActivityGroupId, type AgentDrop, type AgentNode, type DropPlace } from "./sidebar-tree";
+import { AGENT_DRAG_TYPE, DEPARTMENT_DRAG_TYPE, NO_DEPARTMENT, activityGroups, buildTree, dropPlace, interactive, matches, moveDepartment, placeDepartment, planAgentDrop, sameDrop, shortTitle, shortWhen, stepAgent, unusedName, type ActivityGroupId, type AgentDrop, type AgentNode, type DropPlace } from "./sidebar-tree";
 import { useThreadView, useTreeState } from "./sidebar-state";
+import { agentCode, agentColor, departmentColor } from "./agent-mark";
 import { THREADS } from "../../shared/layout";
 import { call, errText } from "../bridge";
 import { ui, useUi } from "../state";
@@ -327,13 +328,8 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 	};
 	// whom each waiting thread waits on, from the mailbox
 	const waitsOf = (t: Thread): AgentMark[] | undefined => (t.state === "waiting-reply" ? waitingOn(t.id, mb.messages).map(mark) : undefined);
-	/** The colour of an agent's code in the activity view: its department's place in the list picks one of the six stage colours; the lead has the text colour, an agent in no department the dim one. */
-	const colorOf = (id: string): string => {
-		if (id === LEAD_ID) return "var(--text)";
-		const spec = specs.find((s) => s.id === id);
-		const at = spec ? departments.findIndex((d) => d.id === departmentOf(spec)) : -1;
-		return at < 0 ? "var(--dim)" : `var(--st${at % 6})`;
-	};
+	/** The colour of an agent's code in the activity view (agent-mark.ts: its department's). */
+	const colorOf = (id: string): string => agentColor(id, specs, departments);
 	/** "Atzīmēt kā izlasītu": the seen mark of each thread that has unread messages moves to its newest message (main pushes the thread back, so every count updates). */
 	const markRead = (list: readonly Thread[]) => {
 		const due = list.filter((t) => t.state !== "closed" && (t.unread ?? 0) > 0);
@@ -883,7 +879,7 @@ export function ThreadsWindow() {
 
 /** The "@" list above the message box (OpenMausBot MentionMenu): agents, then departments, then everyone, each under its heading once there is more than one kind.
  *  `unmatched`: the name typed when nothing fits it. */
-export function MentionPop({ options, active, unmatched, onPick, onActive }: { options: MentionChoice[]; active: number; unmatched: string | null; onPick: (id: string) => void; onActive: (i: number) => void }) {
+export function MentionPop({ options, active, unmatched, onPick, onActive, specs, departments }: { options: MentionChoice[]; active: number; unmatched: string | null; onPick: (id: string) => void; onActive: (i: number) => void; /** for the agents' coloured codes (agent-mark.ts) */ specs: readonly AgentSpec[]; departments: readonly Department[] }) {
 	const list = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		list.current?.querySelector(`[data-mention="${active}"]`)?.scrollIntoView({ block: "nearest" });
@@ -897,7 +893,14 @@ export function MentionPop({ options, active, unmatched, onPick, onActive }: { o
 				<Fragment key={`${o.kind}:${o.id}`}>
 					{headed && o.kind !== options[i - 1]?.kind && <div className="mention-head small dim" role="presentation">{heading[o.kind]}</div>}
 					<button data-mention={i} role="option" aria-selected={i === active} className={`ghost ${i === active ? "on" : ""}`} onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => onActive(i)} onClick={() => onPick(o.id)} title={o.kind === "everyone" ? tr("Rinda visiem nonāk pie BPV vienīgā: viņš izlemj, kam to nodot.") : o.description}>
-						<b>@{o.id}</b>{" "}
+						{/* an agent as the conversation list and the chat mark it: "@AR" in its department's colour (2.45.0) */}
+						{o.kind === "agent" ? (
+							<span className="agent-tag" style={{ color: agentColor(o.id, specs, departments) }}>
+								@{agentCode(o.id, o.name)}
+							</span>
+						) : (
+							<b style={o.kind === "department" ? { color: departmentColor(o.id, departments) ?? undefined } : undefined}>@{o.id}</b>
+						)}{" "}
 						<span className="dim">{o.kind === "everyone" ? tr("Visi — nonāk pie BPV") : o.kind === "department" ? `${o.name} · ${o.members!.join(", ")}` : o.id === LEAD_ID ? tr("Vadošais aģents") : o.name}</span>
 					</button>
 				</Fragment>

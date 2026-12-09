@@ -201,14 +201,6 @@ export const interactive = (query: string): boolean => query.trim().length === 0
 /** Case and diacritics folded, for comparing a code in a title with an agent id ("ŪK" = "uk"). */
 const folded = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-/** An agent in a few letters, for the sender mark and the activity view: a short id in capitals (ar → AR, bpv → BPV), a long one as the first four letters
- *  of its name and a dot (Pārbaudītājs → "Pārb."); the lead is «Vad.». The full name is always the tooltip. */
-export function agentCode(id: string, name: string): string {
-	if (id === LEAD_ID) return tr("Vad.");
-	if (id.length <= 4) return id.toUpperCase();
-	return `${name.slice(0, 4)}.`;
-}
-
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A thread's title without what its row already says: the open project's code in front ("BD434: …", "BD434 19B: …") and a "UD→AR:" prefix whose receiver

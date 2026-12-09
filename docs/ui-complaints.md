@@ -1129,3 +1129,18 @@ His words: "Improve Chat session list display, all named and displayed weirdly, 
 **Not done / his call.** The titles themselves still come from the agents (`coordinator.ts`, `mail.ts`, `task-tools.ts`), with no rule on length or form, and the lead's own chats are still called "Saruna": both were proposed, not built. **Not checked live** (his rule: he playtests): the panel was not looked at in the running app; the title clean-up was tried on the 26 real BD434 titles.
 
 **Independent check (Opus, 2026-12-09): done.** Fixed from it: the hover menu covered the unread count, the full-stop outline lost to `button.ghost`, a "UD→AR:" after "19B:" was not cleaned, the counts now reread the list after marking, scrolling counts as presence, "Atzīmēt visas" clears only what the filter counts, the group form opens under the bar. Left for him: the activity view has no button for a new conversation with one agent (switch to the tree for "+").
+
+## 2026-12-09: agents in "@" and in the chat look like the activity view's coloured codes (2.45.0)
+
+His words: "I like how you shown agents with capitals and colored, can you make so @ shows them like that and in Chat also they should be emphasized "@AR Pabeidzis...." so not lost what is agent vs just mentioning sadaļa or something else." (Screenshots: the "@" list as "@ar Arhitekts"; an answer "AR ir pabeidzis skices PDF komplektus", where AR could be the architect or the sadaļa.)
+
+| Change | Where |
+|---|---|
+| One rule for an agent's mark: code in capitals (AR, BPV, «Pārb.», «Vad.» for the lead) in its department's stage colour, full name as tooltip. The conversation list, the "@" list and messages use it. | `shell/agent-mark.ts` (new), `ThreadList.tsx` |
+| The "@" list shows an agent as "@AR" in its colour, then the name; a department's "@id" in its colour. What is written into the box is still "@ar". | `ThreadList.tsx` (`MentionPop`), `AgentDock.tsx` |
+| In the chat, every "@agent" in an answer (tables, lists and headings too) and in the user's sent message is drawn as the coloured "@AR" tag. The mirror behind the message box keeps the typed letters. | `shell/Markdown.tsx` (`tags`), `shell/MentionText.tsx` (`AgentTag`, `team`), `A2A.tsx` |
+| Agents are told to write another agent as "@id" when they talk about it, so plain "AR" stays the marka; in a group room "@id" hands the turn, so there only for that. Outside rooms an agent's "@" routes nothing (only the user's does). | `src/agent/mail.ts` (`MAIL_RULES`) |
+
+**Not checked live** (his rule: he playtests). Old answers keep their plain "AR": only "@" tags are drawn, a bare code is never guessed to be an agent.
+
+**Independent check (Opus, 2026-12-09): done.** An agent's "@" routes nothing outside rooms (checked: `parseMention`, `mentionNote`, `splitHandoffs`, compaction, mail). Fixed from it: in a group room a cited or quoted answer that named a member gave that member a turn (`speakersFor` now reads only the user's own words, `shared/room.ts`; older than this change, but agents writing "@id" would make it common); agent-to-agent mail cards draw "@agent" tags too (`A2A.tsx`); an agent with an empty name gets its id's letters. Left: a tag right after a link or bold word ("**Jānis**@ar") is drawn although the plain text would not be; two long-id agents whose names start alike share a code; light theme contrast of the yellow department colour not looked at.

@@ -1,7 +1,7 @@
 {
   "id": "projektesana",
   "name": "Projektēšanas App",
-  "version": "2.44.0",
+  "version": "2.45.0",
   "apps": ["bimcraft"],
   "api": "1.1",
   "license": "Apache-2.0",

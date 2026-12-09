@@ -160,7 +160,7 @@ export function mentionRanges(text: string, specs: readonly AgentSpec[], departm
 }
 
 /** The user's own words: without the citations the message carries and without quoted ("> ") lines, whose tags are someone else's. */
-const ownWords = (text: string): string =>
+export const ownWords = (text: string): string =>
 	withoutCitationMarkers(splitTranscriptCitations(text).display)
 		.split("\n")
 		.filter((line) => !line.trimStart().startsWith(">"))

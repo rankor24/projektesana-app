@@ -6,7 +6,7 @@
 import type { AgentSpec } from "./agent-types.js";
 import type { ChatEntry } from "./api.js";
 import { parseEveryone } from "./everyone.js";
-import { LEAD_NAME, mentionRanges } from "./mention.js";
+import { LEAD_NAME, mentionRanges, ownWords } from "./mention.js";
 import { parseSlash } from "./slash.js";
 import { LEAD_ID } from "./thread-types.js";
 
@@ -26,10 +26,11 @@ export const memberName = (id: string, specs: readonly AgentSpec[]): string => (
 
 const tagged = (text: string, members: readonly string[], specs: readonly AgentSpec[]): string[] => [...new Set(mentionRanges(text, specs, []).filter((t) => t.kind === "agent" && members.includes(t.id)).map((t) => t.id))];
 
-/** Who answers a message of the user, in order. */
+/** Who answers a message of the user, in order. Only the user's own words count: a cited or quoted answer that names a member ("> …@bk…") picks nobody
+ *  (2.45.0: agents now write each other as "@id", so a citation of their text carries tags). */
 export function speakersFor(text: string, members: readonly string[], specs: readonly AgentSpec[]): string[] {
 	if (parseEveryone(text)) return [...members];
-	const named = tagged(text, members, specs);
+	const named = tagged(ownWords(text), members, specs);
 	return named.length ? named : members.slice(0, 1);
 }
 

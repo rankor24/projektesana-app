@@ -17,12 +17,15 @@ import { mailTag } from "../shared/a2a.js";
 /** The two tools as the gate sees them. Sending mail changes nothing in the project; what the recipient then does goes through its own gate. */
 export const MAIL_TOOL_LEVELS: Record<string, Level> = { send_message: "run", close_topic: "run", report_answer: "run", assign_task: "run", escalate: "run", list_incidents: "read", retry_thread: "run", check_back: "run", second_opinion: "run" };
 
-/** Three lines every agent's standing text carries (the lead's and a specialist's). */
+/** The lines every agent's standing text carries (the lead's and a specialist's). The last (2.45.0): another agent is written as "@id" in an answer, so the
+ *  window draws it as the agent's coloured code and "AR" in plain text stays the sadaļa; outside a group room an agent's "@" routes nothing (only the user's
+ *  does, shared/mention.ts), inside one it hands the turn (shared/room.ts), so there it is kept for that. */
 export const MAIL_RULES =
 	"send_message: darbam, kas pārsniedz tavu gājienu (jautājums citam aģentam, uzdevuma nodošana); atbilde pienāk vēlāk kā ziņa un tevi pamodina. Uz saņemtu ziņu atbildi ar send_message, kind reply, tajā pašā tematā.\n" +
 	"delegate (ja tas tev ir): atskaitei, kas vajadzīga šajā pašā gājienā.\n" +
 	"Uzdevumu (UZDEVUMS) pabeidz ar report_answer: īsa ATBILDE, saturs failos.\n" +
-	"Nekad nesūti ziņu sev.";
+	"Nekad nesūti ziņu sev.\n" +
+	"Kad atbildē lietotājam runā par citu aģentu (nevis sadaļu), raksti viņu ar @id, piem. @ar, @bk, @parbaude: logā tas izceļas kā aģents, un «AR» bez @ paliek sadaļas marka. Grupas sarunā @id nodod gājienu, tāpēc tur to raksti tikai tad, kad gribi to nodot.";
 
 /** One line more for BPV and a department's lead (the Chief's tools, task-tools.ts): what to do with a stalled or failed agent. */
 export const CHIEF_RULES = "Aģents apstājies vai neizdevies: list_incidents, vienreiz retry_thread, ja atkal neizdodas, escalate.";
