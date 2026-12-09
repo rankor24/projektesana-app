@@ -67,6 +67,12 @@ function node(id: string, name: string, gone: boolean, all: Thread[], queue: Que
 /** True when `needle` (already `normRef`-ed) is in `text`: case, diacritics and punctuation do not matter ("bk 3" finds "BK-3", "Ugunsdrosiba" finds "Ugunsdrošība"). */
 const has = (text: string, needle: string) => normRef(text).includes(needle);
 
+/** The search of the panel for one text: an empty query matches everything. */
+export const matches = (text: string, query: string): boolean => {
+	const needle = normRef(query);
+	return !needle || has(text, needle);
+};
+
 /** The tree for the panel. `query` narrows it: a department or agent whose name matches keeps everything under it, otherwise only the threads whose title matches
  *  (and the agents and departments above them). An empty query keeps all. */
 export function buildTree(i: { specs: readonly AgentSpec[]; departments: readonly Department[]; threads: readonly Thread[]; queue: QueueView; showClosed: boolean; query: string; leadName: string }): Tree {
@@ -189,6 +195,79 @@ export function placeDepartment(ids: readonly string[], from: string, over: stri
 
 /** The layout is live (fold by click, drag) only with nothing typed in the search: a narrowed tree is a result, not a layout. */
 export const interactive = (query: string): boolean => query.trim().length === 0;
+
+// ---- what a thread row says in little room (2.44.0: the user's complaint that a squeezed panel showed only "BD4…" and the agent names) -----------------
+
+/** Case and diacritics folded, for comparing a code in a title with an agent id ("ŪK" = "uk"). */
+const folded = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** An agent in a few letters, for the sender mark and the activity view: a short id in capitals (ar → AR, bpv → BPV), a long one as the first four letters
+ *  of its name and a dot (Pārbaudītājs → "Pārb."); the lead is «Vad.». The full name is always the tooltip. */
+export function agentCode(id: string, name: string): string {
+	if (id === LEAD_ID) return tr("Vad.");
+	if (id.length <= 4) return id.toUpperCase();
+	return `${name.slice(0, 4)}.`;
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A thread's title without what its row already says: the open project's code in front ("BD434: …", "BD434 19B: …") and a "UD→AR:" prefix whose receiver
+ *  is the thread's own agent. The sender stays as "UD:" when someone else opened the thread; "AR↔BK:" and anything else stays. Display only: the full title
+ *  is the row's tooltip and the search reads it. A title that would be left empty is shown whole. */
+export function shortTitle(title: string, c: { project: string | null; owner: string; from: string | null }): string {
+	let s = title.trim();
+	if (c.project) s = s.replace(new RegExp(`^${escapeRe(c.project)}(?![\\p{L}\\p{N}])[\\s:·–-]*`, "iu"), "");
+	// a building or part code that starts with a digit ("19B: ") may stand before the prefix: it stays, the prefix after it is read the same way
+	const part = /^\p{N}[\p{L}\p{N}.]*:\s*/u.exec(s)?.[0] ?? "";
+	const body = s.slice(part.length);
+	const m = /^(\p{Lu}{2,4})\s*(?:(→|->|↔)\s*(\p{Lu}{2,4}))?\s*:\s*/u.exec(body);
+	if (m) {
+		const [, x, arrow, y] = m;
+		const rest = body.slice(m[0].length);
+		const is = (code: string | undefined, id: string | null) => !!code && !!id && folded(code) === folded(id);
+		if (!arrow && is(x, c.from)) s = part + rest;
+		else if ((arrow === "→" || arrow === "->") && is(y, c.owner)) s = part + (is(x, c.from) ? rest : `${x}: ${rest}`);
+	}
+	s = s.trim();
+	if (!s) return title;
+	return s.charAt(0).toLocaleUpperCase() + s.slice(1);
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** When a thread last moved, always five characters: "09:05" today, "08.12" on an earlier day (the full date and time is the tooltip). */
+export function shortWhen(iso: string, now: Date = new Date()): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return "";
+	return d.toDateString() === now.toDateString() ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}`;
+}
+
+export type ActivityGroupId = "working" | "waiting" | "today" | "yesterday" | "earlier" | "archived";
+
+/** The activity view: every thread in one list, newest first, under Working (running or queued), Waiting (for the user, for another agent, or stopped), Today,
+ *  Yesterday, Earlier and, when the archive is shown, Archived. Empty groups are left out. */
+export function activityGroups(threads: readonly Thread[], queue: QueueView, now: Date = new Date()): { id: ActivityGroupId; threads: Thread[] }[] {
+	const today = now.toDateString();
+	const y = new Date(now);
+	y.setDate(y.getDate() - 1);
+	const yesterday = y.toDateString();
+	const by: Record<ActivityGroupId, Thread[]> = { working: [], waiting: [], today: [], yesterday: [], earlier: [], archived: [] };
+	const newest = [...threads].sort((a, b) => (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : 0));
+	for (const t of newest) {
+		if (t.state === "closed") {
+			by.archived.push(t);
+			continue;
+		}
+		const s = liveState(t, queue);
+		if (s === "running" || s === "queued") by.working.push(t);
+		else if (s === "waiting-confirm" || s === "waiting-reply" || s === "interrupted") by.waiting.push(t);
+		else {
+			const day = new Date(t.lastAt).toDateString();
+			(day === today ? by.today : day === yesterday ? by.yesterday : by.earlier).push(t);
+		}
+	}
+	return (["working", "waiting", "today", "yesterday", "earlier", "archived"] as const).filter((id) => by[id].length > 0).map((id) => ({ id, threads: by[id] }));
+}
 
 /** "Jauna nodaļa", "Jauna nodaļa 2", … the first not in `taken`. */
 export function unusedName(base: string, taken: readonly string[]): string {

@@ -52,6 +52,37 @@ function safeStorage(): Storage | null {
 /** `ids` with `id` added or taken out. */
 export const toggleId = (ids: readonly string[], id: string): string[] => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
 
+/** How the panel lists the conversations: the tree (departments → agents → threads) or one list by activity, newest first. Remembered like the folds. */
+export type ThreadView = "tree" | "activity";
+const VIEW_KEY = "projektesana.threadView.v1";
+
+export function useThreadView(): [ThreadView, (v: ThreadView) => void] {
+	const read = (): ThreadView => {
+		try {
+			return safeStorage()?.getItem(VIEW_KEY) === "activity" ? "activity" : "tree";
+		} catch {
+			return "tree";
+		}
+	};
+	const [view, setView] = useState<ThreadView>(read);
+	useEffect(() => {
+		const sync = (e: StorageEvent) => {
+			if (e.key === VIEW_KEY || e.key === null) setView(read());
+		};
+		window.addEventListener("storage", sync);
+		return () => window.removeEventListener("storage", sync);
+	}, []);
+	const set = useCallback((v: ThreadView) => {
+		setView(v);
+		try {
+			safeStorage()?.setItem(VIEW_KEY, v);
+		} catch {
+			// the panel works, it just forgets
+		}
+	}, []);
+	return [view, set];
+}
+
 /** The panel's remembered state; a change in another window of the app arrives through the `storage` event. */
 export function useTreeState() {
 	const [state, setState] = useState<TreeState>(() => loadTreeState());

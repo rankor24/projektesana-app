@@ -209,9 +209,17 @@ export function useThreads(projectId: string | null, opts: { markSeen?: boolean 
 		const off = () => setInFront(false);
 		window.addEventListener("focus", on);
 		window.addEventListener("blur", off);
+		// 2.44.0: a click into an embedded viewer (PDF, model, document preview) blurs this window, and coming back with a click on the list or the chat did not always
+		// focus it again, so an opened thread stayed unread until the next app switch. A click, a key or a scroll in this window means the user is here.
+		window.addEventListener("pointerdown", on, true);
+		window.addEventListener("keydown", on, true);
+		window.addEventListener("wheel", on, { capture: true, passive: true });
 		return () => {
 			window.removeEventListener("focus", on);
 			window.removeEventListener("blur", off);
+			window.removeEventListener("pointerdown", on, true);
+			window.removeEventListener("keydown", on, true);
+			window.removeEventListener("wheel", on, true);
 		};
 	}, [opts.markSeen]);
 	const unreadOnScreen = viewThread?.unread ?? 0;

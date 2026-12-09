@@ -5,7 +5,7 @@
 // Unread: a thread with messages the user has not had open shows its title in bold with a small count, its agent a badge with the sum beside the dot, and a folded department
 // the sum of its agents (OpenMausBot src/components/SidebarThreadRow.tsx marks an unread thread with a bold title and a dot, SidebarSections.tsx the agent and section roll-ups).
 // The count is main's (threads-db.ts counts it, the seen mark is set by the chat when the thread is on screen); here it is only drawn.
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ROOM_MAX, ROOM_MIN } from "../../shared/room";
 import type { MentionChoice } from "../../shared/mention";
 import type { AgentSpec } from "../../shared/agent-types";
@@ -13,8 +13,8 @@ import { DEPARTMENT_NAME_MAX, departmentOf, type Department } from "../../shared
 import { markaPill, markasOf } from "../../shared/markas";
 import { LEAD_ID, type HeldView, type PauseTarget, type QueueView, type Thread, type ThreadState, type WaitingItem } from "../../shared/thread-types";
 import { agentName, liveState, useThreads } from "./useThreads";
-import { AGENT_DRAG_TYPE, DEPARTMENT_DRAG_TYPE, NO_DEPARTMENT, buildTree, dropPlace, interactive, moveDepartment, placeDepartment, planAgentDrop, sameDrop, stepAgent, unusedName, type AgentDrop, type AgentNode, type DropPlace } from "./sidebar-tree";
-import { useTreeState } from "./sidebar-state";
+import { AGENT_DRAG_TYPE, DEPARTMENT_DRAG_TYPE, NO_DEPARTMENT, activityGroups, agentCode, buildTree, dropPlace, interactive, matches, moveDepartment, placeDepartment, planAgentDrop, sameDrop, shortTitle, shortWhen, stepAgent, unusedName, type ActivityGroupId, type AgentDrop, type AgentNode, type DropPlace } from "./sidebar-tree";
+import { useThreadView, useTreeState } from "./sidebar-state";
 import { THREADS } from "../../shared/layout";
 import { call, errText } from "../bridge";
 import { ui, useUi } from "../state";
@@ -162,7 +162,17 @@ export const fromAgent = (t: Thread): string | null => (t.startedBy && t.started
 /** The threads an origin filter keeps: direct = the user opened them, a2a = another agent did. */
 export const byOrigin = (threads: readonly Thread[], o: Origin): Thread[] => (o === "all" ? [...threads] : threads.filter((t) => (o === "a2a") === (fromAgent(t) !== null)));
 
-function ThreadRow({ t, state, current, onSelect, onRename, onClose, onPin, onReopen, from, waits }: { t: Thread; state: ThreadState; current: boolean; onSelect: () => void; onRename: (title: string) => void; onClose: () => void; onPin: (pinned: boolean) => void; onReopen: () => void; /** the agent that opened it, by name (none: the user did) */ from?: string; /** whom it waits on, by name (its unanswered tasks and asks) */ waits?: string[] }) {
+/** An agent as a row shows it: its full name (tooltips) and its short code (the marks). */
+export interface AgentMark {
+	name: string;
+	code: string;
+}
+
+/** One thread in one line, the title first (2.44.0): it is the only part that shrinks, and nothing beside it is long. The project code and a "UD→AR:" prefix the
+ *  row already says are left out of the title (`shortTitle`), the sender is a short mark ("← UD", none when the lead sent it), the time is five characters, the
+ *  ⋯ menu floats over the end of the row on hover instead of holding a place. Only a thread that waits on other agents gets a second line, naming them.
+ *  `owner`: the activity view, which has no agent rows, shows the thread's agent at the front in its department's colour. */
+function ThreadRow({ t, state, current, onSelect, onRename, onClose, onPin, onReopen, onRead, project, opener, from, waits, owner }: { t: Thread; state: ThreadState; current: boolean; onSelect: () => void; onRename: (title: string) => void; onClose: () => void; onPin: (pinned: boolean) => void; onReopen: () => void; /** marks it read without opening it */ onRead: () => void; /** the open project's id, left out of the front of the title */ project: string | null; /** the agent that opened it (none: the user or the app did), for the tooltip */ opener?: AgentMark; /** the same agent when the row marks it: not when it is the lead, who opens most threads */ from?: AgentMark; /** whom it waits on (its unanswered tasks and asks) */ waits?: AgentMark[]; owner?: AgentMark & { color: string } }) {
 	const [renaming, setRenaming] = useState(false);
 	const busy = state === "running" || state === "queued" || state === "waiting-confirm";
 	// an archived thread does not nag
@@ -170,48 +180,63 @@ function ThreadRow({ t, state, current, onSelect, onRename, onClose, onPin, onRe
 	if (renaming) {
 		return (
 			<div className="tl-thread on">
-				<StateDot state={state} />
-				<NameField
-					value={t.title}
-					label={tr("Sarunas nosaukums")}
-					max={80}
-					onCommit={(v) => {
-						setRenaming(false);
-						if (v.trim() && v.trim() !== t.title) onRename(v.trim());
-					}}
-					onCancel={() => setRenaming(false)}
-				/>
+				<div className="tl-line">
+					<StateDot state={state} />
+					<NameField
+						value={t.title}
+						label={tr("Sarunas nosaukums")}
+						max={80}
+						onCommit={(v) => {
+							setRenaming(false);
+							if (v.trim() && v.trim() !== t.title) onRename(v.trim());
+						}}
+						onCancel={() => setRenaming(false)}
+					/>
+				</div>
 			</div>
 		);
 	}
 	const items: MenuItem[] = [{ label: tr("Pārdēvēt"), run: () => setRenaming(true) }];
+	if (unread > 0) items.push({ label: tr("Atzīmēt kā izlasītu"), run: onRead, title: tr("Nelasīto ziņu skaits pazūd; sarunu neatver") });
 	if (t.state !== "closed") items.push({ label: t.pinned ? tr("Atspraust") : tr("Piespraust"), run: () => onPin(!t.pinned), title: tr("Piespraustās sarunas ir aģenta sarakstā pirmās") });
 	if (t.state !== "closed") items.push({ label: tr("Arhivēt"), run: onClose, disabled: busy, title: busy ? tr("Nevar arhivēt, kamēr saruna strādā") : tr("Slēdz sarunu; pieraksts paliek") });
 	else items.push({ label: tr("Atjaunot"), run: onReopen, title: tr("Atver arhivēto sarunu atkal") });
+	const waiting = !!waits && waits.length > 0 && t.state !== "closed";
+	// the tooltip keeps all that the line leaves out: the whole title, whose thread it is, who opened it, its state and unread count
+	const tip = [
+		t.title,
+		owner ? owner.name : null,
+		opener ? tr("Šo sarunu atvēra aģents: {name}", { name: opener.name }) : null,
+		waiting ? tr("Gaida atbildi no: {names}", { names: waits!.map((w) => w.name).join(", ") }) : null,
+		unread > 0 ? `${STATE_TEXT[state]} · ${tr("nelasītas ziņas: {n}", { n: unread })}` : STATE_TEXT[state],
+	]
+		.filter(Boolean)
+		.join("\n");
 	return (
-		<div className={`tl-thread ${current ? "on" : ""} ${t.state === "closed" ? "closed" : ""} ${unread > 0 ? "unread" : ""}`} onClick={onSelect} onDoubleClick={() => setRenaming(true)} title={unread > 0 ? `${STATE_TEXT[state]} · ${tr("nelasītas ziņas: {n}", { n: unread })}` : STATE_TEXT[state]}>
-			<StateDot state={state} />
-			{t.pinned && t.state !== "closed" && <PinMark />}
-			<span className="tl-title">{t.title}</span>
-			{from && (
-				<span className="tl-from" title={tr("Šo sarunu atvēra aģents: {name}", { name: from })}>
-					← {from}
-				</span>
-			)}
-			{waits && waits.length > 0 && t.state !== "closed" && (
-				<span className="badge warn tl-waits" title={tr("Gaida atbildi no: {names}", { names: waits.join(", ") })}>
-					{tr("gaida: {names}", { names: waits.join(", ") })}
-				</span>
-			)}
-			<UnreadBadge n={unread} what={tr("nelasītas ziņas: {n}", { n: unread })} />
-			{t.state === "closed" ? (
-				<button className="ghost small tl-restore" onClick={(e) => (e.stopPropagation(), onReopen())} title={tr("Atver arhivēto sarunu atkal")}>
-					{tr("Atjaunot")}
-				</button>
-			) : (
-				<span className="dim small">{when(t.lastAt)}</span>
-			)}
-			<RowMenu label={tr("Sarunas darbības")} items={items} />
+		<div className={`tl-thread ${current ? "on" : ""} ${t.state === "closed" ? "closed" : ""} ${unread > 0 ? "unread" : ""}`} onClick={onSelect} onDoubleClick={() => setRenaming(true)} title={tip}>
+			<div className="tl-line">
+				<StateDot state={state} />
+				{owner && (
+					<span className="tl-owner" style={{ color: owner.color }}>
+						{owner.code}
+					</span>
+				)}
+				{t.pinned && t.state !== "closed" && <PinMark />}
+				<span className="tl-title">{shortTitle(t.title, { project, owner: t.agent, from: fromAgent(t) })}</span>
+				{from && <span className="tl-from">← {from.code}</span>}
+				<UnreadBadge n={unread} what={tr("nelasītas ziņas: {n}", { n: unread })} />
+				{t.state === "closed" ? (
+					<button className="ghost small tl-restore" onClick={(e) => (e.stopPropagation(), onReopen())} title={tr("Atver arhivēto sarunu atkal")}>
+						{tr("Atjaunot")}
+					</button>
+				) : (
+					<span className="tl-when" title={when(t.lastAt)}>
+						{shortWhen(t.lastAt)}
+					</span>
+				)}
+				<RowMenu label={tr("Sarunas darbības")} items={items} />
+			</div>
+			{waiting && <div className="tl-sub">{tr("gaida: {names}", { names: waits!.map((w) => w.code).join(", ") })}</div>}
 		</div>
 	);
 }
@@ -246,17 +271,45 @@ interface Props {
 	projectId: string | null;
 	onRetry: (id: string) => Promise<unknown>;
 	onDismiss: (id: string) => Promise<unknown>;
+	/** the group button in the panel's bar: opens or closes the form for a conversation with several agents */
+	onNewGroup?: () => void;
+	/** the group form, drawn under the bar while it is open */
+	groupForm?: ReactNode;
+	/** after "Atzīmēt kā izlasītu": read the list again, so the counts never wait for main's push */
+	onSeen?: () => void;
 }
+
+/** The activity view's group headings. */
+const GROUP_TEXT: Record<ActivityGroupId, () => string> = {
+	working: () => tr("Strādā"),
+	waiting: () => tr("Gaida"),
+	today: () => tr("Šodien"),
+	yesterday: () => tr("Vakar"),
+	earlier: () => tr("Agrāk"),
+	archived: () => tr("Arhivētās"),
+};
+
+/** The bar's small drawn icons (stroke, the text colour). */
+const Icon = ({ d }: { d: string }) => (
+	<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+		<path d={d} />
+	</svg>
+);
+const ICON_GROUP = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19c0-3 2.7-5 6-5s6 2 6 5M19 8v6M16 11h6";
+const ICON_STOP = "M7 6h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z";
+const ICON_TREE = "M5 4v16M5 8h4M5 16h4M12 5h8v6h-8zM12 13h8v6h-8z";
+const ICON_ACTIVITY = "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2";
 
 /** The conversations panel: departments (fold, remembered) → agents (fold, activity dot, "+" for a new conversation) → threads newest first (rename, archive), a search that narrows
  *  the tree, and drag: an agent to another department or place, a department to another place (Alt+Up / Alt+Down move one place from the keyboard).
  *  Ported from OpenMausBot (Apache-2.0) src/components/SidebarSections.tsx, SidebarSectionHeader.tsx, SidebarBotDrag.tsx, SidebarThreadRow.tsx; the rules are in sidebar-tree.ts, the
  *  remembered folds in sidebar-state.ts. */
-export function ThreadList({ threads, specs, departments, queue, current, onSelect, onNew, onClose, onRename, onMoveAgent, onSaveDepartments, onError, onPin, onReopen, held, onPause, incidents, projectId, onRetry, onDismiss }: Props) {
+export function ThreadList({ threads, specs, departments, queue, current, onSelect, onNew, onClose, onRename, onMoveAgent, onSaveDepartments, onError, onPin, onReopen, held, onPause, incidents, projectId, onRetry, onDismiss, onNewGroup, groupForm, onSeen }: Props) {
 	const [query, setQuery] = useState("");
 	const [showClosed, setShowClosed] = useState(false);
 	// all threads, only the ones the user opened, or only the ones another agent opened (agent-to-agent work)
 	const [origin, setOrigin] = useState<Origin>("all");
+	const [listView, setListView] = useThreadView();
 	const mb = useMailbox(projectId);
 	const [naming, setNaming] = useState<{ kind: "new"; name: string } | { kind: "rename"; id: string } | null>(null);
 	const [drag, setDrag] = useState<{ kind: "agent" | "department"; id: string } | null>(null);
@@ -268,8 +321,54 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 
 	const shownThreads = useMemo(() => byOrigin(threads, origin), [threads, origin]);
 	const view = useMemo(() => buildTree({ specs, departments, threads: shownThreads, queue, showClosed, query, leadName: agentName(LEAD_ID, specs) }), [specs, departments, shownThreads, queue, showClosed, query]);
-	// whom each waiting thread waits on (names), from the mailbox
-	const waitsOf = (t: Thread): string[] | undefined => (t.state === "waiting-reply" ? waitingOn(t.id, mb.messages).map((a) => agentName(a, specs)) : undefined);
+	const mark = (id: string): AgentMark => {
+		const name = agentName(id, specs);
+		return { name, code: agentCode(id, name) };
+	};
+	// whom each waiting thread waits on, from the mailbox
+	const waitsOf = (t: Thread): AgentMark[] | undefined => (t.state === "waiting-reply" ? waitingOn(t.id, mb.messages).map(mark) : undefined);
+	/** The colour of an agent's code in the activity view: its department's place in the list picks one of the six stage colours; the lead has the text colour, an agent in no department the dim one. */
+	const colorOf = (id: string): string => {
+		if (id === LEAD_ID) return "var(--text)";
+		const spec = specs.find((s) => s.id === id);
+		const at = spec ? departments.findIndex((d) => d.id === departmentOf(spec)) : -1;
+		return at < 0 ? "var(--dim)" : `var(--st${at % 6})`;
+	};
+	/** "Atzīmēt kā izlasītu": the seen mark of each thread that has unread messages moves to its newest message (main pushes the thread back, so every count updates). */
+	const markRead = (list: readonly Thread[]) => {
+		const due = list.filter((t) => t.state !== "closed" && (t.unread ?? 0) > 0);
+		if (due.length) void run(Promise.all(due.map((t) => call("threads.seen", t.id, projectId))).then(() => onSeen?.()));
+	};
+	/** The open threads of these agents under the Visas / Tiešās / Aģentu filter (what their unread count counts; a search does not narrow it). */
+	const openOf = (agents: readonly string[]) => shownThreads.filter((t) => agents.includes(t.agent) && t.state !== "closed");
+	const readItem = (agents: readonly string[], unread: number): MenuItem[] => (unread > 0 ? [{ label: tr("Atzīmēt visas kā izlasītas"), run: () => markRead(openOf(agents)), title: tr("Nelasīto ziņu skaits pazūd visām šīm sarunām") }] : []);
+	const threadRow = (t: Thread, flat: boolean) => {
+		const by = fromAgent(t);
+		return (
+			<ThreadRow
+				key={t.id}
+				t={t}
+				state={liveState(t, queue)}
+				current={t.id === current}
+				onSelect={() => onSelect(t.id)}
+				onRename={(title) => void run(onRename(t.id, title))}
+				onClose={() => onClose(t.id)}
+				onPin={(pinned) => void run(onPin(t.id, pinned))}
+				onReopen={() => void run(onReopen(t.id))}
+				onRead={() => markRead([t])}
+				project={projectId}
+				opener={by ? mark(by) : undefined}
+				from={by && by !== LEAD_ID ? mark(by) : undefined}
+				waits={waitsOf(t)}
+				owner={flat ? { ...mark(t.agent), color: colorOf(t.agent) } : undefined}
+			/>
+		);
+	};
+	// the activity view: the threads of the origin filter (and the archive when shown) that the search finds by title or by agent, in groups
+	const groups = useMemo(
+		() => (listView === "activity" ? activityGroups(shownThreads.filter((t) => (showClosed || t.state !== "closed") && (matches(t.title, query) || matches(agentName(t.agent, specs), query) || matches(t.agent, query))), queue) : []),
+		[listView, shownThreads, showClosed, query, queue, specs],
+	);
 	// the agents of each list, for the drop rules; "" = the group of agents in none (always a place to drop, even when empty)
 	const lists = useMemo(() => {
 		const m = new Map<string, string[]>(view.departments.map((d) => [d.id ?? "", d.agents.map((a) => a.id)]));
@@ -389,7 +488,8 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 						{opened ? "▾" : "▸"}
 					</button>
 					<StateDot state={a.state} />
-					<UnreadBadge n={a.unread} what={tr("nelasītas ziņas: {n}", { n: a.unread })} />
+					{/* opened, each thread has its own count: the sum only for a closed agent */}
+					{!opened && <UnreadBadge n={a.unread} what={tr("nelasītas ziņas: {n}", { n: a.unread })} />}
 					<b className="tl-agent-name" onClick={() => !searching && tree.toggleOpened(a.id)} title={a.id}>
 						{a.name}
 					</b>
@@ -406,13 +506,19 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 						</span>
 					)}
 					<span className="grow" />
-					{!a.gone && a.id !== LEAD_ID && (
+					{/* the lead cannot be paused alone, so its menu is only there when it has something to mark read */}
+					{(a.gone || a.id === LEAD_ID ? a.unread > 0 : true) && (
 						<RowMenu
 							label={tr("Aģenta darbības")}
 							items={[
-								own
-									? { label: tr("Atsākt aģentu"), run: () => void run(onPause({ kind: "agent", id: a.id }, false)), title: tr("Aģents atkal sāk darbu") }
-									: { label: tr("Apturēt aģentu"), run: () => void run(onPause({ kind: "agent", id: a.id }, true)), title: tr("Aptur tā darbu tūlīt un neļauj sākt jaunu, kamēr neatsāc") },
+								...readItem([a.id], a.unread),
+								...(a.gone || a.id === LEAD_ID
+									? []
+									: [
+											own
+												? { label: tr("Atsākt aģentu"), run: () => void run(onPause({ kind: "agent", id: a.id }, false)), title: tr("Aģents atkal sāk darbu") }
+												: { label: tr("Apturēt aģentu"), run: () => void run(onPause({ kind: "agent", id: a.id }, true)), title: tr("Aptur tā darbu tūlīt un neļauj sākt jaunu, kamēr neatsāc") },
+										]),
 							]}
 						/>
 					)}
@@ -424,9 +530,7 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 				</div>
 				{opened && (
 					<div className="tl-threads">
-						{a.threads.map((t) => (
-							<ThreadRow key={t.id} t={t} state={liveState(t, queue)} current={t.id === current} onSelect={() => onSelect(t.id)} onRename={(title) => void run(onRename(t.id, title))} onClose={() => onClose(t.id)} onPin={(pinned) => void run(onPin(t.id, pinned))} onReopen={() => void run(onReopen(t.id))} from={fromAgent(t) ? agentName(fromAgent(t)!, specs) : undefined} waits={waitsOf(t)} />
-						))}
+						{a.threads.map((t) => threadRow(t, false))}
 						{a.threads.length === 0 && <div className="dim small tl-none">{tr("nav sarunu")}</div>}
 					</div>
 				)}
@@ -436,43 +540,61 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 
 	return (
 		<div className="thread-list tl-tree">
-			<div className="row tl-search">
+			{/* two lines of controls (2.44.0, were four): search with the group and full-stop buttons; the origin filter with the view switch */}
+			<div className="tl-bar">
 				<input
 					type="search"
 					className="grow"
 					value={query}
-					placeholder={tr("Meklēt sarunās, aģentos un nodaļās")}
+					placeholder={tr("Meklēt")}
+					title={tr("Meklēt sarunās, aģentos un nodaļās")}
 					aria-label={tr("Meklēt sarunās, aģentos un nodaļās")}
 					onChange={(e) => setQuery(e.target.value)}
 					onKeyDown={(e) => e.key === "Escape" && setQuery("")}
 				/>
-			</div>
-			<div className="tl-origin" role="group" aria-label={tr("Kuras sarunas rādīt")}>
-				{(
-					[
-						["all", tr("Visas"), tr("Visas sarunas")],
-						["direct", tr("Tiešās"), tr("Sarunas, ko atvēri tu")],
-						["a2a", tr("Aģentu"), tr("Sarunas, ko atvēra cits aģents (uzdevumi, jautājumi)")],
-					] as const
-				).map(([id, label, title]) => (
-					<button key={id} className={`chip ${origin === id ? "on" : ""}`} aria-pressed={origin === id} title={title} onClick={() => setOrigin(id)}>
-						{label}
+				{onNewGroup && (
+					<button className="ghost tl-icon" title={tr("Viena saruna ar vairākiem aģentiem")} aria-label={tr("Jauna grupa")} onClick={onNewGroup}>
+						<Icon d={ICON_GROUP} />
 					</button>
-				))}
+				)}
+				{!held.all && (
+					<button className="ghost tl-icon tl-fullstop" onClick={() => void run(onPause({ kind: "all" }, true))} aria-label={tr("Pilna apturēšana")} title={tr("Pilna apturēšana: aptur visus darbus, rindu, palīgus un apakšaģentus; nekas nesākas, kamēr neatsāc")}>
+						<Icon d={ICON_STOP} />
+					</button>
+				)}
 			</div>
-			{held.all ? (
+			<div className="tl-bar">
+				<div className="tl-seg" role="group" aria-label={tr("Kuras sarunas rādīt")}>
+					{(
+						[
+							["all", tr("Visas"), tr("Visas sarunas")],
+							["direct", tr("Tiešās"), tr("Sarunas, ko atvēri tu")],
+							["a2a", tr("Aģentu"), tr("Sarunas, ko atvēra cits aģents (uzdevumi, jautājumi)")],
+						] as const
+					).map(([id, label, title]) => (
+						<button key={id} className={origin === id ? "on" : ""} aria-pressed={origin === id} title={title} onClick={() => setOrigin(id)}>
+							{label}
+						</button>
+					))}
+				</div>
+				<span className="grow" />
+				<div className="tl-seg" role="group" aria-label={tr("Skats")}>
+					<button className={listView === "tree" ? "on" : ""} aria-pressed={listView === "tree"} aria-label={tr("Koks")} title={tr("Koks: nodaļas, aģenti, sarunas")} onClick={() => setListView("tree")}>
+						<Icon d={ICON_TREE} />
+					</button>
+					<button className={listView === "activity" ? "on" : ""} aria-pressed={listView === "activity"} aria-label={tr("Pēc aktivitātes")} title={tr("Pēc aktivitātes: visas sarunas vienā sarakstā, jaunākās augšā")} onClick={() => setListView("activity")}>
+						<Icon d={ICON_ACTIVITY} />
+					</button>
+				</div>
+			</div>
+			{groupForm}
+			{held.all && (
 				<div className="tl-banner" role="status">
 					<b>{tr("Viss apturēts")}</b>
 					<span className="dim small">{tr("Nekas nesāk darbu, kamēr neatsāc.")}</span>
 					<span className="grow" />
 					<button className="primary small" onClick={() => void run(onPause({ kind: "all" }, false))}>
 						{tr("Atsākt visu")}
-					</button>
-				</div>
-			) : (
-				<div className="row tl-stoprow">
-					<button className="small tl-fullstop" onClick={() => void run(onPause({ kind: "all" }, true))} title={tr("Pilna apturēšana: aptur visus darbus, rindu, palīgus un apakšaģentus; nekas nesākas, kamēr neatsāc")}>
-						{tr("Pilna apturēšana")}
 					</button>
 				</div>
 			)}
@@ -487,6 +609,21 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 					))}
 				</div>
 			)}
+			{listView === "activity" ? (
+				<>
+					{groups.map((g) => (
+						<div key={g.id} className="tl-group">
+							<div className="tl-group-head">
+								<span>{GROUP_TEXT[g.id]()}</span>
+								<span className="tl-group-n">{g.threads.length}</span>
+							</div>
+							{g.threads.map((t) => threadRow(t, true))}
+						</div>
+					))}
+					{groups.length === 0 && <div className="dim small tl-none">{searching ? tr("Nekas nav atrasts.") : tr("nav sarunu")}</div>}
+				</>
+			) : (
+			<>
 			{view.lead && agentRow(view.lead, false)}
 			{view.departments.map((d) => {
 				const key = d.id ?? "";
@@ -577,6 +714,10 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 								<RowMenu
 									label={tr("Nodaļas darbības")}
 									items={[
+										...readItem(
+											d.agents.map((a) => a.id),
+											d.unread,
+										),
 										{ label: tr("Pārdēvēt"), run: () => setNaming({ kind: "rename", id: d.id! }) },
 										held.departments.includes(d.id!)
 											? { label: tr("Atsākt nodaļu"), run: () => void run(onPause({ kind: "department", id: d.id! }, false)), title: tr("Nodaļas aģenti atkal sāk darbu") }
@@ -639,6 +780,8 @@ export function ThreadList({ threads, specs, departments, queue, current, onSele
 						{tr("+ nodaļa")}
 					</button>
 				))}
+			</>
+			)}
 			<label className="small dim tl-closed">
 				<input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> {tr("Rādīt arhivētās")}
 			</label>
@@ -686,11 +829,11 @@ export function ThreadsWindow() {
 	const T = useThreads(projectId);
 	const D = useDepartments();
 	const [err, setErr] = useState<string | null>(null);
+	const [grouping, setGrouping] = useState(false);
 	if (!projectId) return <div className="threads-win dim">{tr("Atver projektu, lai redzētu sarunas.")}</div>;
 	return (
 		<div className="threads-win">
 			{err && <div className="err small">{err}</div>}
-			<NewRoom specs={T.specs} onMake={(members) => void T.open(members[0], members).catch((e) => setErr(errText(e)))} />
 			{D.list && (
 				<ThreadList
 					threads={T.threads}
@@ -698,7 +841,13 @@ export function ThreadsWindow() {
 					departments={D.list}
 					queue={T.queue}
 					current={T.viewId}
-					onSelect={T.select}
+					onSelect={(id) => {
+						T.select(id);
+						// a click on a thread opens it: it is read, whatever the chat's idea of the window being in front (2.44.0)
+						if ((T.threads.find((t) => t.id === id)?.unread ?? 0) > 0) void call("threads.seen", id, projectId)
+								.then(() => T.reload())
+								.catch((e) => setErr(errText(e)));
+					}}
 					onNew={(a) => void T.open(a).catch((e) => setErr(errText(e)))}
 					onClose={(id) =>
 						void T.close(id)
@@ -723,6 +872,9 @@ export function ThreadsWindow() {
 					projectId={projectId}
 					onRetry={T.retry}
 					onDismiss={T.dismiss}
+					onNewGroup={() => setGrouping((g) => !g)}
+					groupForm={grouping && <NewRoom specs={T.specs} onMake={(members) => void T.open(members[0], members).catch((e) => setErr(errText(e)))} onClose={() => setGrouping(false)} />}
+					onSeen={T.reload}
 				/>
 			)}
 		</div>
@@ -754,20 +906,13 @@ export function MentionPop({ options, active, unmatched, onPick, onActive }: { o
 	);
 }
 
-/** "+ Grupa": tick the members, in the order they should stand (the first is the room's lead). */
-function NewRoom({ specs, onMake }: { specs: readonly { id: string; name: string }[]; onMake: (members: string[]) => void }) {
-	const [open, setOpen] = useState(false);
+/** The group form, opened by the group button in the panel's bar: tick the members, in the order they should stand (the first is the room's lead). */
+function NewRoom({ specs, onMake, onClose }: { specs: readonly { id: string; name: string }[]; onMake: (members: string[]) => void; onClose: () => void }) {
 	const [picked, setPicked] = useState<string[]>([]);
 	const close = () => {
-		setOpen(false);
 		setPicked([]);
+		onClose();
 	};
-	if (!open)
-		return (
-			<button className="ghost small" onClick={() => setOpen(true)} title={tr("Viena saruna ar vairākiem aģentiem")}>
-				+ {tr("Grupa")}
-			</button>
-		);
 	return (
 		<div className="confirm">
 			<div className="small dim">{tr("Atzīmē {min}–{max} aģentus. Pirmais ir grupas vadītājs: viņš atbild, ja nevienu nepiemini.", { min: ROOM_MIN, max: ROOM_MAX })}</div>

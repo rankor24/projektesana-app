@@ -850,11 +850,20 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .thread-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .threads-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
 .threads-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
-.threads-win { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px 12px; }
-.threads-win .thread-list { margin-top: 0; gap: 12px; }
-.threads-win .tl-thread { padding: 5px 8px; }
+.threads-win { flex: 1; min-height: 0; overflow: auto; padding: 6px 8px 10px; }
+.threads-win .thread-list { margin-top: 0; gap: 1px; }
 .tl-head { gap: 6px; }
-.tl-thread { display: flex; align-items: center; gap: 6px; padding: 2px 6px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; min-width: 0; }
+.tl-thread { position: relative; display: flex; flex-direction: column; justify-content: center; min-height: 24px; padding: 1px 6px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; min-width: 0; }
+.tl-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* the row's ⋯ menu floats over its end on hover instead of holding a place (2.44.0) */
+.tl-thread .tl-menu-wrap { position: absolute; right: 2px; top: 1px; }
+/* on hover the menu takes the time's place (the time is the tooltip of the line then); the unread count before it stays in sight. An archived row keeps the menu in line, beside «Atjaunot». */
+.tl-thread:hover .tl-when { visibility: hidden; }
+.tl-thread.closed .tl-menu-wrap { position: static; }
+.tl-thread .tl-more { background: var(--elev2); }
+.tl-when { flex: none; min-width: 34px; text-align: right; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tl-sub { padding-left: 14px; font-size: 11px; color: var(--warn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-owner { flex: none; width: 34px; overflow: hidden; white-space: nowrap; font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; }
 .tl-thread:hover { background: var(--elev); }
 .tl-thread.on { background: var(--elev2); border-color: var(--border-strong); box-shadow: inset 2px 0 0 var(--accent); }
 .tl-thread.closed .tl-title { text-decoration: line-through; color: var(--muted); }
@@ -1213,16 +1222,26 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 
 /* the conversations panel as a tree (shell/ThreadList.tsx): departments → agents → threads, a search, drag to file an agent or order the departments */
 .tl-tree { gap: 2px; }
-.tl-search { margin-bottom: 4px; flex-wrap: nowrap; }
+.tl-bar { display: flex; align-items: center; gap: 4px; min-width: 0; margin-bottom: 4px; }
+.tl-bar input[type="search"] { min-width: 0; padding: 3px 8px; font-size: 12px; }
+.tl-icon { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; color: var(--dim); }
+.tl-seg { display: flex; flex: none; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.tl-seg button { display: grid; place-items: center; border: 0; border-radius: 0; padding: 2px 7px; font-size: 11px; background: var(--elev); color: var(--dim); }
+.tl-seg button + button { border-left: 1px solid var(--border); }
+.tl-seg button.on { background: color-mix(in srgb, var(--accent) 22%, var(--elev)); color: var(--text); }
+.tl-group { display: flex; flex-direction: column; gap: 1px; }
+.tl-group-head { display: flex; gap: 6px; margin-top: 8px; padding: 2px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.tl-group-n { font-weight: 400; }
 .tl-dept { display: flex; flex-direction: column; border-radius: 6px; }
 .tl-dept.drop-into { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .tl-slot { padding: 8px; border: 1px dashed var(--border-strong); color: var(--muted); font-size: 12px; }
 .tl-dept-head { position: relative; display: flex; align-items: center; gap: 4px; padding: 2px 0; margin-top: 6px; }
 .tl-dept-head[draggable="true"] { cursor: grab; }
-.tl-dept-toggle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; text-align: left; border: none; padding: 2px 4px; color: var(--dim); font-weight: 600; }
+.tl-dept-toggle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; text-align: left; border: none; padding: 2px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.tl-dept-toggle .tl-unread, .tl-dept-toggle .dim { text-transform: none; letter-spacing: 0; }
 .tl-dept-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-chev { width: 10px; font-size: 10px; flex: none; }
-.tl-dept-body { display: flex; flex-direction: column; gap: 1px; padding-left: 10px; }
+.tl-dept-body { display: flex; flex-direction: column; gap: 1px; padding-left: 0; }
 .tl-agent { display: flex; flex-direction: column; }
 .tl-agent-row { position: relative; display: flex; align-items: center; gap: 6px; padding: 1px 4px; border-radius: 6px; min-width: 0; }
 .tl-agent-row[draggable="true"] { cursor: grab; }
@@ -1230,8 +1249,11 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .tl-agent-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font-weight: 600; }
 .tl-marka { flex: none; font-size: 10.5px; line-height: 16px; letter-spacing: 0.02em; cursor: default; }
 .tl-fold, .tl-new, .tl-more { padding: 0 6px; line-height: 18px; }
-.tl-fold { width: 20px; padding: 0; color: var(--muted); border: none; }
-.tl-threads { display: flex; flex-direction: column; gap: 1px; padding-left: 26px; }
+.tl-fold { width: 14px; padding: 0; color: var(--muted); border: none; }
+/* "+" only on hover, like the menu: a place the eye does not have to read past (2.44.0) */
+.tl-new { opacity: 0; }
+.tl-agent-row:hover .tl-new, .tl-new:focus-visible { opacity: 1; }
+.tl-threads { display: flex; flex-direction: column; gap: 1px; padding-left: 14px; }
 .tl-name-field { flex: 1; min-width: 0; padding: 1px 6px; }
 .tl-menu-wrap { position: relative; flex: none; }
 .tl-more { opacity: 0; }
@@ -1350,9 +1372,8 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .ag-secret input { min-width: 160px; }
 .ag-tools { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
 /* Phase C (Chief, pause, incidents, pins): the Full stop row and banner, the Incidenti block, the paused badge, the pin mark, an archived thread's Atjaunot, BPV's escalation options. */
-.tl-stoprow { margin: 2px 0 4px; }
-.tl-fullstop { border-color: var(--bad); color: var(--bad); }
-.tl-fullstop:hover { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+button.tl-fullstop, button.tl-fullstop:hover { border-color: color-mix(in srgb, var(--bad) 60%, transparent); color: var(--bad); }
+button.tl-fullstop:hover { background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .tl-banner { display: flex; align-items: center; gap: 8px; padding: 6px 8px; margin: 2px 0 6px; border: 1px solid var(--bad); border-radius: 8px; background: color-mix(in srgb, var(--bad) 10%, transparent); }
 .tl-incidents { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; padding: 6px; border: 1px solid var(--warn); border-radius: 8px; }
 .incident .incident-detail { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 90px; overflow: auto; }
@@ -1476,11 +1497,7 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .run-card.past { opacity: 0.92; }
 .run-card.past .run-foot { padding: 4px 9px 6px; }
 /* conversations sidebar: who opened a thread, whom it waits on, the origin filter */
-.tl-from { font-size: 11px; color: var(--muted); white-space: nowrap; flex: none; }
-.tl-waits { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
-.tl-origin { display: flex; gap: 4px; padding: 0 8px 6px; }
-.tl-origin .chip { font-size: 11px; padding: 1px 8px; }
-.tl-origin .chip.on { background: color-mix(in srgb, var(--accent) 22%, var(--elev)); border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+.tl-from { flex: none; padding: 0 4px; border-radius: 4px; background: var(--elev2); color: var(--dim); font-size: 10px; line-height: 15px; white-space: nowrap; }
 /* overview: agents' topics */
 .ps-topic > summary { list-style: none; cursor: pointer; }
 .ps-topic > summary::-webkit-details-marker { display: none; }
