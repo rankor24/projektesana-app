@@ -13,4 +13,7 @@ export interface SkillInfo {
 	tested: boolean;
 	/** an office skill is ready only without placeholders and once the user marked it tested */
 	state: "draft" | "ready";
+	/** "app" (front matter `kind: app`): a skill for working in the app's own panels. Not listed in the standing text; the agent finds it with
+	 *  list_skills kind "app", the user calls it with /name. */
+	kind?: "app";
 }

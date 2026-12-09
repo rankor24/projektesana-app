@@ -4,7 +4,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { buildPrompt } from "../src/agent/prompt.ts";
-import { listSkills, readSkill, skillsText } from "../src/agent/skills.ts";
+import { appSkillsLine, listSkills, readSkill, skillsText } from "../src/agent/skills.ts";
+import { standingFor } from "../src/agent/agents.ts";
 import { TASKS } from "../src/agent/tasks.ts";
 import { appLevels } from "../src/agent/tools/defs.ts";
 import { makeLevelOf, neverByArgs, offered } from "../src/agent/tools/levels.ts";
@@ -47,6 +48,23 @@ test("6.3 skills: listed with descriptions, read inside their folder only", () =
 	assert.throws(() => readSkill(dir, "revit-modeling", "../../etc/passwd"), /ārpus/);
 	assert.throws(() => readSkill(dir, "../x"), /Nederīgs/);
 	assert.match(skillsText(s), /revit-modeling: Use when creating walls/);
+});
+
+test("app skills (kind: app) stay out of the standing text: one pointer line, found with list_skills on demand", () => {
+	const dir = tmp();
+	for (const [name, kind] of [["revit-modeling", ""], ["rooms-start", "kind: app\n"]]) {
+		mkdirSync(join(dir, name), { recursive: true });
+		writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: apraksts ${name}\n${kind}---\n# x`);
+	}
+	const skills = listSkills(dir);
+	assert.equal(skills.find((s) => s.name === "rooms-start")?.kind, "app");
+	assert.equal(skills.find((s) => s.name === "revit-modeling")?.kind, undefined);
+	const lead = standingFor(null, { appDir: tmp(), userName: "U", specs: [], skills, knowledge: "" });
+	assert.match(lead, /revit-modeling: apraksts/);
+	assert.ok(!lead.includes("apraksts rooms-start"), "the app skill's description is not in every request");
+	assert.match(lead, /list_skills ar kind: "app"/);
+	assert.match(appSkillsLine(skills), /\(1:/);
+	assert.equal(appSkillsLine(skills.filter((s) => s.kind !== "app")), "");
 });
 
 test("6.4 prompt order: open pins first (oldest first), then resolved ones, then the Fokuss, then the user's words", () => {

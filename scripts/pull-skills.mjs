@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
-import { SKILLS, skip } from "./skills-list.mjs";
+import { CLAUDE_SKILLS, skip } from "./skills-list.mjs";
 
 const source = process.env.PROJEKTESANA_SKILLS_PULL_FROM ?? join(homedir(), ".claude", "skills");
 const target = join(import.meta.dirname, "..", "skills");
@@ -17,7 +17,7 @@ const repo = join(import.meta.dirname, "..");
 const dirty = (skill) => { try { return execFileSync("git", ["status", "--porcelain", "--", join("skills", skill)], { cwd: repo, encoding: "utf8" }).trim(); } catch { return ""; } };
 const pulled = [], missing = [], stale = [], kept = [];
 mkdirSync(target, { recursive: true });
-for (const skill of SKILLS) {
+for (const skill of CLAUDE_SKILLS) {
 	const from = join(source, skill), to = join(target, skill);
 	if (!existsSync(join(from, "SKILL.md"))) { missing.push(skill); continue; }
 	if (!force && existsSync(to) && dirty(skill)) { kept.push(skill); continue; }

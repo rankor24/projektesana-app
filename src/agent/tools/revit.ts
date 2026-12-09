@@ -30,10 +30,15 @@ export const skillTools: ToolDef[] = [
 		tool({
 			name: "list_skills",
 			level: "read",
-			description: "The Revit skills available (revit-modeling, revit-drafting, revit-dimensioning, revit-api, …) with what each is for and its files.",
-			input: {},
-			run: (ctx) => {
-				const s = listSkills(ctx.skillsDir ?? "");
+			description: "The skills the app carries with what each is for and its files. kind 'app': the skills for work in the app's panels (project start, rooms, requirements, schedule, deliveries, checks, expertise), name and description only. Without kind: the Revit and document skills.",
+			input: { kind: z.enum(["app"]).optional() },
+			run: (ctx, { kind }) => {
+				const all = listSkills(ctx.skillsDir ?? "");
+				if (kind === "app") {
+					const app = all.filter((s) => s.kind === "app").map((s) => ({ name: s.name, description: s.description }));
+					return app.length ? app : "no data: lietotnes prasmes nav sinhronizētas (npm run build).";
+				}
+				const s = all.filter((x) => x.kind !== "app");
 				return s.length ? s : "no data: prasmes nav sinhronizētas (npm run build).";
 			},
 		}),

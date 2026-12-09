@@ -691,7 +691,7 @@ export function AgentDock() {
 	const skills = useLoad(() => call("skills.list"), [!!slash]);
 	const commands =
 		slash && slash.start !== dismissed
-			? [...(viewThread?.members ? [{ name: GOAL, description: tr("Grupa strādā, nododot gājienu viens otram, līdz mērķis sasniegts") }] : []), { name: LEARN, description: tr("Sagatavot prasmes melnrakstu no šīs sarunas") }, { name: SETUP, description: tr("Aģents iztaujā tevi un iekārto sevi šim darbam") }, { name: BURST, description: tr("Sadalīt darbu daļās un darīt tās vienlaikus") }, ...(skills.data ?? []).filter((s) => s.state === "ready")].filter((s) => s.name.toLowerCase().includes(slash.query.toLowerCase())).slice(0, 30)
+			? [...(viewThread?.members ? [{ name: GOAL, description: tr("Grupa strādā, nododot gājienu viens otram, līdz mērķis sasniegts") }] : []), { name: LEARN, description: tr("Sagatavot prasmes melnrakstu no šīs sarunas") }, { name: SETUP, description: tr("Aģents iztaujā tevi un iekārto sevi šim darbam") }, { name: BURST, description: tr("Sadalīt darbu daļās un darīt tās vienlaikus") }, ...(skills.data ?? []).filter((s) => s.state === "ready")].filter((s) => s.name.toLowerCase().includes(slash.query.toLowerCase())).slice(0, 60)
 			: [];
 	const chooseSkill = (name: string) => {
 		if (!slash) return;

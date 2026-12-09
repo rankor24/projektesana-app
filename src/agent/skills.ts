@@ -19,11 +19,11 @@ const VERSIONS = "versions";
 export const officeSkillsDir = (appDir: string): string => join(appDir, "skills");
 
 /** name and description from the SKILL.md front matter. */
-export function frontMatter(text: string): { name?: string; description?: string } {
+export function frontMatter(text: string): { name?: string; description?: string; kind?: "app" } {
 	const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text);
 	if (!m) return {};
 	const get = (k: string) => new RegExp(`^${k}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim().replace(/^["']|["']$/g, "");
-	return { name: get("name"), description: get("description") };
+	return { name: get("name"), description: get("description"), ...(get("kind") === "app" ? { kind: "app" as const } : {}) };
 }
 
 const listFiles = (dir: string, root = dir, depth = 0): string[] => {
@@ -80,9 +80,10 @@ function officeSkills(officeDir: string): SkillInfo[] {
 			// a tested skill that holds a placeholder again was edited after the check: the mark is dropped, the user tests it again
 			const tested = meta.tested.includes(n) && placeholders === 0;
 			if (meta.tested.includes(n) && !tested) dropped.add(n);
+			const fm = frontMatter(readFileSync(join(dir, "SKILL.md"), "utf8"));
 			const info: SkillInfo = {
 				name: n,
-				description: frontMatter(readFileSync(join(dir, "SKILL.md"), "utf8")).description ?? "",
+				description: fm.description ?? "",
 				files: listFiles(dir),
 				origin: "office",
 				placeholders,
@@ -90,6 +91,7 @@ function officeSkills(officeDir: string): SkillInfo[] {
 				state: tested ? "ready" : "draft",
 			};
 			if (meta.groups[n]) info.group = meta.groups[n];
+			if (fm.kind) info.kind = fm.kind;
 			return info;
 		});
 	if (dropped.size) {
@@ -111,7 +113,7 @@ export function listSkills(syncedDir: string, officeDir?: string): SkillInfo[] {
 				.filter((n) => existsSync(join(syncedDir, n, "SKILL.md")))
 				.map((n) => {
 					const fm = frontMatter(readFileSync(join(syncedDir, n, "SKILL.md"), "utf8"));
-					return { name: n, description: fm.description ?? "", files: listFiles(join(syncedDir, n)), origin: "synced" as const, placeholders: 0, tested: true, state: "ready" as const };
+					return { name: n, description: fm.description ?? "", files: listFiles(join(syncedDir, n)), origin: "synced" as const, placeholders: 0, tested: true, state: "ready" as const, ...(fm.kind ? { kind: fm.kind } : {}) };
 				});
 	if (!officeDir) return synced;
 	const taken = new Set(synced.map((s) => s.name));
@@ -259,6 +261,12 @@ export function readSkillAny(syncedDir: string, officeDir: string, name: string,
 
 /** The longest skill description in the lead's list: it carries every synced skill in every request (R47). 160 still measured 10 037 tokens with the five synced skills, over the 10 000 guard, so 100; the skill's own text (read_skill) says the rest. */
 export const LEAD_SKILL_DESC_MAX = 100;
+
+/** One line instead of the app skills' list (they are many and each run needs one at most): where the agent finds them when the work is in the app's panels. "" with none ready. */
+export function appSkillsLine(skills: readonly SkillInfo[]): string {
+	const n = skills.filter((s) => s.kind === "app" && s.state === "ready").length;
+	return n ? `Lietotnes darba prasmes (${n}: projekta sākums, telpas, prasības, grafiks, nodevumi, pārbaudes, ekspertīze): kad darbs ir lietotnes paneļos, vispirms list_skills ar kind: "app", tad read_skill. Lietotājs tās sauc ar /nosaukums.` : "";
+}
 
 /** `descMax`: how much of each description is listed (a specialist's own few skills keep 400, the lead's list is capped at LEAD_SKILL_DESC_MAX). */
 export function skillsText(skills: SkillInfo[], descMax = 400): string {

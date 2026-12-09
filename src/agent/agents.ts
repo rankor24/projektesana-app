@@ -18,7 +18,7 @@ import { CHIEF_RULES, MAIL_RULES, MAIL_TOOL_LEVELS } from "./mail.js";
 import { EFFORTS } from "./pi/models.js";
 import { isKnownProvider } from "./failover/plan.js";
 import { SYSTEM_PROMPT, userLine } from "./prompt.js";
-import { LEAD_SKILL_DESC_MAX, skillsFor, skillsText, type SkillInfo } from "./skills.js";
+import { LEAD_SKILL_DESC_MAX, appSkillsLine, skillsFor, skillsText, type SkillInfo } from "./skills.js";
 import { LEAD_ROSTER_DESC_MAX, LEVEL_RANK, MAIN_TOOLS, RULES, SPECIALIST_CAP, rosterText } from "./subagents.js";
 import type { LevelOf } from "./tools/levels.js";
 import { REVIT_RULES } from "./tools/revit.js";
@@ -341,20 +341,21 @@ export function rosterFor(spec: AgentSpec | null, specs: readonly AgentSpec[]): 
 }
 
 /** What every request of this agent starts with. The lead (`spec` null): SYSTEM_PROMPT, mail lines, user line, Revit rules, roster, the skills list.
+ *  App skills (kind "app") are never listed, only the one line of appSkillsLine: the agent asks list_skills for them when the work is in the panels.
  *  A specialist: the shared rules, its role file (or prompt), RULES, the mail lines, the user line, Revit rules only with a Revit tool, its roster,
  *  its own skills (those it names that are ready, synced or the office's), then knowledge, the process card and the status. A `lane` text has no RULES, mail lines or roster. */
 function standingBase(spec: AgentSpec | null, d: StandingDeps): string {
 	// the lead's process text is empty unless it is in the profile (the caller decides), so a co-work text stays byte for byte what it was
 	if (!spec) {
 		const hasRevit = d.revitTools ? d.revitTools.size > 0 : true;
-		return [SYSTEM_PROMPT, APP_MAP, markasText(null, d.specs), MAIL_RULES, userLine(d.userName), hasRevit ? REVIT_RULES : "", rosterFor(null, d.specs), skillsText(d.skills.filter((s) => s.origin === "synced"), LEAD_SKILL_DESC_MAX), d.toolsetsText ?? "", d.processCard ?? "", d.status ?? ""].filter(Boolean).join("\n\n");
+		return [SYSTEM_PROMPT, APP_MAP, markasText(null, d.specs), MAIL_RULES, userLine(d.userName), hasRevit ? REVIT_RULES : "", rosterFor(null, d.specs), skillsText(d.skills.filter((s) => s.origin === "synced" && s.kind !== "app"), LEAD_SKILL_DESC_MAX), appSkillsLine(d.skills), d.toolsetsText ?? "", d.processCard ?? "", d.status ?? ""].filter(Boolean).join("\n\n");
 	}
 	const role = spec.roleFile ? ((d.roleText?.id === spec.id ? d.roleText.text : readRole(d.appDir, spec.id)) ?? "").trim() : "";
 	const own = role ? [role, spec.prompt].filter(Boolean).join("\n\n") : spec.prompt;
 	const hasRevit = spec.tools.some((n) => (d.revitTools ? d.revitTools.has(n) : Object.hasOwn(REVIT_LEVELS, n) || REVIT_APP_TOOLS.has(n)));
 	const skills = skillsFor(spec, d.skills);
 	const talk = !d.lane;
-	return [(d.sharedText ?? readShared(d.appDir)).trim(), own, talk ? RULES.trim() : "", APP_MAP, talk ? markasText(spec, d.specs) : "", talk ? MAIL_RULES : "", talk && d.chief ? CHIEF_RULES : "", userLine(d.userName), hasRevit ? REVIT_RULES : "", talk ? rosterFor(spec, d.specs) : "", skills.length ? skillsText(skills) : "", d.toolsetsText ?? "", d.knowledge, d.processCard ?? "", d.status ?? ""].filter(Boolean).join("\n\n");
+	return [(d.sharedText ?? readShared(d.appDir)).trim(), own, talk ? RULES.trim() : "", APP_MAP, talk ? markasText(spec, d.specs) : "", talk ? MAIL_RULES : "", talk && d.chief ? CHIEF_RULES : "", userLine(d.userName), hasRevit ? REVIT_RULES : "", talk ? rosterFor(spec, d.specs) : "", skills.length ? skillsText(skills) : "", appSkillsLine(d.skills), d.toolsetsText ?? "", d.knowledge, d.processCard ?? "", d.status ?? ""].filter(Boolean).join("\n\n");
 }
 
 /** The standing text and, at its end, the agent's memory (agent/memory-md.ts): the one call this file makes into the Markdown memory. It sits last so a memory that changes
