@@ -1313,6 +1313,8 @@ tr.subject td, .subject { background: color-mix(in srgb, var(--accent) 14%, tran
 .st-toasts { position: fixed; right: 14px; bottom: 36px; z-index: 900; display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 28px)); }
 .st-toast { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--elev); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4); overflow-wrap: anywhere; }
 .st-toast.ask { border-color: var(--warn); }
+.wn-toasts { bottom: auto; top: 48px; }
+button.ghost.on { background: var(--elev2); border-color: var(--border); }
 /* --- Memory, routines, self-improvement (Atmiņa → Aģentu atmiņa, Grafiks → Rutīnas) --- */
 .amd-section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .amd-section h3 { margin: 6px 0 0; font-size: 13px; }

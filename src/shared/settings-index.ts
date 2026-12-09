@@ -1,4 +1,4 @@
-// The Settings window's map: four groups, eight pages, and an index of every setting with Latvian and English words people (and
+// The Settings window's map: four groups, ten pages, and an index of every setting with Latvian and English words people (and
 // agents) search for it by. Pure data and pure functions, no React and no Electron: the window draws its navigation and its search
 // from it, and main's registry (main/app-settings/registry.ts) takes each setting's "where do I change it" line from it, so the two
 // can never name different places.
@@ -8,7 +8,7 @@
 // Labels are Latvian source text: the window shows them through trDyn() (English entries in renderer/i18n/en/settings.ts).
 
 export type SettingsGroupId = "projekts" | "ai" | "agenti" | "asana" | "lietotne";
-export type SettingsPageId = "paths" | "providers" | "backup" | "usage" | "team" | "limits" | "general" | "components" | "asana" | "asanaHelp";
+export type SettingsPageId = "paths" | "providers" | "backup" | "usage" | "team" | "limits" | "general" | "components" | "whatsNew" | "help" | "asana" | "asanaHelp";
 
 export const SETTINGS_GROUPS: { id: SettingsGroupId; label: string }[] = [
 	{ id: "projekts", label: "Projekts" },
@@ -39,6 +39,8 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
 	{ id: "asana", group: "asana", label: "Savienojums", intro: "Aģenta bots Asana: kolēģi uzdod uzdevumus botam «AI · Vārds», un šis dators tos izpilda. Tavi paša Asana uzdevumi paliek atsevišķi un nekad netiek palaisti paši.", synonyms: ["asana", "tasks", "uzdevumi", "bots", "bot", "worker", "darbinieks", "guest", "viesis", "integrations", "integrācijas", "connection", "savienojums"] },
 	{ id: "asanaHelp", group: "asana", label: "Pamācība", intro: "Kā botam izveidot e-pastu (Gmail vai AgentMail), Asana kontu un atslēgu, kā to pieslēgt šeit un kā kolēģi tam uzdod darbu.", synonyms: ["asana", "help", "pamācība", "instrukcija", "how to", "kā", "gmail", "agentmail", "e-pasts", "email", "bots", "bot", "guest", "viesis", "token", "atslēga"] },
 	{ id: "components", group: "lietotne", label: "Komponentes", intro: "Revit MCP, BimCraft un CadCraft: vai tie ir gatavi, un Revit spraudņa ielikšana.", synonyms: ["components", "revit", "bimcraft", "cadcraft", "add-in", "integrations", "integrācijas"] },
+	{ id: "whatsNew", group: "lietotne", label: "Kas jauns", intro: "Ko katra lietotnes versija ir mainījusi tavā darbā.", synonyms: ["what's new", "whats new", "changelog", "release notes", "versijas", "izmaiņas", "jaunumi", "atjauninājums", "update"] },
+	{ id: "help", group: "lietotne", label: "Palīdzība", intro: "Katra lapa un rīks: ko tas dara, ko tu tur dari un ko dara aģents.", synonyms: ["help", "documentation", "manual", "guide", "docs", "dokumentācija", "pamācība", "rokasgrāmata", "instrukcija"] },
 ];
 
 export const pageById = (id: SettingsPageId): SettingsPageDef => SETTINGS_PAGES.find((p) => p.id === id)!;
@@ -108,6 +110,9 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
 	{ id: "asana.personal", page: "asana", anchor: "asana-personal", label: "Mana Asana (personīgie uzdevumi)", synonyms: ["asana", "my tasks", "mani uzdevumi", "oauth", "pat", "personal", "personīgais", "sign in", "pieslēgties"] },
 	{ id: "asana.projectMap", page: "asana", anchor: "asana-projects", label: "Asana projektu sasaiste", synonyms: ["asana", "projects", "projekti", "mapping", "sasaiste", "bd kods", "bd code", "match"] },
 	{ id: "components.cadcraft", page: "components", anchor: "cadcraft", label: "CadCraft", synonyms: ["dwg", "cad", "compare", "salīdzināšana", "autocad"] },
+	// Lietotne · Kas jauns, Palīdzība
+	{ id: "app.whatsNew", page: "whatsNew", anchor: "whats-new", label: "Kas jauns", topFor: ["what's new", "changelog", "kas jauns"], synonyms: ["release notes", "versijas", "izmaiņas", "jaunumi", "atjauninājums", "update", "version history"] },
+	{ id: "app.help", page: "help", anchor: "help", label: "Palīdzība", topFor: ["help", "palīdzība", "documentation"], synonyms: ["manual", "guide", "docs", "dokumentācija", "pamācība", "rokasgrāmata", "instrukcija", "kā lietot"] },
 ];
 
 export const entryById = (id: string): SettingsIndexEntry | undefined => SETTINGS_INDEX.find((e) => e.id === id);

@@ -28,6 +28,7 @@ import { ui, useUi } from "./state";
 import { Empty } from "./ui";
 import { Iestatijumi } from "./panels/Iestatijumi";
 import { ChangesToast } from "./panels/settings/ChangesToast";
+import { WhatsNewNotice } from "./panels/settings/WhatsNewNotice";
 import { AgentiPage } from "./panels/AgentiPage";
 import { Prasmes } from "./panels/Prasmes";
 import { AgentLog } from "./panels/AgentLog";
@@ -282,6 +283,7 @@ export function App() {
 			<ComparePicker />
 			<ScreenGrab />
 			<ChangesToast />
+			<WhatsNewNotice />
 		</div>
 	);
 }

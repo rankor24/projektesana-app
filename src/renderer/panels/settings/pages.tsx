@@ -17,6 +17,8 @@ import { ClaudeSignIn } from "../ClaudeSignIn";
 import { TeamEditor } from "../Agenti";
 import { AsanaPage } from "./AsanaSettings";
 import { AsanaHelpPage } from "./AsanaHelp";
+import { WhatsNewPage } from "./WhatsNewPage";
+import { HelpPage } from "./HelpPage";
 import type { SettingsCtx } from "./data";
 
 /** One anchored block of a page. */
@@ -62,6 +64,10 @@ export function SettingsPageBody({ page, x }: { page: SettingsPageId; x: Setting
 			return <GeneralPage x={x} />;
 		case "components":
 			return <ComponentsPage x={x} />;
+		case "whatsNew":
+			return <WhatsNewPage />;
+		case "help":
+			return <HelpPage />;
 		case "asana":
 			return <AsanaPage />;
 		case "asanaHelp":
