@@ -4,7 +4,7 @@
 // Ported from OpenMausBot (Apache-2.0) src/components/McpServersPanel.tsx (the one paste box, "Edit details", the test on Add: "Connected: N tools" / "Saved, but off" with the reason,
 // "Fix the keys" asking for just the values) and docs/custom-mcp-servers.md; the parsing is shared/mcp-paste.ts. Adapted: a server belongs to this one agent, a secret is shown
 // as set / not set and a new value is typed into a password field (the page never holds the saved value), and every tool is confirm-level unless marked "tikai lasa".
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AgentMcpServer } from "../../shared/agent-types";
 import { readMcpPaste } from "../../shared/mcp-paste";
 import { call, errText } from "../bridge";
@@ -45,6 +45,13 @@ export function McpSection({ agentId, servers, onChange }: { agentId: string; se
 	const [found, setFound] = useState<Record<string, Found>>({});
 	const [probing, setProbing] = useState<string | null>(null);
 	const [probeErr, setProbeErr] = useState<Record<string, string>>({});
+	// the Solibri MCP server this build ships (null = none): offered as one button, so nothing has to be pasted
+	const [solibri, setSolibri] = useState<AgentMcpServer | null>(null);
+	useEffect(() => {
+		call("solibri.server")
+			.then(setSolibri)
+			.catch(() => setSolibri(null));
+	}, []);
 	const update = (name: string, p: Partial<AgentMcpServer>) => onChange(servers.map((s) => (s.name === name ? { ...s, ...p } : s)));
 
 	/** Starts the server once and lists its tools: every tool listed is offered, the ones marked read before stay read. */
@@ -63,6 +70,19 @@ export function McpSection({ agentId, servers, onChange }: { agentId: string; se
 		}
 	};
 
+	/** Adds the shipped Solibri server (or, when the agent has one of that name that points somewhere else, e.g. after the app moved, points it here again, keeping its tools) and lists its tools. */
+	const addSolibri = async () => {
+		if (!solibri) return;
+		setErr(null);
+		const old = servers.find((x) => x.name === solibri.name);
+		const server: AgentMcpServer = old ? { ...old, command: solibri.command, args: solibri.args, env: solibri.env } : solibri;
+		const next = old ? servers.map((x) => (x.name === solibri.name ? server : x)) : [...servers, server];
+		onChange(next);
+		await probe(server, next);
+	};
+	const solibriOld = solibri ? servers.find((x) => x.name === solibri.name) : undefined;
+	const solibriMoved = !!solibri && !!solibriOld && (solibriOld.command !== solibri.command || solibriOld.args?.[0] !== solibri.args?.[0]);
+
 	const add = async () => {
 		setErr(null);
 		const r = readMcpPaste(paste, servers.map((s) => s.name));
@@ -80,6 +100,14 @@ export function McpSection({ agentId, servers, onChange }: { agentId: string; se
 	return (
 		<>
 			<div className="small dim">{tr("Šī aģenta paša MCP serveri: citi aģenti to rīkus neredz. Katrs rīks prasa tavu apstiprinājumu (pa partijām), ja neatzīmē «tikai lasa».")}</div>
+			{solibri && (!solibriOld || solibriMoved) && (
+				<div className="row">
+					<button className="primary" disabled={probing !== null} onClick={addSolibri}>
+						{solibriMoved ? tr("Atjaunināt Solibri ceļu (iekļauts lietotnē)") : tr("Pievienot Solibri (iekļauts lietotnē)")}
+					</button>
+				</div>
+			)}
+			{solibri && <div className="small dim">{tr("Lai Solibri rīki atbildētu, Solibri jāstartē ar REST API: Solibri.exe --rest-api-server-port=10876 --rest-api-server-http (sk. «Iniciar Solibri com REST API.bat» solibri-mcp mapē).")}</div>}
 			<textarea
 				className="ag-paste mono"
 				value={paste}

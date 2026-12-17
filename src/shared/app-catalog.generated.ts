@@ -904,6 +904,11 @@ export const APP_CATALOG: Record<string, { sig: string; params: string[]; doc?: 
 		],
 		"doc": "Starts an agent's MCP server once and lists its tools (the dialog's «Pārbaudīt»); secrets the window shows as the mask are the saved ones of `agent`. Rejects with the server's own reason. Never from an agent: it starts a program."
 	},
+	"solibri.server": {
+		"sig": "() => AgentMcpServer | null",
+		"params": [],
+		"doc": "The Solibri MCP server this build ships, ready to add to an agent (command, arguments, workspace folder), or null when the build has none. Only describes the server; nothing is started."
+	},
 	"skills.list": {
 		"sig": "() => SkillInfo[]",
 		"params": [],

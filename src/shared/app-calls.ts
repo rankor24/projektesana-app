@@ -158,6 +158,7 @@ export const APP_CALL_LEVEL: Record<Name, AppCallLevel> = {
 	"agents.shared.set": "confirm",
 	"agents.importTeam": "confirm",
 	"agents.mcp.probe": "never",
+	"solibri.server": "never",
 	"skills.list": "read",
 	"skills.import": "confirm",
 	"skills.tested": "confirm",

@@ -730,6 +730,8 @@ export interface ApiSpec {
 	"agents.importTeam": (folder: string) => TeamImportReport;
 	/** Starts an agent's MCP server once and lists its tools (the dialog's «Pārbaudīt»); secrets the window shows as the mask are the saved ones of `agent`. Rejects with the server's own reason. Never from an agent: it starts a program. */
 	"agents.mcp.probe": (agent: string, server: AgentMcpServer) => McpProbe;
+	/** The Solibri MCP server this build ships, ready to add to an agent (command, arguments, workspace folder), or null when the build has none. Only describes the server; nothing is started. */
+	"solibri.server": () => AgentMcpServer | null;
 	/** the skills library (13.6): the synced Revit skills and the office's own, with state and placeholder count; assignment to an agent is agents.save (spec.skills) */
 	"skills.list": () => SkillInfo[];
 	/** every <group>/<name>/SKILL.md under the folder is copied into <appDir>\skills; a name that exists is replaced and the old one kept under versions */
@@ -1101,6 +1103,7 @@ export const API_NAMES = [
 	"agents.shared.set",
 	"agents.importTeam",
 	"agents.mcp.probe",
+	"solibri.server",
 	"skills.list",
 	"skills.import",
 	"skills.tested",

@@ -770,7 +770,7 @@ export function AgentDock() {
 			return { notes: (l.notes ?? []).map(cut), parts: cut(splitNext(l.text).text) };
 		});
 	}, [lines]);
-	// Darbs: a live run's stream draws every message and notice of the run in its place; only the message being written now stays under it as the answer
+	// Darbs: a live run's stream draws every message, notice and approval of the run in its place; only the message being written now stays under it as the answer
 	const workHidden = useMemo(() => {
 		const hidden = new Set<number>();
 		const answerOf = new Map<number, number>();
@@ -784,7 +784,7 @@ export function AgentDock() {
 				if (n.kind === "assistant") {
 					if (answer >= 0) hidden.add(answer);
 					answer = j;
-				} else if (n.kind === "notice") hidden.add(j);
+				} else if (n.kind === "notice" || n.kind === "confirm") hidden.add(j);
 			}
 			if (answer >= 0) answerOf.set(i, answer);
 		});

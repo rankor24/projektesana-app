@@ -548,6 +548,7 @@ function ComponentsPage({ x }: { x: SettingsCtx }) {
 	const rv = useLoad(() => call("revit.status"), [x.rv]);
 	const bc = useLoad(() => call("bimcraft.status"), []);
 	const cad = useLoad(() => call("dwg.craft"), []);
+	const sol = useLoad(() => call("solibri.server"), []);
 	const r = rv.data;
 	const b = bc.data;
 	const reload = () => (rv.reload(), bc.reload(), cad.reload());
@@ -602,6 +603,14 @@ function ComponentsPage({ x }: { x: SettingsCtx }) {
 										{tr("3D skats un IFC salīdzināšana.")} {b && b.state !== "nav konfigurēts" && (b.addon ? tr("Tilts uz lietotni ieslēgts.") : tr("Tilts uz lietotni nav ieslēgts."))}
 									</div>
 									{b?.message && <div className="dim">{trDyn(b.message)}</div>}
+								</td>
+							</tr>
+							<tr {...anchored("solibri")}>
+								<td>Solibri MCP</td>
+								<td>{sol.error ? <Err error={sol.error} /> : sol.loading ? <span className="dim">{tr("pārbauda…")}</span> : <Badge tone={sol.data ? "ok" : "warn"}>{sol.data ? tr("iekļauts") : tr("nav iekļauts")}</Badge>}</td>
+								<td>
+									{tr("Solibri serveris aģentiem: modeļi, noteikumu kopas, pārbaudes un BCF. Pievieno aģenta logā, sadaļā MCP.")}
+									{!sol.loading && !sol.error && sol.data === null && <span className="dim"> {tr("Šajā lietotnes versijā tā nav.")}</span>}
 								</td>
 							</tr>
 							<tr {...anchored("cadcraft")}>

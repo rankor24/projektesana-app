@@ -15,6 +15,7 @@ resources/bimcraft/
 resources/cadcraft/
 .bimcraft-check/
 resources/revit-mcp/
+resources/solibri-mcp/
 
 # local working notes, never commit
 docs/BD/

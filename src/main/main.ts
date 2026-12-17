@@ -34,6 +34,7 @@ import { popTitle } from "../shared/popout.js";
 import { Registry } from "../core/registry.js";
 import { compressIfc, snapshotAppData, trimRevitBackups } from "../core/safe-file.js";
 import { ProjectEngine } from "./engine.js";
+import { setBundledSolibriDir } from "../solibri/bundled.js";
 import { RevitClientPool, defaultServerJs, launchSpec, localAppDataDir, resolveRevitLaunch, setBundledRevitDir, bundledRevitDir } from "../revit/client.js";
 import { syncAddins } from "../revit/addin-install.js";
 import { revitAgentWorking, revitRead } from "../revit/commands.js";
@@ -439,6 +440,7 @@ const pageRenderer = new PageRenderer(join(here, "..", "renderer"));
 const ocr = new Ocr(join(resourcesDir, "tessdata"));
 
 setBundledRevitDir(join(resourcesDir, "revit-mcp"));
+setBundledSolibriDir(join(resourcesDir, "solibri-mcp"));
 // the add-in in Revit is the one this app ships: put in place at the first start after the setup or an update, no click (Revit open = the next start)
 try {
 	for (const line of syncAddins(bundledRevitDir(), join(localAppDataDir(), "Projektesana", "revit-backups", new Date().toISOString().replace(/[:.]/g, "-")))) log(`revit add-in: ${line}`);

@@ -33,6 +33,10 @@ export const settings: Record<string, string> = {
 	"Tilts uz lietotni ieslēgts.": "Bridge to the app is on.",
 	"Tilts uz lietotni nav ieslēgts.": "Bridge to the app is off.",
 	"nav iekļauts": "not included",
+	"iekļauts": "included",
+	"Solibri serveris aģentiem: modeļi, noteikumu kopas, pārbaudes un BCF. Pievieno aģenta logā, sadaļā MCP.":
+		"Solibri server for agents: models, rulesets, checks and BCF. Add it in an agent's window, in the MCP section.",
+	"Šajā lietotnes versijā tā nav.": "This version of the app does not have it.",
 	"DWG skats un DWG salīdzināšana.": "DWG view and DWG comparison.",
 	"Bez tā DWG rāda vienkāršā līniju skatā.": "Without it, DWG shows in the plain line view.",
 	"salīdzina lapas…": "comparing sheets…",
@@ -427,6 +431,12 @@ export const settings: Record<string, string> = {
 		"new value (empty = keep)",
 	"ievadi vērtību":
 		"enter a value",
+	"Pievienot Solibri (iekļauts lietotnē)":
+		"Add Solibri (included in the app)",
+	"Atjaunināt Solibri ceļu (iekļauts lietotnē)":
+		"Update the Solibri path (included in the app)",
+	"Lai Solibri rīki atbildētu, Solibri jāstartē ar REST API: Solibri.exe --rest-api-server-port=10876 --rest-api-server-http (sk. «Iniciar Solibri com REST API.bat» solibri-mcp mapē).":
+		"For the Solibri tools to answer, Solibri must be started with its REST API: Solibri.exe --rest-api-server-port=10876 --rest-api-server-http (see \"Iniciar Solibri com REST API.bat\" in the solibri-mcp folder).",
 	"Šī aģenta paša MCP serveri: citi aģenti to rīkus neredz. Katrs rīks prasa tavu apstiprinājumu (pa partijām), ja neatzīmē «tikai lasa».":
 		"This agent's own MCP servers: other agents do not see their tools. Every tool asks for your confirmation (per batch) unless it is marked \"read only\".",
 	"Ielīmē claude mcp add …, claude mcp add-json …, npx/uvx/docker run rindu, servera adresi vai mcpServers JSON":

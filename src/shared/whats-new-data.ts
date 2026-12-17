@@ -3,6 +3,38 @@ import type { VersionNotes } from "./whats-new.js";
 // Newest first. One entry per version that changes something a colleague sees or can do; internal-only versions are left out.
 export const WHATS_NEW_DATA: readonly VersionNotes[] = [
 	{
+		version: "2.49.0",
+		date: "2026-12-17",
+		changes: [
+			{
+				kind: "new",
+				lv: "Solibri MCP serveris ir iekļauts lietotnē: aģenta logā, sadaļā MCP serveri, poga «Pievienot Solibri (iekļauts lietotnē)» pievieno to un uzreiz parāda tā rīkus (modeļi, noteikumu kopas, pārbaudes, BCF). Lai rīki atbildētu, Solibri jāstartē ar REST API.",
+				en: "The Solibri MCP server is now included in the app: in an agent's window, in the MCP servers section, the button \"Pievienot Solibri (iekļauts lietotnē)\" adds it and lists its tools at once (models, rulesets, checks, BCF). For the tools to answer, Solibri must be started with its REST API.",
+			},
+			{
+				kind: "new",
+				lv: "Iestatījumos, grupā Komponentes, ir rinda «Solibri MCP», kas rāda, vai šī lietotnes versija to satur.",
+				en: "Settings, in the Components group, has a new \"Solibri MCP\" row that shows whether this version of the app includes it.",
+			},
+			{
+				kind: "fixed",
+				lv: "Aģentu darba skatā katrs apstiprinājums («Apstiprināt partiju») vairs netiek zīmēts divreiz: tas redzams tikai darba plūsmā, un uzkrātās kartītes virs ievades lauka vairs neparādās.",
+				en: "In the agents' Work view every approval (\"Confirm the batch\") is no longer drawn twice: it shows only in the work stream, and the cards that piled up above the input no longer appear.",
+			},
+		],
+	},
+	{
+		version: "2.47.1",
+		date: "2026-12-10",
+		changes: [
+			{
+				kind: "fixed",
+				lv: "Aģentu savstarpējās ziņas (piemēram, «Galvenais aģents → Arhitekts, UZDEVUMS») tumšajā tēmā vairs nav gaišs teksts uz balta fona: ziņas teksts ir lasāms gan gaišajā, gan tumšajā tēmā.",
+				en: "Messages between agents (for example \"Lead agent → Arhitekts, TASK\") no longer show light text on a white background in the dark theme: the message text is readable in both the light and the dark theme.",
+			},
+		],
+	},
+	{
 		version: "2.47.0",
 		date: "2026-12-09",
 		changes: [

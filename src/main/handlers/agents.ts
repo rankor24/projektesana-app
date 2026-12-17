@@ -14,6 +14,7 @@ import { LEAD_FIXED_MAX, ROLE_MAX, SHARED_MAX, SPECIALIST_FIXED_MAX, type Standi
 import { declarationTokens } from "../../agent/declarations.js";
 import { importSkills, listSkills, officeSkillsDir } from "../../agent/skills.js";
 import { maskMcp, probeMcpTools, restoreSecrets } from "../../agent/agent-mcp.js";
+import { bundledSolibriServer } from "../../solibri/bundled.js";
 import { mergeRole, readTeam } from "../../agent/team-import.js";
 import type { SkillInfo } from "../../shared/skill-types.js";
 import type { AgentMcpServer, AgentSpec, AgentSpecRow, AgentToolRow, McpProbe, TeamImportReport } from "../../shared/agent-types.js";
@@ -21,7 +22,7 @@ import { BPV_ID, DEFAULT_DEPARTMENTS, checkDepartments, departmentOf, type Depar
 import type { Handlers } from "../../shared/api.js";
 import type { AppSettings } from "../settings.js";
 
-type K = "agents.list" | "agents.save" | "agents.move" | "departments.list" | "departments.save" | "agents.role.get" | "agents.role.set" | "agents.role.import" | "agents.shared.get" | "agents.shared.set" | "agents.importTeam" | "agents.mcp.probe";
+type K = "agents.list" | "agents.save" | "agents.move" | "departments.list" | "departments.save" | "agents.role.get" | "agents.role.set" | "agents.role.import" | "agents.shared.get" | "agents.shared.set" | "agents.importTeam" | "agents.mcp.probe" | "solibri.server";
 
 export function agentHandlers(d: { settings: AppSettings; /** the synced skills folder; without it no agent has a skills list */ skillsDir?: string }): Pick<Handlers, K> {
 	const levelOf = makeLevelOf(MAIN_TOOL_LEVELS, appLevels(), REVIT_LEVELS);
@@ -235,6 +236,13 @@ export function agentHandlers(d: { settings: AppSettings; /** the synced skills 
 			report.skills.notReady = [...new Set([...plan.common, ...plan.roles.flatMap((x) => x.skills)])].filter((n) => states.get(n) === "draft").length;
 			d.settings.set({ teamFolder: folder.trim() });
 			return report;
+		},
+		"solibri.server": () => {
+			// the one folder the server may read and write lives in the app data (…\Projektesana\solibri-workspace); made here so the server starts with it present
+			const workspace = join(d.settings.dir, "solibri-workspace");
+			const s = bundledSolibriServer(workspace);
+			if (s) mkdirSync(workspace, { recursive: true });
+			return s;
 		},
 		"agents.mcp.probe": async (agent: string, server: AgentMcpServer): Promise<McpProbe> => {
 			// a secret the window still shows as the mask is the saved one of this agent's server of that name
